@@ -1,0 +1,121 @@
+"""Use case: một ảnh (camera cổng / ảnh tải lên) → biển số + loại xe + mức tin cậy."""
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass
+
+from app.application.ports import Box, Detection, ImageProcessor, PlateDetector, TextReader, VehicleDetector
+from app.domain.plate import ConfidenceStatus, PlateReading, parse_plate
+from app.domain.vehicle import VehicleType
+
+# Biển số nằm trong khung xe (cho lệch mép vài pixel) → loại chữ trên biển quảng cáo, áo người đi đường...
+EDGE_TOLERANCE_PX = 10
+# Không tìm được vùng biển: đoán theo hình học (biển thường ở ~28% dưới thân xe / nửa dưới ảnh cận cảnh).
+VEHICLE_LOWER_RATIO = 0.28
+CLOSEUP_LOWER_START = 0.45
+SQUARE_PLATE_MAX_ASPECT = 2.0   # rộng/cao < 2 → biển vuông 2 dòng
+
+
+@dataclass(frozen=True)
+class PlateRecognition:
+    accepted: bool                      # đủ tin để tự động xử lý (mở barrier, tính tiền)
+    plate: str | None                   # chỉ có khi accepted
+    plate_candidate: str | None         # kết quả đọc được nhưng cần nhân viên xác nhận
+    confidence: float
+    confidence_status: ConfidenceStatus
+    vehicle_type: VehicleType
+    used_fallback_region: bool          # không phát hiện được biển, phải đoán vùng theo hình học
+    plate_image_jpeg: bytes | None
+    error_code: str | None              # INVALID_IMAGE | PLATE_NOT_READ | LOW_CONFIDENCE
+    elapsed_ms: int
+
+    @property
+    def needs_review(self) -> bool:
+        return not self.accepted and self.plate_candidate is not None
+
+
+class RecognizePlate:
+    def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader, images: ImageProcessor):
+        self._vehicles = vehicles
+        self._plates = plates
+        self._reader = reader
+        self._images = images
+        # YOLO / EasyOCR không đảm bảo an toàn khi nhiều request dùng chung model cùng lúc.
+        self._lock = threading.Lock()
+
+    def execute(self, image_bytes: bytes) -> PlateRecognition:
+        started = time.perf_counter()
+        image = self._images.decode(image_bytes)
+        if image is None:
+            return _failure("INVALID_IMAGE", VehicleType.UNKNOWN, None, False, started)
+
+        with self._lock:
+            vehicles = sorted(self._vehicles.detect(image), key=lambda d: d.score, reverse=True)
+            vehicle = vehicles[0] if vehicles else None
+            region, used_fallback = self._plate_region(image, vehicle)
+            crop = self._images.crop(image, region)
+            if crop is None:
+                return _failure("PLATE_NOT_READ", _type_of(vehicle), None, used_fallback, started)
+            width, height = self._images.size(crop)
+            square = height > 0 and width / height < SQUARE_PLATE_MAX_ASPECT
+            segments = self._reader.read(self._images.enhance_for_ocr(crop))
+
+        reading = parse_plate(segments, square_plate=None if used_fallback else square)
+        jpeg = self._images.encode_jpeg(crop)
+        if not reading.success:
+            return _failure("PLATE_NOT_READ", _type_of(vehicle), jpeg, used_fallback, started)
+
+        status = _downgrade(reading.confidence_status) if used_fallback else reading.confidence_status
+        accepted = status is not ConfidenceStatus.LOW
+        return PlateRecognition(
+            accepted=accepted,
+            plate=reading.formatted_plate if accepted else None,
+            plate_candidate=reading.formatted_plate,
+            confidence=round(reading.average_confidence, 3),
+            confidence_status=status,
+            vehicle_type=_type_of(vehicle),
+            used_fallback_region=used_fallback,
+            plate_image_jpeg=jpeg,
+            error_code=None if accepted else "LOW_CONFIDENCE",
+            elapsed_ms=_ms(started),
+        )
+
+    def _plate_region(self, image, vehicle: Detection | None) -> tuple[Box, bool]:
+        if self._plates is not None:
+            for plate in sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True):
+                if vehicle is None or _inside(plate.box, vehicle.box):
+                    return plate.box, False
+        if vehicle is not None:
+            x1, y1, x2, y2 = vehicle.box
+            return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True
+        width, height = self._images.size(image)
+        return (0, height * CLOSEUP_LOWER_START, width, height), True
+
+
+def _inside(inner: Box, outer: Box) -> bool:
+    t = EDGE_TOLERANCE_PX
+    return inner[0] >= outer[0] - t and inner[1] >= outer[1] - t and inner[2] <= outer[2] + t and inner[3] <= outer[3] + t
+
+
+def _type_of(vehicle: Detection | None) -> VehicleType:
+    return vehicle.vehicle_type if vehicle else VehicleType.UNKNOWN
+
+
+def _downgrade(status: ConfidenceStatus) -> ConfidenceStatus:
+    """Vùng biển đoán theo hình học dễ đọc nhầm chữ khác trên xe → hạ một bậc tin cậy."""
+    return ConfidenceStatus.MEDIUM if status is ConfidenceStatus.HIGH else ConfidenceStatus.LOW
+
+
+def _failure(code: str, vehicle_type: VehicleType, jpeg: bytes | None, used_fallback: bool, started: float) -> PlateRecognition:
+    return PlateRecognition(accepted=False, plate=None, plate_candidate=None, confidence=0.0,
+                            confidence_status=ConfidenceStatus.LOW, vehicle_type=vehicle_type,
+                            used_fallback_region=used_fallback, plate_image_jpeg=jpeg, error_code=code,
+                            elapsed_ms=_ms(started))
+
+
+def _ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+__all__ = ["PlateRecognition", "RecognizePlate", "PlateReading"]

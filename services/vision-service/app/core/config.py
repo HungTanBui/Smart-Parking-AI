@@ -1,0 +1,29 @@
+"""Cấu hình đọc từ biến môi trường (12-factor). Không để secret trong code."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SERVICE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key: str = field(default_factory=lambda: _env("VISION_API_KEY"))
+    device: str = field(default_factory=lambda: _env("VISION_DEVICE", "auto"))            # auto | cpu | cuda
+    vehicle_model: Path = field(default_factory=lambda: Path(_env("VISION_VEHICLE_MODEL", str(SERVICE_ROOT / "models" / "yolov8n.pt"))))
+    plate_model: Path = field(default_factory=lambda: Path(_env("VISION_PLATE_MODEL", str(SERVICE_ROOT / "models" / "license_plate_detector.pt"))))
+    max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
+    cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
+        o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))
+    host: str = field(default_factory=lambda: _env("VISION_HOST", "0.0.0.0"))
+    port: int = field(default_factory=lambda: int(_env("VISION_PORT", "5001")))
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return int(self.max_upload_mb * 1024 * 1024)

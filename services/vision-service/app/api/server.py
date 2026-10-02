@@ -1,0 +1,144 @@
+"""FastAPI app. Nhận use case qua tham số (DI) → test chạy được với bản giả, không cần nạp model."""
+from __future__ import annotations
+
+import base64
+import binascii
+import hmac
+import logging
+
+from fastapi import Depends, FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.schemas import ApiResponse, PlateResult, PostProcessRequest, RecognizeRequest
+from app.application.recognize_plate import PlateRecognition, RecognizePlate
+from app.core.config import Settings
+from app.domain.plate import TextSegment, parse_plate
+
+log = logging.getLogger("vision.api")
+
+MESSAGES = {
+    "INVALID_IMAGE": "Ảnh không hợp lệ hoặc không giải mã được.",
+    "PLATE_NOT_READ": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
+    "LOW_CONFIDENCE": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+}
+STATUS = {"INVALID_IMAGE": 400, "PLATE_NOT_READ": 422, "LOW_CONFIDENCE": 422}
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        self.status, self.code, self.message = status, code, message
+
+
+def create_app(recognizer: RecognizePlate, settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    app = FastAPI(title="Smart Parking – Vision Service",
+                  description="Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
+                  version="1.0.0")
+    app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
+                       allow_headers=["Content-Type", "X-Api-Key"])
+    if not settings.api_key:
+        log.warning("VISION_API_KEY chưa cấu hình → API không yêu cầu khoá (chỉ chấp nhận khi chạy trên máy dev).")
+
+    def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
+        if settings.api_key and not hmac.compare_digest(x_api_key or "", settings.api_key):
+            raise ApiError(401, "UNAUTHORIZED", "Thiếu hoặc sai X-Api-Key.")
+
+    @app.middleware("http")
+    async def limit_body(request: Request, call_next):
+        length = request.headers.get("content-length")
+        # base64 tăng ~4/3 kích thước ảnh gốc.
+        if length and length.isdigit() and int(length) > settings.max_upload_bytes * 4 // 3 + 1024:
+            return _error(413, "IMAGE_TOO_LARGE", f"Ảnh tối đa {settings.max_upload_mb:g} MB.")
+        return await call_next(request)
+
+    @app.exception_handler(ApiError)
+    async def api_error(_: Request, exc: ApiError):
+        return _error(exc.status, exc.code, exc.message)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_: Request, __: RequestValidationError):
+        return _error(400, "INVALID_REQUEST", "Request không hợp lệ (body phải là JSON có trường 'image').")
+
+    @app.exception_handler(Exception)
+    async def unexpected(_: Request, exc: Exception):
+        log.exception("Lỗi không lường trước", exc_info=exc)   # chi tiết chỉ ghi log, không trả cho client
+        return _error(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống, vui lòng thử lại.")
+
+    @app.get("/health", tags=["Health"])
+    def health():
+        return {"status": "ok"}
+
+    # Hàm thường (không async): FastAPI chạy trong thread pool → suy luận CPU không chặn event loop.
+    @app.post("/api/v1/plates/recognize", tags=["Plates"], response_model=ApiResponse[PlateResult],
+              response_model_by_alias=True, dependencies=[Depends(require_api_key)])
+    def recognize(body: RecognizeRequest):
+        result = recognizer.execute(_decode(body.image, settings))
+        data = _to_dto(result)
+        if result.accepted:
+            return ApiResponse[PlateResult](success=True, message="Nhận diện biển số thành công.", data=data)
+        payload = ApiResponse[PlateResult](success=False, message=MESSAGES[result.error_code],
+                                           error_code=result.error_code, data=data)
+        return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
+
+    # ── Tương thích frontend cũ (python-ai/main.py) – giữ nguyên đường dẫn & khuôn response, thêm trường mới. ──
+    @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)])
+    def recognize_legacy(body: RecognizeRequest):
+        result = recognizer.execute(_decode(body.image, settings))
+        common = {
+            "vehicle_type_id": result.vehicle_type.legacy_id,
+            "vehicle_type_name": "Motorbike" if result.vehicle_type.value == "Unknown" else result.vehicle_type.value,
+            "confidence": result.confidence,
+            "confidence_status": result.confidence_status.value,
+            "cropped_image": _data_url(result.plate_image_jpeg),
+        }
+        if result.accepted:
+            return {"success": True, "plate": result.plate, **common, "message": "AI single-image analysis completed successfully!"}
+        return JSONResponse({"success": False, "error_code": result.error_code, "plate_candidate": result.plate_candidate,
+                             "needs_review": result.needs_review, **common, "message": MESSAGES[result.error_code]},
+                            status_code=STATUS[result.error_code])
+
+    @app.post("/api/v1/post_process", tags=["Legacy"], dependencies=[Depends(require_api_key)])
+    def post_process(body: PostProcessRequest):
+        boxes = body.bounding_boxes or []
+        segments = [TextSegment(text, body.confidence_scores[i] if i < len(body.confidence_scores) else 1.0,
+                                tuple(boxes[i]) if i < len(boxes) and len(boxes[i]) == 4 else None)
+                    for i, text in enumerate(body.raw_ocr)]
+        aspect = body.image_meta.get("aspect_ratio")
+        reading = parse_plate(segments, square_plate={"square": True, "long": False}.get(aspect))
+        return {"status": "success" if reading.success else "failed",
+                "confidence_status": reading.confidence_status.value,
+                "formatted_plate": reading.formatted_plate,
+                "avg_conf": reading.average_confidence if reading.success else None,
+                "error_code": reading.error_code}
+
+    return app
+
+
+def _decode(image: str, settings: Settings) -> bytes:
+    data = image.split(",", 1)[1] if image.startswith("data:") else image
+    try:
+        raw = base64.b64decode(data, validate=False)
+    except (binascii.Error, ValueError):
+        raise ApiError(400, "INVALID_IMAGE", MESSAGES["INVALID_IMAGE"])
+    if len(raw) > settings.max_upload_bytes:
+        raise ApiError(413, "IMAGE_TOO_LARGE", f"Ảnh tối đa {settings.max_upload_mb:g} MB.")
+    return raw
+
+
+def _to_dto(r: PlateRecognition) -> PlateResult:
+    return PlateResult(plate=r.plate, plate_candidate=r.plate_candidate, needs_review=r.needs_review,
+                       confidence=r.confidence, confidence_status=r.confidence_status.value,
+                       vehicle_type=r.vehicle_type.value, vehicle_type_id=r.vehicle_type.legacy_id,
+                       used_fallback_region=r.used_fallback_region, cropped_image=_data_url(r.plate_image_jpeg),
+                       elapsed_ms=r.elapsed_ms)
+
+
+def _data_url(jpeg: bytes | None) -> str | None:
+    return f"data:image/jpeg;base64,{base64.b64encode(jpeg).decode()}" if jpeg else None
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    body = ApiResponse[dict](success=False, message=message, error_code=code)
+    return JSONResponse(body.model_dump(mode="json", by_alias=True), status_code=status)
