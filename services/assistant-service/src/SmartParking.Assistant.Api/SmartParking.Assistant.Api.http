@@ -1,0 +1,50 @@
+@host = http://localhost:5006
+# Development: giả lập user đã đăng nhập bằng header (user001 | user002 | user003). Production dùng Bearer JWT.
+@devUser = user001
+
+### 1. Khách vãng lai tìm bãi gần (GPS ở Quận 1)
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+
+{
+  "message": "Tìm bãi gần đây còn chỗ, có mái che",
+  "location": { "latitude": 10.7769, "longitude": 106.7009 }
+}
+
+### 2. Người dùng đã đăng nhập: xe tôi đang ở đâu
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "message": "Xe của tôi đang đỗ ở đâu?"
+}
+
+### 3. Soạn bản nháp đặt chỗ (gửi conversationId từ response trước để giữ ngữ cảnh)
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "message": "Đặt cho tôi 2 tiếng ở Vincom lúc 18h tối mai, xe 51K-123.45",
+  "conversationId": null
+}
+
+### 4. Bấm "Xác nhận" bản nháp (thay conversationId + actionId từ response bước 3)
+POST {{host}}/api/assistant/conversations/<conversationId>/actions/<actionId>/confirm
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "confirm": true
+}
+
+### 5. Kênh giọng nói (transcript từ Speech-to-Text) → trả lời ngắn, không markdown
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+
+{
+  "message": "bãi nào gần nhất còn chỗ",
+  "channel": "voice",
+  "location": { "latitude": 10.7769, "longitude": 106.7009 }
+}

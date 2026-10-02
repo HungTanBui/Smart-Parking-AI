@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SmartParking.Assistant.Api/SmartParking.Assistant.Api.csproj" />
+    <Project Path="src/SmartParking.Assistant.Application/SmartParking.Assistant.Application.csproj" />
+    <Project Path="src/SmartParking.Assistant.Domain/SmartParking.Assistant.Domain.csproj" />
+    <Project Path="src/SmartParking.Assistant.Infrastructure/SmartParking.Assistant.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SmartParking.Assistant.IntegrationTests/SmartParking.Assistant.IntegrationTests.csproj" />
+    <Project Path="tests/SmartParking.Assistant.UnitTests/SmartParking.Assistant.UnitTests.csproj" />
+  </Folder>
+</Solution>

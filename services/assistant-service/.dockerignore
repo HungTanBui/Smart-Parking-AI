@@ -1,0 +1,5 @@
+**/bin
+**/obj
+llm
+tests
+**/*.user

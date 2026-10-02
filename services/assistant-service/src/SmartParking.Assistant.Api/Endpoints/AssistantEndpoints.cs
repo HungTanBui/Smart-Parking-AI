@@ -1,0 +1,200 @@
+using Microsoft.Extensions.Options;
+
+namespace SmartParking.Assistant.Api.Endpoints;
+
+public static class AssistantEndpoints
+{
+    public const string RateLimitPolicy = "assistant";
+
+    public static IEndpointRouteBuilder MapAssistantEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/assistant")
+            .WithTags("AI Assistant")
+            .RequireRateLimiting(RateLimitPolicy);
+
+        group.MapPost("/chat", ChatAsync)
+            .WithName("AssistantChat")
+            .WithSummary("Gửi tin nhắn (text hoặc transcript giọng nói) cho trợ lý AI")
+            .Produces<ApiResponse<ChatResponseData>>()
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status400BadRequest)
+            .Produces<ApiResponse<object>>(StatusCodes.Status429TooManyRequests);
+
+        group.MapPost("/conversations/{conversationId}/actions/{actionId}/confirm", ResolveActionAsync)
+            .WithName("ResolvePendingAction")
+            .WithSummary("Người dùng bấm Xác nhận (confirm=true) hoặc Huỷ (confirm=false) một bản nháp đặt/huỷ chỗ")
+            .Produces<ApiResponse<ChatResponseData>>()
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status409Conflict)
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status410Gone);
+
+        group.MapDelete("/conversations/{conversationId}", EndConversation)
+            .WithName("EndConversation")
+            .WithSummary("Kết thúc và xoá hội thoại")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status404NotFound);
+
+        // Không tính rate limit: chỉ phát được speechId do /chat cấp (đã bị rate limit) và âm thanh được cache.
+        group.MapGet("/speech/{speechId}", StreamSpeechAsync)
+            .WithName("AssistantSpeech")
+            .WithSummary("Stream giọng đọc câu trả lời (PCM 16-bit, 24 kHz, mono) – dùng speechId trong response của /chat")
+            .DisableRateLimiting()
+            .Produces(StatusCodes.Status200OK, contentType: SpeechAudioFormat.ContentType)
+            .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
+            .Produces<ApiResponse<object>>(StatusCodes.Status503ServiceUnavailable);
+
+        return app;
+    }
+
+    private static async Task StreamSpeechAsync(
+        string speechId,
+        HttpContext http,
+        ISpeechStore store,
+        ITextToSpeech tts,
+        IOptions<TtsOptions> options,
+        ILoggerFactory loggerFactory,
+        CancellationToken ct)
+    {
+        var text = store.GetText(speechId);
+        if (text is null)
+        {
+            http.Response.StatusCode = StatusCodes.Status404NotFound;
+            await http.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("speechId không tồn tại hoặc đã hết hạn.", ErrorCodes.SpeechNotFound), ct);
+            return;
+        }
+
+        var spoken = SpeechText.Prepare(text, options.Value.MaxChars);
+        http.Response.Headers["X-Audio-Sample-Rate"] = SpeechAudioFormat.SampleRate.ToString();
+        http.Response.Headers.CacheControl = "no-store";
+
+        if (store.GetAudio(spoken) is { } cached)
+        {
+            http.Response.ContentType = SpeechAudioFormat.ContentType;
+            http.Response.Headers["X-Tts-Model"] = "cache";
+            await http.Response.Body.WriteAsync(cached, ct);
+            return;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(options.Value.TimeoutSeconds));
+
+        ISpeechStream stream;
+        try
+        {
+            stream = await tts.OpenAsync(spoken, timeout.Token);
+        }
+        catch (TtsUnavailableException ex)
+        {
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await http.Response.WriteAsJsonAsync(ApiResponse<object>.Fail(ex.Message, ErrorCodes.TtsUnavailable), ct);
+            return;
+        }
+
+        using (stream)
+        {
+            http.Response.ContentType = SpeechAudioFormat.ContentType;
+            http.Response.Headers["X-Tts-Model"] = stream.Model;
+            http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>()?.DisableBuffering();
+
+            using var all = new MemoryStream();
+            try
+            {
+                await foreach (var chunk in stream.ReadChunksAsync(timeout.Token))
+                {
+                    await http.Response.Body.WriteAsync(chunk, timeout.Token);
+                    await http.Response.Body.FlushAsync(timeout.Token);
+                    all.Write(chunk);
+                }
+                store.SetAudio(spoken, all.ToArray());
+            }
+            catch (OperationCanceledException)
+            {
+                // Người dùng ngắt lời (client huỷ request) hoặc quá thời gian: dừng stream, không cache bản thiếu.
+            }
+            catch (Exception ex)
+            {
+                // Header đã gửi → không đổi được status code; chỉ log và kết thúc stream.
+                loggerFactory.CreateLogger("AssistantSpeech").LogWarning(ex, "Stream TTS bị gián đoạn (model {Model})", stream.Model);
+            }
+        }
+    }
+
+    private static string? RegisterSpeech(ISpeechStore store, ITextToSpeech tts, string reply) =>
+        tts.IsConfigured && !string.IsNullOrWhiteSpace(reply) ? store.Register(reply) : null;
+
+    private static async Task<IResult> ChatAsync(
+        ChatRequest request,
+        AssistantOrchestrator orchestrator,
+        IOptions<AssistantOptions> options,
+        ISpeechStore speech,
+        ITextToSpeech tts,
+        HttpContext http,
+        IHostEnvironment environment,
+        CancellationToken ct)
+    {
+        // Chỉ Development: ép 1 provider ("Local" / "Gemini") để so sánh chất lượng – xem llm/eval (services/assistant-service/llm).
+        var providerOverride = environment.IsDevelopment() && http.Request.Headers.TryGetValue("X-Dev-Llm-Provider", out var forced)
+            ? forced.ToString().Trim() is { Length: > 0 } name ? name : null
+            : null;
+
+        var message = request.Message?.Trim();
+        if (string.IsNullOrEmpty(message))
+            return BadRequest("Nội dung tin nhắn không được để trống.", ErrorCodes.EmptyMessage);
+        if (message.Length > options.Value.MaxMessageLength)
+            return BadRequest($"Tin nhắn tối đa {options.Value.MaxMessageLength} ký tự.", ErrorCodes.MessageTooLong);
+
+        AssistantChannel channel;
+        switch (request.Channel?.Trim().ToLowerInvariant())
+        {
+            case null or "" or "text": channel = AssistantChannel.Text; break;
+            case "voice": channel = AssistantChannel.Voice; break;
+            default: return BadRequest("channel chỉ nhận 'text' hoặc 'voice'.", ErrorCodes.InvalidChannel);
+        }
+
+        GeoPoint? location = null;
+        if (request.Location is { } loc)
+        {
+            if (loc.Latitude is < -90 or > 90 || loc.Longitude is < -180 or > 180
+                || double.IsNaN(loc.Latitude) || double.IsNaN(loc.Longitude))
+                return BadRequest("Toạ độ không hợp lệ.", ErrorCodes.InvalidLocation);
+            location = new GeoPoint(loc.Latitude, loc.Longitude);
+        }
+
+        var result = await orchestrator.ChatAsync(new ChatTurnInput(message, request.ConversationId, channel, location, providerOverride), ct);
+        return Results.Ok(ApiResponse<ChatResponseData>.Ok(
+            ChatResponseData.From(result, options.Value.IncludeDebugInfo, RegisterSpeech(speech, tts, result.Reply)),
+            result.Degraded ? "Trợ lý AI tạm gián đoạn, đang dùng chế độ dự phòng." : "Xử lý thành công."));
+    }
+
+    private static async Task<IResult> ResolveActionAsync(
+        string conversationId,
+        string actionId,
+        ResolveActionRequest request,
+        AssistantOrchestrator orchestrator,
+        ISpeechStore speech,
+        ITextToSpeech tts,
+        CancellationToken ct)
+    {
+        var resolution = await orchestrator.ResolvePendingActionAsync(conversationId, actionId, request.Confirm, ct);
+        var data = ChatResponseData.From(conversationId, resolution, RegisterSpeech(speech, tts, resolution.Message));
+
+        return resolution.Status switch
+        {
+            ActionResolutionStatus.Completed or ActionResolutionStatus.Rejected =>
+                Results.Ok(ApiResponse<ChatResponseData>.Ok(data, resolution.Message)),
+            ActionResolutionStatus.Unauthorized => Fail(resolution.Message, ErrorCodes.Unauthorized, StatusCodes.Status401Unauthorized),
+            ActionResolutionStatus.NotFound => Fail(resolution.Message, ErrorCodes.ActionNotFound, StatusCodes.Status404NotFound),
+            ActionResolutionStatus.Expired => Fail(resolution.Message, ErrorCodes.ActionExpired, StatusCodes.Status410Gone),
+            _ => Fail(resolution.Message, resolution.ErrorCode ?? ErrorCodes.ActionFailed, StatusCodes.Status409Conflict)
+        };
+    }
+
+    private static IResult EndConversation(string conversationId, AssistantOrchestrator orchestrator) =>
+        orchestrator.EndConversation(conversationId) ? Results.NoContent() : Results.NotFound();
+
+    private static IResult BadRequest(string message, string code) =>
+        Results.BadRequest(ApiResponse<ChatResponseData>.Fail(message, code));
+
+    private static IResult Fail(string message, string code, int statusCode) =>
+        Results.Json(ApiResponse<ChatResponseData>.Fail(message, code), statusCode: statusCode);
+}
