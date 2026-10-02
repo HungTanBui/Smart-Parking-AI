@@ -1,0 +1,440 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Smart Parking – Vision Service",
+  "description": "Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/health": {
+   "get": {
+    "tags": [
+     "Health"
+    ],
+    "summary": "Health",
+    "operationId": "health_health_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plates/recognize": {
+   "post": {
+    "tags": [
+     "Plates"
+    ],
+    "summary": "Recognize",
+    "operationId": "recognize_api_v1_plates_recognize_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecognizeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_PlateResult_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/stream/recognize_uploaded_image": {
+   "post": {
+    "tags": [
+     "Legacy"
+    ],
+    "summary": "Recognize Legacy",
+    "operationId": "recognize_legacy_api_v1_stream_recognize_uploaded_image_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecognizeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/post_process": {
+   "post": {
+    "tags": [
+     "Legacy"
+    ],
+    "summary": "Post Process",
+    "operationId": "post_process_api_v1_post_process_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PostProcessRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "ApiResponse_PlateResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PlateResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[PlateResult]"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "PlateResult": {
+    "properties": {
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Biển số đã xác nhận – chỉ có khi đủ tin cậy để tự động xử lý."
+     },
+     "plateCandidate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Platecandidate",
+      "description": "Kết quả đọc được; khi needsReview=true cần nhân viên xác nhận."
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview"
+     },
+     "confidence": {
+      "type": "number",
+      "title": "Confidence"
+     },
+     "confidenceStatus": {
+      "type": "string",
+      "title": "Confidencestatus",
+      "description": "high | medium | low"
+     },
+     "vehicleType": {
+      "type": "string",
+      "title": "Vehicletype",
+      "description": "Car | Motorbike | Unknown"
+     },
+     "vehicleTypeId": {
+      "type": "integer",
+      "title": "Vehicletypeid",
+      "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
+     },
+     "usedFallbackRegion": {
+      "type": "boolean",
+      "title": "Usedfallbackregion"
+     },
+     "croppedImage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Croppedimage",
+      "description": "Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu"
+     },
+     "elapsedMs": {
+      "type": "integer",
+      "title": "Elapsedms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "plateCandidate",
+     "needsReview",
+     "confidence",
+     "confidenceStatus",
+     "vehicleType",
+     "vehicleTypeId",
+     "usedFallbackRegion",
+     "croppedImage",
+     "elapsedMs"
+    ],
+    "title": "PlateResult"
+   },
+   "PostProcessRequest": {
+    "properties": {
+     "raw_ocr": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Raw Ocr",
+      "default": []
+     },
+     "confidence_scores": {
+      "items": {
+       "type": "number"
+      },
+      "type": "array",
+      "title": "Confidence Scores",
+      "default": []
+     },
+     "bounding_boxes": {
+      "anyOf": [
+       {
+        "items": {
+         "items": {
+          "type": "number"
+         },
+         "type": "array"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bounding Boxes"
+     },
+     "image_meta": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Image Meta",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "title": "PostProcessRequest"
+   },
+   "RecognizeRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "Ảnh JPEG/PNG dạng base64 (chấp nhận cả data URL 'data:image/jpeg;base64,...')."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "RecognizeRequest"
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   }
+  }
+ }
+}
