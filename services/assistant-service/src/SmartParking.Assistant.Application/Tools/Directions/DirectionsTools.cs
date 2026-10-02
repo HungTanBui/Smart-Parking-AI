@@ -1,0 +1,160 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
+using static SmartParking.Assistant.Application.Tools.JsonSchema;
+
+namespace SmartParking.Assistant.Application.Tools.Directions;
+
+internal static class TravelModes
+{
+    public static readonly string[] Allowed = ["driving", "two_wheeler", "transit", "walking"];
+
+    public static string Normalize(string? value) => Allowed.Contains(value) ? value! : "driving";
+
+    public static TravelMode ToDirections(string mode) => mode switch
+    {
+        "two_wheeler" => TravelMode.TwoWheeler,
+        "transit" => TravelMode.Transit,
+        "walking" => TravelMode.Walking,
+        _ => TravelMode.Driving
+    };
+
+    /// <summary>Giá trị travelmode của Google Maps URL.</summary>
+    public static string ToGoogleUrl(string mode) => mode == "two_wheeler" ? "two-wheeler" : mode;
+
+    public static AssistantAction RouteMap(ParkingLotInfo lot, GeoPoint? origin, string mode, string embedApiKey) =>
+        AssistantAction.RouteMap(lot, GoogleMaps.EmbedUrl(origin?.Latitude, origin?.Longitude, lot.Latitude, lot.Longitude, mode, embedApiKey));
+}
+
+/// <summary>Trả lời câu hỏi THÔNG TIN về đường đi (mất bao lâu, đi đường nào). Không tự mở Google Maps.</summary>
+public sealed class GetDirectionsTool(
+    IParkingBackendClient backend,
+    IDirectionsService directions,
+    IOptions<GoogleMapsOptions> maps,
+    ILogger<GetDirectionsTool> logger) : AssistantTool
+{
+    public override string Name => "get_directions";
+
+    public override string Description =>
+        "Thông tin đường đi THỜI GIAN THỰC (theo giao thông hiện tại) từ vị trí GPS người dùng tới một bãi: tuyến đường, thời gian, " +
+        "quãng đường, cảnh báo kẹt xe, các bước rẽ đầu. Dùng cho câu hỏi thông tin: 'mất bao lâu', 'đi đường nào', 'xa không'. " +
+        "KHÔNG dùng khi người dùng ra lệnh đi ngay (khi đó dùng start_navigation). Mỗi lần gọi mất vài giây.";
+
+    public override bool IsEnabled => directions.IsConfigured;
+
+    public override JsonObject? Parameters { get; } = ObjectOf(
+        Required("lot_id", Integer("ID bãi đỗ cần đến.")),
+        Optional("travel_mode", Text("Phương tiện. Mặc định 'driving' (ô tô).", TravelModes.Allowed)));
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        if (args.GetInt("lot_id") is not { } lotId)
+            return ToolResult.Error("MISSING_LOT", "Thiếu lot_id. Hỏi người dùng muốn đến bãi nào.");
+
+        var lot = await backend.GetParkingLotAsync(lotId, ct);
+        if (lot is null)
+            return ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.");
+
+        var mode = TravelModes.Normalize(args.GetString("travel_mode"));
+        var navigate = AssistantAction.Navigate(lot);
+        var map = TravelModes.RouteMap(lot, context.Location, mode, maps.Value.EmbedApiKey);
+
+        if (context.Location is null)
+            return new ToolResult
+            {
+                Success = false,
+                ErrorCode = "LOCATION_UNAVAILABLE",
+                ErrorMessage = "Chưa có vị trí GPS nên không tính được tuyến đường. Đề nghị bật định vị, hoặc dùng nút chỉ đường trên màn hình (Google Maps tự lấy vị trí).",
+                Actions = [navigate, map]
+            };
+
+        DirectionsResult result;
+        try
+        {
+            result = await directions.GetDirectionsAsync(context.Location, new GeoPoint(lot.Latitude, lot.Longitude), TravelModes.ToDirections(mode), ct);
+        }
+        catch (DirectionsUnavailableException ex)
+        {
+            logger.LogWarning(ex, "Không lấy được chỉ đường tới bãi {LotId}", lotId);
+            return new ToolResult
+            {
+                Success = false,
+                ErrorCode = "DIRECTIONS_UNAVAILABLE",
+                ErrorMessage = "Tạm thời không lấy được tuyến đường. Xin lỗi người dùng và mời xem bản đồ / bấm nút chỉ đường trên màn hình.",
+                Actions = [navigate, map]
+            };
+        }
+
+        var best = result.Routes[0];
+        return ToolResult.Ok(new
+        {
+            destination = new { lot_id = lot.Id, lot.Name, lot.Address, lot.AvailableSpots, lot.IsFull },
+            travel_mode = mode,
+            source = "Google Maps (qua SerpApi), tính theo giao thông hiện tại",
+            best_route = new
+            {
+                via = best.Via,
+                duration = TravelFormat.Duration(best.DurationSeconds),
+                distance = TravelFormat.Distance(best.DistanceMeters),
+                typical_duration_range = best.TypicalDurationRange,
+                notes = best.Notes,
+                first_steps = best.Steps.Select(s => $"{s.Instruction} ({s.Distance})").ToList()
+            },
+            alternative_routes = result.Routes.Skip(1).Select(r => new
+            {
+                via = r.Via,
+                duration = TravelFormat.Duration(r.DurationSeconds),
+                distance = TravelFormat.Distance(r.DistanceMeters),
+                notes = r.Notes
+            }).ToList(),
+            other_modes = result.OtherModes.Select(m => new
+            {
+                travel_mode = m.TravelMode,
+                duration = TravelFormat.Duration(m.DurationSeconds)
+            }).ToList(),
+            ui = "Màn hình đã hiện bản đồ tuyến đường và nút chỉ đường. Nếu người dùng muốn đi ngay, họ có thể nói 'dẫn đường'."
+        }, [map, navigate]);
+    }
+}
+
+/// <summary>
+/// Người dùng RA LỆNH đi ngay ("dẫn đường đi", "mở bản đồ", "đưa tôi tới đó") → frontend tự mở Google Maps
+/// sau khi đọc xong câu trả lời (điện thoại: app Google Maps chế độ dẫn đường).
+/// Không cần GPS ở server: Google Maps tự lấy vị trí thiết bị.
+/// </summary>
+public sealed class StartNavigationTool(IParkingBackendClient backend, IOptions<GoogleMapsOptions> maps) : AssistantTool
+{
+    public override string Name => "start_navigation";
+
+    public override string Description =>
+        "Mở Google Maps để BẮT ĐẦU DẪN ĐƯỜNG tới một bãi. CHỈ gọi khi người dùng ra lệnh đi ngay, ví dụ: 'dẫn đường đi', " +
+        "'mở bản đồ', 'đưa tôi tới đó', 'chỉ đường cho tôi đi'. KHÔNG gọi cho câu hỏi thông tin như 'mất bao lâu', 'đi đường nào'. " +
+        "Nếu chưa rõ bãi nào, hỏi lại trước.";
+
+    public override JsonObject? Parameters { get; } = ObjectOf(
+        Required("lot_id", Integer("ID bãi đỗ cần đến.")),
+        Optional("travel_mode", Text("Phương tiện. Mặc định 'driving' (ô tô).", TravelModes.Allowed)));
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        if (args.GetInt("lot_id") is not { } lotId)
+            return ToolResult.Error("MISSING_LOT", "Thiếu lot_id. Hỏi người dùng muốn được dẫn đường tới bãi nào.");
+
+        var lot = await backend.GetParkingLotAsync(lotId, ct);
+        if (lot is null)
+            return ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.");
+
+        var mode = TravelModes.Normalize(args.GetString("travel_mode"));
+        return ToolResult.Ok(new
+        {
+            opening_google_maps = true,
+            destination = new { lot_id = lot.Id, lot.Name, lot.AvailableSpots, lot.IsFull, lot.IsOpenNow },
+            travel_mode = mode,
+            instruction = "Nói MỘT câu ngắn rằng đang mở Google Maps dẫn đường tới bãi này (nếu bãi đầy hoặc đang đóng cửa thì cảnh báo trong cùng câu). " +
+                          "Không đọc chi tiết tuyến đường."
+        },
+        [
+            AssistantAction.StartNavigation(lot, TravelModes.ToGoogleUrl(mode)),
+            TravelModes.RouteMap(lot, context.Location, mode, maps.Value.EmbedApiKey)
+        ]);
+    }
+}

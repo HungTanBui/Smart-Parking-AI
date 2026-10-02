@@ -1,0 +1,56 @@
+namespace SmartParking.Assistant.Application.Assistant;
+
+public sealed record PendingActionOutcome(bool Success, string Message, string? ErrorCode, IReadOnlyList<AssistantAction> Actions);
+
+/// <summary>
+/// Thực thi bản nháp SAU KHI người dùng bấm xác nhận. Không đi qua LLM: câu trả lời được sinh từ kết quả Backend
+/// nên không có rủi ro model "nói nhầm" đã đặt/huỷ.
+/// </summary>
+public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger<PendingActionExecutor> logger)
+{
+    public async Task<PendingActionOutcome> ExecuteAsync(PendingAction action, CancellationToken ct)
+    {
+        var outcome = action.Kind switch
+        {
+            PendingActionKind.CreateReservation => await CreateReservationAsync(action, ct),
+            PendingActionKind.CancelReservation => await CancelReservationAsync(action, ct),
+            _ => new PendingActionOutcome(false, "Thao tác không được hỗ trợ.", "UNSUPPORTED_ACTION", [])
+        };
+
+        // Audit log (SRS: log mọi thao tác quan trọng: đặt chỗ, huỷ...)
+        logger.LogInformation("Pending action {ActionId} ({Kind}) của user {UserId} đã thực thi: success={Success} code={Code}",
+            action.Id, action.Kind, action.UserId, outcome.Success, outcome.ErrorCode);
+        return outcome;
+    }
+
+    private async Task<PendingActionOutcome> CreateReservationAsync(PendingAction action, CancellationToken ct)
+    {
+        var result = await backend.CreateReservationAsync(action.UserId, action.Reservation!, ct);
+        if (!result.Success)
+            return new PendingActionOutcome(false, $"Chưa đặt được chỗ: {result.ErrorMessage}", result.ErrorCode, []);
+
+        var r = result.Value!;
+        var message =
+            $"Đã tạo đặt chỗ #{r.Id} tại {r.LotName}, ô {r.SlotCode}, " +
+            $"từ {VietnamTime.Format(r.StartTime)} đến {VietnamTime.Format(r.EndTime)}. " +
+            (r.HoldExpiresAt is { } hold
+                ? $"Vui lòng thanh toán {Money.Format(r.EstimatedFee)} trước {VietnamTime.Format(hold)}, quá hạn đặt chỗ sẽ tự huỷ."
+                : "");
+
+        var lot = await backend.GetParkingLotAsync(r.LotId, ct);
+        return new PendingActionOutcome(true, message, null, lot is null ? [] : [AssistantAction.Navigate(lot)]);
+    }
+
+    private async Task<PendingActionOutcome> CancelReservationAsync(PendingAction action, CancellationToken ct)
+    {
+        var result = await backend.CancelReservationAsync(action.UserId, action.ReservationId!.Value, ct);
+        if (!result.Success)
+            return new PendingActionOutcome(false, $"Chưa huỷ được: {result.ErrorMessage}", result.ErrorCode, []);
+
+        var quote = result.Value!;
+        var refund = quote.RefundAmount > 0
+            ? $"Số tiền hoàn {Money.Format(quote.RefundAmount)} ({quote.RefundPercent}%) sẽ được xử lý trong 3–5 ngày làm việc."
+            : quote.Note;
+        return new PendingActionOutcome(true, $"Đã huỷ đặt chỗ #{quote.Reservation.Id}. {refund}", null, []);
+    }
+}
