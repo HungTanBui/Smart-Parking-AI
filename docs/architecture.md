@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-    FE[Frontend React] -- REST + JWT --> AS[assistant-service<br/>.NET 8]
+    FE[Frontend React] -- REST + JWT --> AS[assistant-service<br/>.NET 10]
     AS -- gRPC + JWT người dùng --> BE[Backend Service<br/>nhóm Backend]
     AS -- OpenAI-compatible API --> OL[Ollama / vLLM<br/>LLM tự host]
     AS -. dự phòng .-> GM[Gemini API]

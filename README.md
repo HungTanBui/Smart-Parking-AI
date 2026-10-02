@@ -5,7 +5,7 @@ GROUP 1 · HCM26_CPL_NET_07. Microservice; mỗi service tự tổ chức theo C
 
 | Service | Công nghệ | Chức năng | Trạng thái |
 |---|---|---|---|
-| [assistant-service](services/assistant-service) | .NET 8 | Trợ lý AI chat + giọng nói: tìm/gợi ý bãi, phí, chính sách, xe của tôi, soạn bản nháp đặt/huỷ chỗ, chỉ đường | Chạy được với Backend mock |
+| [assistant-service](services/assistant-service) | .NET 10 | Trợ lý AI chat + giọng nói: tìm/gợi ý bãi, phí, chính sách, xe của tôi, soạn bản nháp đặt/huỷ chỗ, chỉ đường | Chạy được với Backend mock |
 | [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 · EasyOCR | Nhận diện biển số VN + loại xe từ ảnh camera | Chạy được; cần train lại để tăng độ chính xác |
 
 ```
@@ -21,7 +21,7 @@ SmartParkingSystem/
 
 ## Chạy assistant-service (máy dev)
 
-Yêu cầu: .NET SDK 8 trở lên. Secret lưu bằng user-secrets, **không** ghi vào `appsettings.json`:
+Yêu cầu: .NET SDK 10 (cùng phiên bản với Backend). Secret lưu bằng user-secrets, **không** ghi vào `appsettings.json`:
 
 ```powershell
 cd services/assistant-service/src/SmartParking.Assistant.Api
