@@ -1,0 +1,42 @@
+# Nhóm AI – Assistant Service + Ollama (LLM tự host) + Vision Service (nhận diện biển số).
+#   docker compose up -d --build
+#   docker compose exec ollama ollama pull qwen2.5:7b      # hoặc nạp model fine-tune, xem services/assistant-service/llm/README.md
+# Secret lấy từ biến môi trường / file .env (KHÔNG commit): GEMINI_API_KEY, SERPAPI_API_KEY, JWT_PUBLIC_KEY_PEM, VISION_API_KEY.
+services:
+  assistant:
+    build: ./services/assistant-service
+    ports:
+      - "5006:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Llm__Providers__0: Local
+      Llm__Providers__1: Gemini
+      LocalLlm__BaseUrl: http://ollama:11434/v1/
+      LocalLlm__Model: ${LOCAL_LLM_MODEL:-smartparking-qwen-ft}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      SerpApi__ApiKey: ${SERPAPI_API_KEY:-}
+      Jwt__PublicKeyPem: ${JWT_PUBLIC_KEY_PEM:-}
+      Cors__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+  vision:
+    build: ./services/vision-service
+    ports:
+      - "5001:5001"
+    environment:
+      VISION_API_KEY: ${VISION_API_KEY:-}
+      VISION_CORS_ORIGINS: ${FRONTEND_ORIGIN:-http://localhost:5173}
+    restart: unless-stopped
+
+volumes:
+  ollama:

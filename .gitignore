@@ -1,0 +1,25 @@
+# .NET
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Dữ liệu & model lớn (không commit)
+services/assistant-service/llm/finetune/data*/
+services/assistant-service/llm/finetune/*.log
+*.gguf
+services/vision-service/data/
+services/vision-service/eval/results/latest.json
+
+# Secrets
+.env
+appsettings.*.local.json
+
+# Test cache
+.pytest_cache/
