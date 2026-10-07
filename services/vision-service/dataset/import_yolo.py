@@ -6,6 +6,9 @@
   Lớp khác (car, person...) bị bỏ. Dataset gán nhãn TỪNG KÝ TỰ (mỗi chữ một lớp) không dùng được ở bước này.
 - Chữ trên biển thường không có → plates.csv để trống plate_text, verified=0; điền sau bằng Label Studio.
 - Ảnh trùng (cùng sha1) với ảnh đã có thì bỏ qua.
+- --include REGEX: chỉ nhập ảnh có tên file khớp (vd chỉ lấy ô tô, bỏ xe máy / ảnh augment sẵn của bộ gốc):
+    python -m dataset.import_yolo --src D:/downloads/LP_detection --source lp_detection_car --license "..." \
+        --include "^CarLongPlate\\d"
 """
 from __future__ import annotations
 
@@ -47,7 +50,8 @@ def read_class_names(src: Path) -> list[str]:
     return []
 
 
-def import_yolo(src: Path, source: str, license_: str, ds: Dataset, plate_classes: set[int] | None = None) -> dict:
+def import_yolo(src: Path, source: str, license_: str, ds: Dataset, plate_classes: set[int] | None = None,
+                include: str | None = None) -> dict:
     names = read_class_names(src)
     if plate_classes is None:
         plate_classes = {i for i, n in enumerate(names) if _PLATE_NAME.search(n)} or ({0} if len(names) <= 1 else set())
@@ -58,8 +62,10 @@ def import_yolo(src: Path, source: str, license_: str, ds: Dataset, plate_classe
     known_sha = {r["sha1"] for r in rows}
     next_no = 1 + max((int(r["image_id"].rsplit("_", 1)[1]) for r in rows if r["source"] == source), default=0)
     stats = {"added": 0, "duplicate": 0, "no_label": 0, "boxes": 0, "dropped_boxes": 0}
+    keep = re.compile(include) if include else None
 
-    for img in sorted(p for p in src.rglob("*") if p.suffix.lower() in IMAGE_EXTS and "images" in p.parts):
+    for img in sorted(p for p in src.rglob("*") if p.suffix.lower() in IMAGE_EXTS and "images" in p.parts
+                      and (keep is None or keep.search(p.name))):
         label = Path(*["labels" if part == "images" else part for part in img.parts]).with_suffix(".txt")
         if not label.is_file():
             stats["no_label"] += 1
@@ -105,11 +111,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", required=True)
     ap.add_argument("--license", required=True, help="ghi đúng giấy phép của dataset gốc, vd 'CC BY 4.0'")
     ap.add_argument("--plate-classes", default="", help="id lớp biển số trong dataset gốc, vd '0,2'")
+    ap.add_argument("--include", help="regex tên file ảnh cần nhập, vd '^CarLongPlate\\d'")
     ap.add_argument("--root", type=Path, default=Dataset().root)
     args = ap.parse_args(argv)
 
     classes = {int(x) for x in args.plate_classes.split(",") if x.strip()} or None
-    s = import_yolo(args.src, args.source, args.license, Dataset(args.root), classes)
+    s = import_yolo(args.src, args.source, args.license, Dataset(args.root), classes, args.include)
     print(f"Lớp biển số: {s['classes']} · thêm {s['added']} ảnh, {s['boxes']} khung · bỏ {s['dropped_boxes']} khung lớp "
           f"khác · {s['duplicate']} ảnh trùng · {s['no_label']} ảnh không có file nhãn")
     return 0

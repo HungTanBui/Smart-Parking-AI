@@ -170,6 +170,72 @@ def test_split_keeps_same_vehicle_together_and_forces_test_sources(tmp_path):
     assert (ds.root / "splits" / "data.yaml").is_file()
 
 
+def test_fill_text_suggests_plates_for_boxes_without_text(tmp_path, monkeypatch):
+    import dataset.prelabel as prelabel
+    from app.domain.plate import TextSegment
+
+    class FakeReader:
+        def read(self, plate_image):
+            return [TextSegment("51F-888.38", 0.95)]
+
+    ds = _dataset_with_labels(tmp_path)
+    plates = ds.load_plates()
+    plates[0].update(plate_text="", verified="0", layout="")
+    ds.save_plates(plates)
+    monkeypatch.setattr(prelabel, "_ocr_reader", lambda device: FakeReader())
+    assert prelabel.fill_text(ds, "cpu") == {"boxes": 1, "filled": 1}
+    first = ds.load_plates()[0]
+    assert first["plate_text"] == "51F-888.38" and first["verified"] == "0" and first["layout"] == "1line"
+
+
+def test_vnlp_names_are_parsed_and_motorbikes_skipped(tmp_path):
+    import zipfile
+
+    from dataset.import_vnlp import import_vnlp, parse_name
+
+    assert parse_name("1_4026_1_36C26590_147_320_497_364.jpg") == ("36C-265.90", (147, 320, 497, 364))
+    assert parse_name("1_1_0_00A12345_1_1_9_9.jpg") is None          # mã tỉnh không hợp lệ
+    archive = tmp_path / "vnlp.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for i, (folder, name) in enumerate([("one_row", "1_1_1_36C26590_10_100_200_140"),
+                                            ("one_row", "1_2_1_36C26590_12_101_201_141"),   # cùng biển → bỏ
+                                            ("two_rows", "1_3_0_36C14856_50_80_150_150"),
+                                            ("two_rows_label_xe_may", "1_4_0_29M139412_5_5_60_60")]):
+            ok, buf = cv2.imencode(".jpg", make_image(tmp_path / f"v{i}.jpg", 60 + i))
+            z.writestr(f"detection/{folder}/{name}.jpg", buf.tobytes())
+    ds = Dataset(tmp_path / "ds")
+    stats = import_vnlp(archive, ds, {"one_row": 5, "two_rows": 5})
+    assert stats["one_row"] == 1 and stats["two_rows"] == 1 and stats["same_plate"] == 1
+    assert sorted(p["layout"] for p in ds.load_plates()) == ["1line", "2line"]
+    assert validate(ds)[0] == []
+
+
+def test_detector_matching_counts_hits_misses_and_extras():
+    from dataset.eval_detector import iou, match
+
+    assert iou((0, 0, 10, 10), (0, 0, 10, 10)) == 1.0
+    assert iou((0, 0, 10, 10), (20, 20, 30, 30)) == 0.0
+    truth = [(0, 0, 10, 10), (50, 50, 60, 60)]
+    preds = [(1, 1, 10, 10), (100, 100, 110, 110)]
+    tp, fn, fp, ious = match(truth, preds)
+    assert (tp, fn, fp) == (1, 1, 1) and ious[0] > 0.8
+
+
+def test_export_packs_splits_and_ocr_into_one_zip(tmp_path):
+    import zipfile
+
+    from dataset.export import export
+
+    ds = _dataset_with_labels(tmp_path)
+    split(ds, val=0.25, test=0.25, seed=3)
+    crop(ds)
+    stats = export(ds, tmp_path / "out.zip")
+    names = zipfile.ZipFile(tmp_path / "out.zip").namelist()
+    assert stats["images"] == 4 and stats["ocr"] == 4
+    assert "vn-plates/data.yaml" in names and "vn-plates/ocr/labels.csv" in names
+    assert sum(n.startswith("vn-plates/labels/") for n in names) == 4
+
+
 def test_crop_writes_ocr_samples_for_verified_plates(tmp_path):
     ds = _dataset_with_labels(tmp_path)
     plates = ds.load_plates()
