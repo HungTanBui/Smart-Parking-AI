@@ -1,0 +1,181 @@
+"""Công cụ dataset (dataset/): chạy trên ảnh tổng hợp nhỏ trong thư mục tạm – không cần model, không cần mạng."""
+import json
+
+import cv2
+import numpy as np
+
+from dataset.common import Dataset, label_file_for, read_yolo, write_yolo
+from dataset.crop import crop
+from dataset.dedupe import dedupe
+from dataset.import_yolo import import_yolo, read_class_names
+from dataset.labelstudio import build_tasks, import_export
+from dataset.plate_label import UNREADABLE, canonical_plate, snap_to_known
+from dataset.register import guess_from_filename, read_hints, register
+from dataset.split import split
+from dataset.validate import validate
+
+
+def make_image(path, seed, size=(240, 320)):
+    rng = np.random.default_rng(seed)
+    image = (rng.random((*size, 3)) * 255).astype(np.uint8)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), image)
+    return image
+
+
+def test_canonical_plate_formats_valid_labels():
+    assert canonical_plate("51f 888 38") == "51F-888.38"
+    assert canonical_plate("30V5759") == "30V-5759"
+    assert canonical_plate("51LD-123.45") == "51LD-123.45"
+    assert canonical_plate("80B-123.45") == "80B-123.45"        # xe cơ quan Trung ương (Cục CSGT cấp)
+    assert canonical_plate(UNREADABLE) == UNREADABLE
+
+
+def test_canonical_plate_rejects_typos():
+    assert canonical_plate("00A-123.45") is None                # mã tỉnh không tồn tại
+    assert canonical_plate("29I-0613") is None                  # chữ I không dùng trên biển VN
+    assert canonical_plate("51F-88") is None
+    assert canonical_plate("") is None
+
+
+def test_snapshot_filename_is_snapped_to_real_plate():
+    known = ["27F-222.27", "30F-557.75", "30E-485.88"]
+    assert guess_from_filename("27E_22227_in_20260529_195947.jpg") == "27E22227"
+    assert snap_to_known("27E22227", known) == "27F-222.27"     # hệ thống cũ đọc nhầm F → E
+    assert snap_to_known("99A12345", known) is None
+
+
+def test_label_path_mirrors_image_path():
+    assert label_file_for("images/src/src_00001.jpg") == "labels/src/src_00001.txt"
+
+
+def test_register_copies_renames_and_skips_duplicates(tmp_path):
+    src = tmp_path / "src"
+    make_image(src / "27F_22227_in_1.jpg", 1)
+    make_image(src / "30F_55775_in_2.jpg", 2)
+    (src / "copy.jpg").write_bytes((src / "27F_22227_in_1.jpg").read_bytes())
+    ds = Dataset(tmp_path / "ds")
+    stats = register(src, "legacy", "screen", "internal", ds, plate_from_filename=True,
+                     known_plates=["27F-222.27", "30F-557.75"])
+    rows = ds.load_images()
+    assert stats["added"] == 2 and stats["duplicate"] == 1
+    assert [r["image_id"] for r in rows] == ["legacy_00001", "legacy_00002"]
+    assert {r["plate_hint"] for r in rows} == {"27F-222.27", "30F-557.75"}
+    assert all((ds.root / r["file"]).is_file() for r in rows)
+
+
+def test_register_takes_plates_from_hints_csv(tmp_path):
+    src = tmp_path / "src"
+    make_image(src / "xe1.jpg", 4)
+    hints = tmp_path / "hints.csv"
+    hints.write_text("file,plate\nxe1.jpg,51g 999 99\n", encoding="utf-8")
+    ds = Dataset(tmp_path / "ds")
+    register(src, "phone", "phone", "own", ds, hints=read_hints(hints))
+    assert ds.load_images()[0]["plate_hint"] == "51G-999.99"
+
+
+def test_import_yolo_keeps_only_plate_class(tmp_path):
+    src = tmp_path / "rf"
+    src.mkdir()
+    (src / "data.yaml").write_text("train: train/images\nnc: 2\nnames:\n- car\n- license-plate\n", encoding="utf-8")
+    make_image(src / "train" / "images" / "a.jpg", 3)
+    write_yolo(src / "train" / "labels" / "a.txt", [(0, .5, .5, .8, .8), (1, .5, .7, .2, .08)])
+    assert read_class_names(src) == ["car", "license-plate"]
+    ds = Dataset(tmp_path / "ds")
+    stats = import_yolo(src, "rf_test", "CC BY 4.0", ds)
+    assert stats["added"] == 1 and stats["boxes"] == 1 and stats["dropped_boxes"] == 1
+    row = ds.load_images()[0]
+    assert read_yolo(ds.label_path(row)) == [(0, .5, .7, .2, .08)]
+    assert ds.load_plates()[0]["verified"] == "0"
+
+
+def _dataset_with_labels(tmp_path):
+    src = tmp_path / "src"
+    for i in range(4):
+        make_image(src / f"img{i}.jpg", 10 + i)
+    ds = Dataset(tmp_path / "ds")
+    register(src, "cam", "camera", "own", ds)
+    plates = []
+    texts = ["51F-888.38", "51F-888.38", "30E-485.88", "29A-061.31"]
+    for row, text in zip(ds.load_images(), texts):
+        write_yolo(ds.label_path(row), [(0, .5, .5, .3, .1)])
+        plates.append({"image_id": row["image_id"], "box_index": 0, "plate_text": text, "layout": "1line",
+                       "color": "white", "readable": "1", "verified": "1"})
+    ds.save_plates(plates)
+    return ds
+
+
+def test_validate_flags_count_mismatch_and_bad_text(tmp_path):
+    ds = _dataset_with_labels(tmp_path)
+    assert validate(ds) == ([], [])
+    plates = ds.load_plates()
+    plates[0]["plate_text"] = "51I-888.38"
+    ds.save_plates(plates + [{**plates[1], "box_index": 1}])
+    errors, _ = validate(ds)
+    assert any("không đúng mẫu biển" in e for e in errors)
+    assert any("1 khung nhưng plates.csv có 2" in e for e in errors)
+
+
+def test_labelstudio_round_trip(tmp_path):
+    ds = _dataset_with_labels(tmp_path)
+    tasks = build_tasks(ds, only_unverified=False)
+    assert len(tasks) == 4 and all(t["predictions"] for t in tasks)
+    export = []
+    for t in tasks:
+        result = [dict(r) for r in t["predictions"][0]["result"]]
+        for r in result:
+            if r["from_name"] == "plate_text":
+                r["value"] = {**r["value"], "text": ["30e 48588"]}        # người sửa chữ, gõ chưa đúng định dạng
+        export.append({"data": t["data"], "annotations": [{"result": result, "was_cancelled": False}]})
+    export[0]["annotations"][0]["result"] = [r for r in export[0]["annotations"][0]["result"]
+                                             if r["from_name"] != "plate_text"] + [
+        {**export[0]["annotations"][0]["result"][0], "from_name": "plate_text", "type": "textarea",
+         "value": {"text": ["không rõ"]}}]
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps(export, ensure_ascii=False), encoding="utf-8")
+    stats = import_export(path, ds)
+    assert stats["images"] == 4 and stats["boxes"] == 4 and len(stats["bad_text"]) == 1
+    plates = {p["image_id"]: p for p in ds.load_plates()}
+    assert plates["cam_00002"]["plate_text"] == "30E-485.88" and plates["cam_00002"]["verified"] == "1"
+    assert plates["cam_00001"]["verified"] == "0"
+
+
+def test_dedupe_clusters_near_identical_frames(tmp_path):
+    src = tmp_path / "src"
+    base = make_image(src / "a.jpg", 7)
+    cv2.imwrite(str(src / "b.jpg"), cv2.GaussianBlur(base, (3, 3), 0))
+    make_image(src / "c.jpg", 99)
+    ds = Dataset(tmp_path / "ds")
+    register(src, "cam", "camera", "own", ds)
+    found = dedupe(ds, threshold=10, apply=True)
+    assert found == [["cam_00001", "cam_00002"]]
+    assert {r["image_id"]: r["dup_of"] for r in ds.load_images()}["cam_00002"] == "cam_00001"
+
+
+def test_split_keeps_same_vehicle_together_and_forces_test_sources(tmp_path):
+    ds = _dataset_with_labels(tmp_path)
+    extra = tmp_path / "extra"
+    make_image(extra / "x.jpg", 50)
+    register(extra, "phone", "phone", "own", ds)
+    rows = ds.load_images()
+    phone = next(r for r in rows if r["source"] == "phone")
+    write_yolo(ds.label_path(phone), [(0, .5, .5, .3, .1)])
+    ds.save_plates(ds.load_plates() + [{"image_id": phone["image_id"], "box_index": 0, "plate_text": "51F-888.38",
+                                         "layout": "1line", "verified": "1"}])
+    out = split(ds, val=0.25, seed=1, test_sources={"phone"})
+    by_id = {r["image_id"]: r["split"] for r in ds.load_images()}
+    # cam_00001, cam_00002 cùng biển 51F-888.38 với ảnh nguồn phone → cả 3 vào test.
+    assert by_id["cam_00001"] == by_id["cam_00002"] == by_id[phone["image_id"]] == "test"
+    assert sum(len(v) for v in out.values()) == 5
+    assert (ds.root / "splits" / "data.yaml").is_file()
+
+
+def test_crop_writes_ocr_samples_for_verified_plates(tmp_path):
+    ds = _dataset_with_labels(tmp_path)
+    plates = ds.load_plates()
+    plates[3]["plate_text"] = UNREADABLE
+    ds.save_plates(plates)
+    stats = crop(ds)
+    assert stats == {"crops": 3, "skipped": 1}
+    lines = (ds.root / "ocr" / "labels.csv").read_text(encoding="utf-8").splitlines()
+    assert lines[1].split(",")[1] == "51F88838"

@@ -14,8 +14,10 @@ services/vision-service/
 │   └── main.py            # composition root – nơi duy nhất nạp model
 ├── models/                # yolov8n.pt (xe, COCO), license_plate_detector.pt (vùng biển)
 ├── eval/                  # labels.csv (nhãn gán bằng mắt), images/, run_eval.py, results/
-├── tests/                 # pytest: luật biển số, use case (bản giả), API, kiến trúc – không cần nạp model
+├── dataset/               # công cụ xây dataset train/test: nhập ảnh, gán nhãn trước, Label Studio, chia tập – xem README
+├── tests/                 # pytest: luật biển số, use case (bản giả), API, kiến trúc, dataset – không cần nạp model
 ├── data/legacy/           # snapshot + lịch sử cũ (dữ liệu cá nhân – KHÔNG commit)
+├── data/dataset/          # ảnh + nhãn của dataset (dữ liệu cá nhân – KHÔNG commit)
 ├── requirements.txt, requirements-dev.txt, Dockerfile
 ```
 
@@ -26,7 +28,7 @@ cd services/vision-service
 python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = không kiểm tra (chỉ dùng trên máy dev)
 .venv\Scripts\python -m app.main                           # http://localhost:5001/docs
-.venv\Scripts\python -m pytest                             # 36 test, < 1 giây
+.venv\Scripts\python -m pytest                             # 49 test, < 1 giây
 .venv\Scripts\python -m eval.run_eval                      # đo chất lượng trên bộ ảnh có nhãn
 ```
 
