@@ -7,6 +7,10 @@
   thực tế là góc dưới-phải (đã đối chiếu ảnh).
 - Chỉ lấy ô tô (one_row, two_rows); bỏ two_rows_label_xe_may. Mỗi biển số tối đa --per-plate ảnh, lấy mẫu ngẫu nhiên.
 - Chữ do tác giả VNLP gán → verified=1 (ghi chú "label=vnlp"); biển không đúng mẫu VN thì bỏ.
+- Không lấy lại biển số đã nhập trước đó (kể cả từ source khác) → có thể nhập thêm một đợt riêng làm test set:
+
+    python -m dataset.import_vnlp --zip ... --one-row 150 --two-row 100 --source vnlp_test
+    python -m dataset.split --test-sources eval_khoi,vnlp_test
 """
 from __future__ import annotations
 
@@ -41,13 +45,14 @@ def parse_name(name: str) -> tuple[str, tuple[int, int, int, int]] | None:
     return text, (x1, y1, x2, y2)
 
 
-def import_vnlp(zip_path: Path, ds: Dataset, counts: dict[str, int], per_plate: int = 1, seed: int = 42) -> dict:
+def import_vnlp(zip_path: Path, ds: Dataset, counts: dict[str, int], per_plate: int = 1, seed: int = 42,
+                source: str = SOURCE) -> dict:
     archive = zipfile.ZipFile(zip_path)
     rng = random.Random(seed)
     rows, plates = ds.load_images(), ds.load_plates()
     known_sha = {r["sha1"] for r in rows}
-    taken_plates = {p["plate_text"] for p in plates if p.get("notes", "").startswith("label=vnlp")}
-    next_no = 1 + max((int(r["image_id"].rsplit("_", 1)[1]) for r in rows if r["source"] == SOURCE), default=0)
+    taken_plates = {p["plate_text"] for p in plates if p.get("plate_text")}
+    next_no = 1 + max((int(r["image_id"].rsplit("_", 1)[1]) for r in rows if r["source"] == source), default=0)
     stats = {"added": 0, "bad_name": 0, "same_plate": 0}
 
     for subset, layout in SUBSETS.items():
@@ -72,13 +77,13 @@ def import_vnlp(zip_path: Path, ds: Dataset, counts: dict[str, int], per_plate: 
             if sha in known_sha or image is None:
                 continue
             h, w = image.shape[:2]
-            image_id = f"{SOURCE}_{next_no:05d}"
-            rel = f"images/{SOURCE}/{image_id}.jpg"
+            image_id = f"{source}_{next_no:05d}"
+            rel = f"images/{source}/{image_id}.jpg"
             (ds.root / rel).parent.mkdir(parents=True, exist_ok=True)
             (ds.root / rel).write_bytes(data)
-            write_yolo(ds.root / "labels" / SOURCE / f"{image_id}.txt", [(0, *xyxy_to_yolo(box, w, h))])
+            write_yolo(ds.root / "labels" / source / f"{image_id}.txt", [(0, *xyxy_to_yolo(box, w, h))])
             light = brightness(image)
-            rows.append({"image_id": image_id, "file": rel, "source": SOURCE, "license": LICENSE, "capture": "camera",
+            rows.append({"image_id": image_id, "file": rel, "source": source, "license": LICENSE, "capture": "camera",
                          "width": w, "height": h, "sha1": sha, "brightness": f"{light:.1f}",
                          "lighting": "night" if light < NIGHT_BRIGHTNESS else "day", "plate_hint": text,
                          "notes": f"orig={name.rsplit('/', 1)[1]}"})
@@ -105,11 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--two-row", type=int, default=800, help="số ảnh biển 2 dòng cần lấy")
     ap.add_argument("--per-plate", type=int, default=1, help="tối đa bao nhiêu ảnh cho cùng một biển số")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--source", default=SOURCE, help="tên source ghi vào images.csv (vd vnlp_test làm test set)")
     ap.add_argument("--root", type=Path, default=Dataset().root)
     args = ap.parse_args(argv)
 
     s = import_vnlp(args.zip, Dataset(args.root), {"one_row": args.one_row, "two_rows": args.two_row},
-                    args.per_plate, args.seed)
+                    args.per_plate, args.seed, args.source)
     print(f"Thêm {s['added']} ảnh (1 dòng {s['one_row']}, 2 dòng {s['two_rows']}) · bỏ {s['same_plate']} ảnh trùng "
           f"biển · {s['bad_name']} tên file không đúng mẫu / biển không hợp lệ")
     return 0

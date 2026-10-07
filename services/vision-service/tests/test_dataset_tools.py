@@ -227,6 +227,9 @@ def test_vnlp_names_are_parsed_and_motorbikes_skipped(tmp_path):
     assert stats["one_row"] == 1 and stats["two_rows"] == 1 and stats["same_plate"] == 1
     assert sorted(p["layout"] for p in ds.load_plates()) == ["1line", "2line"]
     assert validate(ds)[0] == []
+    # Đợt nhập thêm làm test set: source riêng, không lấy lại biển đã có trong dataset.
+    again = import_vnlp(archive, ds, {"one_row": 5, "two_rows": 5}, source="vnlp_test")
+    assert again["added"] == 0 and {r["source"] for r in ds.load_images()} == {"vnlp"}
 
 
 def test_detector_matching_counts_hits_misses_and_extras():
