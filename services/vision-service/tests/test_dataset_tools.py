@@ -240,8 +240,9 @@ def test_crop_writes_ocr_samples_for_verified_plates(tmp_path):
     ds = _dataset_with_labels(tmp_path)
     plates = ds.load_plates()
     plates[3]["plate_text"] = UNREADABLE
+    plates[2]["readable"] = "0"          # bị che một phần: có chữ nhưng ảnh cắt không đủ ký tự
     ds.save_plates(plates)
     stats = crop(ds)
-    assert stats == {"crops": 3, "skipped": 1}
+    assert stats == {"crops": 2, "skipped": 2}
     lines = (ds.root / "ocr" / "labels.csv").read_text(encoding="utf-8").splitlines()
     assert lines[1].split(",")[1] == "51F88838"

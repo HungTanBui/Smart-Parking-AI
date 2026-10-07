@@ -34,7 +34,9 @@ def crop(ds: Dataset, include_unverified: bool = False) -> dict:
         h, w = image.shape[:2]
         for (_, cx, cy, bw, bh), p in zip(read_yolo(label), mine):
             text = canonical_plate(p.get("plate_text"))
-            if text in (None, UNREADABLE) or (p.get("verified") != "1" and not include_unverified):
+            # readable=0: biển bị che một phần – chữ biết nhờ khung hình khác của cùng xe, ảnh cắt không đủ ký tự.
+            unchecked = p.get("verified") != "1" and not include_unverified
+            if text in (None, UNREADABLE) or p.get("readable") == "0" or unchecked:
                 skipped += 1
                 continue
             x1, y1, x2, y2 = yolo_to_xyxy(cx, cy, bw * (1 + 2 * PAD), bh * (1 + 2 * PAD), w, h)
