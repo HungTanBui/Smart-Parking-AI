@@ -15,6 +15,9 @@ EDGE_TOLERANCE_PX = 10
 VEHICLE_LOWER_RATIO = 0.28
 CLOSEUP_LOWER_START = 0.45
 SQUARE_PLATE_MAX_ASPECT = 2.0   # rộng/cao < 2 → biển vuông 2 dòng
+# Khung YOLO ôm sát viền biển → cắt sát làm OCR mất ký tự ở mép (đọc "29A-0613" thay vì 29A-061.31 mà vẫn tự tin).
+# Nới mỗi phía 15% chiều rộng/cao: trên eval/ đọc đúng 2 → 8/14, sai-mà-chấp-nhận 4 → 0 (model plate_yolov8n_vn).
+PLATE_PADDING = 0.15
 
 
 @dataclass(frozen=True)
@@ -85,12 +88,18 @@ class RecognizePlate:
         if self._plates is not None:
             for plate in sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True):
                 if vehicle is None or _inside(plate.box, vehicle.box):
-                    return plate.box, False
+                    return _padded(plate.box, *self._images.size(image)), False
         if vehicle is not None:
             x1, y1, x2, y2 = vehicle.box
             return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True
         width, height = self._images.size(image)
         return (0, height * CLOSEUP_LOWER_START, width, height), True
+
+
+def _padded(box: Box, width: int, height: int) -> Box:
+    x1, y1, x2, y2 = box
+    dx, dy = (x2 - x1) * PLATE_PADDING, (y2 - y1) * PLATE_PADDING
+    return max(0, x1 - dx), max(0, y1 - dy), min(width, x2 + dx), min(height, y2 + dy)
 
 
 def _inside(inner: Box, outer: Box) -> bool:

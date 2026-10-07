@@ -43,6 +43,15 @@ def test_closeup_without_vehicle_uses_best_plate():
     assert r.accepted and r.vehicle_type is VehicleType.UNKNOWN
 
 
+def test_detected_plate_is_padded_before_ocr_but_stays_inside_image():
+    from app.application.recognize_plate import PLATE_PADDING, _padded
+
+    x1, y1, x2, y2 = _padded((100, 200, 300, 250), 1000, 600)
+    assert (x1, x2) == (100 - 200 * PLATE_PADDING, 300 + 200 * PLATE_PADDING)
+    assert (y1, y2) == (200 - 50 * PLATE_PADDING, 250 + 50 * PLATE_PADDING)
+    assert _padded((0, 0, 1000, 600), 1000, 600) == (0, 0, 1000, 600)
+
+
 def test_vehicle_type_comes_from_most_confident_vehicle():
     bike = Detection((100, 100, 900, 550), 0.95, VehicleType.MOTORBIKE)
     r = recognizer([("59X1", 0.95), ("123.45", 0.95)], vehicles=(CAR, bike)).execute(b"img")
