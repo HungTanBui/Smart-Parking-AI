@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import random
 import sys
+from collections import Counter
 from pathlib import Path
 
 from dataset.common import CLASS_NAMES, SPLITS, Dataset, plates_by_image
@@ -58,17 +59,23 @@ def split(ds: Dataset, val: float = 0.15, test: float = 0.15, seed: int = 42,
     forced_test = {g for g, rows in members.items() if test_sources and any(r["source"] in test_sources for r in rows)}
     chosen = {s: set() for s in SPLITS}
     chosen["test"] |= forced_test
-    counts = {s: sum(len(members[g]) for g in chosen[s]) for s in SPLITS}
-    remaining = len(images) - counts["test"]
     test_share = 0.0 if test_sources else test
-    target = {"train": remaining * (1 - val - test_share), "val": remaining * val, "test": remaining * test_share}
-    # Nhóm lớn xếp trước (1 xe có thể chiếm hàng chục frame) vào tập đang thiếu nhiều nhất → tỉ lệ sát mục tiêu.
-    rng = random.Random(seed)
     open_splits = ("train", "val") if test_sources else SPLITS
-    for g in sorted(set(members) - forced_test, key=lambda g: (-len(members[g]), rng.random())):
-        s = max(open_splits, key=lambda s: target[s] - counts[s])
-        chosen[s].add(g)
-        counts[s] += len(members[g])
+    # Chia riêng từng nguồn ảnh (theo nguồn chiếm đa số trong nhóm) → val có đủ cả ảnh camera cổng lẫn ảnh cận cảnh,
+    # không để nguồn có nhóm to (1 xe hàng chục frame) dồn hết vào train.
+    by_source: dict[str, list[str]] = {}
+    for g in sorted(set(members) - forced_test):
+        by_source.setdefault(Counter(r["source"] for r in members[g]).most_common(1)[0][0], []).append(g)
+    rng = random.Random(seed)
+    for source in sorted(by_source):
+        total = sum(len(members[g]) for g in by_source[source])
+        target = {"train": total * (1 - val - test_share), "val": total * val, "test": total * test_share}
+        counts = dict.fromkeys(SPLITS, 0)
+        # Nhóm lớn xếp trước vào tập đang thiếu nhiều nhất → tỉ lệ sát mục tiêu.
+        for g in sorted(by_source[source], key=lambda g: (-len(members[g]), rng.random())):
+            s = max(open_splits, key=lambda s: target[s] - counts[s])
+            chosen[s].add(g)
+            counts[s] += len(members[g])
 
     out = {s: [] for s in SPLITS}
     for s in SPLITS:

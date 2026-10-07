@@ -1,5 +1,6 @@
 """Công cụ dataset (dataset/): chạy trên ảnh tổng hợp nhỏ trong thư mục tạm – không cần model, không cần mạng."""
 import json
+from collections import Counter
 
 import cv2
 import numpy as np
@@ -168,6 +169,24 @@ def test_split_keeps_same_vehicle_together_and_forces_test_sources(tmp_path):
     assert by_id["cam_00001"] == by_id["cam_00002"] == by_id[phone["image_id"]] == "test"
     assert sum(len(v) for v in out.values()) == 5
     assert (ds.root / "splits" / "data.yaml").is_file()
+
+
+def test_split_shares_every_source_between_train_and_val(tmp_path):
+    ds = Dataset(tmp_path / "ds")
+    images, plates = [], []
+    # Nguồn "gate": 1 xe chiếm 30 frame + 30 xe mỗi xe 1 frame; nguồn "web": 60 xe mỗi xe 1 ảnh.
+    specs = ([("gate", "51F-888.38")] * 30 + [("gate", f"51F-{100 + i}.{10 + i}") for i in range(30)]
+             + [("web", f"30A-{100 + i}.{10 + i}") for i in range(60)])
+    for n, (source, text) in enumerate(specs):
+        iid = f"{source}_{n:05d}"
+        images.append({"image_id": iid, "file": f"images/{source}/{iid}.jpg", "source": source})
+        plates.append({"image_id": iid, "box_index": 0, "plate_text": text, "verified": "1"})
+    ds.save_images(images)
+    ds.save_plates(plates)
+    split(ds, val=0.2, test=0.0, seed=3)
+    val = Counter(r["source"] for r in ds.load_images() if r["split"] == "val")
+    assert val["gate"] >= 6 and val["web"] >= 6      # không để xe 30 frame kéo cả nguồn "gate" vào train
+    assert len({r["split"] for r in ds.load_images() if r["source"] == "gate" and r["image_id"] < "gate_00030"}) == 1
 
 
 def test_fill_text_suggests_plates_for_boxes_without_text(tmp_path, monkeypatch):
