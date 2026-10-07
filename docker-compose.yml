@@ -12,7 +12,7 @@ services:
       Llm__Providers__0: Local
       Llm__Providers__1: Gemini
       LocalLlm__BaseUrl: http://ollama:11434/v1/
-      LocalLlm__Model: ${LOCAL_LLM_MODEL:-smartparking-qwen-ft}
+      LocalLlm__Model: ${LOCAL_LLM_MODEL:-qwen2.5:7b}
       Gemini__ApiKey: ${GEMINI_API_KEY:-}
       SerpApi__ApiKey: ${SERPAPI_API_KEY:-}
       Jwt__PublicKeyPem: ${JWT_PUBLIC_KEY_PEM:-}
