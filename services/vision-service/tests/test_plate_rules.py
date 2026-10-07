@@ -35,6 +35,10 @@ def test_unknown_province_is_rejected():
     assert not parse_plate([seg("00A12345")]).success
 
 
+def test_central_agency_province_80_is_accepted():
+    assert parse_plate([seg("80B12345")]).formatted_plate == "80B-123.45"
+
+
 def test_letters_never_used_on_vn_plates_are_corrected_or_rejected():
     # "I" không có trên biển VN → không được trả "29I-0613" như bản cũ.
     r = parse_plate([seg("29I0613", conf=0.82)])
