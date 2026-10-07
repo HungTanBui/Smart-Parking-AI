@@ -3,6 +3,7 @@ file snapshot vì đó là kết quả chính hệ thống tự đọc).
 
     python -m eval.run_eval                     # chạy từ services/vision-service
     python -m eval.run_eval --out eval/results/baseline.json
+    python -m eval.run_eval --split test        # chấm trên test set của dataset (data/dataset, xem dataset/README.md)
 
 Chỉ số quan trọng với bãi xe: SAI MÀ VẪN TỰ ĐỘNG CHẤP NHẬN (tính tiền nhầm xe / cho nhầm xe ra) phải bằng 0;
 đọc chưa chắc thì chuyển nhân viên xác nhận (review) – chậm hơn nhưng an toàn.
@@ -19,8 +20,25 @@ from pathlib import Path
 from app.core.config import Settings
 from app.domain.plate import same_plate
 from app.main import build_recognizer
+from dataset.common import SPLITS, Dataset, plates_by_image
+from dataset.plate_label import UNREADABLE, canonical_plate
 
 HERE = Path(__file__).resolve().parent
+
+
+def dataset_rows(ds: Dataset, split: str) -> list[dict]:
+    """Ảnh thuộc `split` có đúng 1 biển, đã duyệt và đọc được trọn vẹn → nhãn cho cả pipeline (tìm biển + đọc chữ)."""
+    plates = plates_by_image(ds.load_plates())
+    rows = []
+    for img in ds.load_images():
+        mine = plates.get(img["image_id"], [])
+        if img.get("split") != split or len(mine) != 1:
+            continue
+        p = mine[0]
+        text = canonical_plate(p.get("plate_text"))
+        if p.get("verified") == "1" and p.get("readable") != "0" and text not in (None, UNREADABLE):
+            rows.append({"file": img["file"], "expected_plate": text, "layout": p.get("layout", "")})
+    return rows
 
 
 def main() -> int:
@@ -28,15 +46,22 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", default=str(HERE / "labels.csv"))
-    ap.add_argument("--out", default=str(HERE / "results" / "latest.json"))
+    ap.add_argument("--split", choices=SPLITS, help="chấm trên một tập của dataset thay cho eval/labels.csv")
+    ap.add_argument("--out", default=None, help="mặc định eval/results/latest.json; với --split: data/dataset/reports/")
     args = ap.parse_args()
 
     recognizer = build_recognizer(Settings())
-    rows = list(csv.DictReader(open(args.labels, encoding="utf-8")))
+    if args.split:   # kết quả từng ảnh có biển số thật → ghi vào data/ (không commit), README chỉ ghi số tổng hợp
+        ds = Dataset()
+        rows, images, out = dataset_rows(ds, args.split), ds.root, ds.reports / f"e2e_{args.split}.json"
+    else:
+        rows = list(csv.DictReader(open(args.labels, encoding="utf-8")))
+        images, out = HERE / "images", HERE / "results" / "latest.json"
+    out = Path(args.out) if args.out else out
     results, counts = [], {"correct_accepted": 0, "wrong_accepted": 0, "review_correct": 0, "review_wrong": 0, "not_read": 0}
 
     for row in rows:
-        r = recognizer.execute((HERE / "images" / row["file"]).read_bytes())
+        r = recognizer.execute((images / row["file"]).read_bytes())
         if r.accepted:
             outcome = "correct_accepted" if same_plate(r.plate, row["expected_plate"]) else "wrong_accepted"
         elif r.plate_candidate:
@@ -50,7 +75,7 @@ def main() -> int:
               f"{r.confidence_status.value:<6} {r.elapsed_ms:>5} ms  {mark}")
         results.append({"file": row["file"], "expected": row["expected_plate"], "plate": r.plate,
                         "candidate": r.plate_candidate, "status": r.confidence_status.value, "outcome": outcome,
-                        "fallback": r.used_fallback_region, "ms": r.elapsed_ms})
+                        "fallback": r.used_fallback_region, "ms": r.elapsed_ms, "layout": row.get("layout", "")})
 
     n = len(rows)
     read_right = counts["correct_accepted"] + counts["review_correct"]
@@ -58,11 +83,17 @@ def main() -> int:
                "read_correctly": read_right,
                "auto_accept_precision": round(counts["correct_accepted"] / max(1, counts["correct_accepted"] + counts["wrong_accepted"]), 3),
                "p50_ms": int(statistics.median(x["ms"] for x in results))}
+    for layout in sorted({x["layout"] for x in results} - {""}):
+        mine = [x for x in results if x["layout"] == layout]
+        right = sum(x["outcome"] in ("correct_accepted", "review_correct") for x in mine)
+        summary[f"read_correctly_{layout}"] = f"{right}/{len(mine)}"
     print(f"\n  Đọc đúng {read_right}/{n} · tự động chấp nhận đúng {counts['correct_accepted']} · "
           f"SAI mà vẫn chấp nhận {counts['wrong_accepted']} · cần review {counts['review_correct'] + counts['review_wrong']} · "
           f"không đọc được {counts['not_read']} · p50 {summary['p50_ms']} ms")
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out).write_text(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=1), encoding="utf-8")
+    for key in (k for k in summary if k.startswith("read_correctly_")):
+        print(f"  {key.removeprefix('read_correctly_')}: đọc đúng {summary[key]}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 
 
