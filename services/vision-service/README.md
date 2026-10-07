@@ -29,8 +29,9 @@ cd services/vision-service
 python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = không kiểm tra (chỉ dùng trên máy dev)
 .venv\Scripts\python -m app.main                           # http://localhost:5001/docs
-.venv\Scripts\python -m pytest                             # 53 test, vài giây
+.venv\Scripts\python -m pytest                             # 55 test, vài giây
 .venv\Scripts\python -m eval.run_eval                      # đo chất lượng trên bộ ảnh có nhãn
+.venv\Scripts\python -m eval.run_eval --split test         # ... trên test set 325 ảnh của dataset/ (cần data/dataset)
 ```
 
 | Biến môi trường | Mặc định | |
@@ -73,9 +74,11 @@ notebook `training/`). Trên 450 ảnh val: tìm đúng biển **100 %** (model 
 IoU 0,88. Khung model mới ôm sát hơn nên use case nới khung 15% (`PLATE_PADDING`) trước khi OCR – không nới thì OCR mất
 ký tự ở mép và có 4 ca sai-mà-chấp-nhận. Đổi lại model cũ: `VISION_PLATE_MODEL=models/license_plate_detector.pt`.
 
-Còn yếu: **biển 2 dòng chưa đọc được** (cả 3 ảnh) và thời gian > 1 s/ảnh trên CPU → Module 3 train bộ đọc ký tự riêng
-(dữ liệu: `data/dataset/ocr/`), Module 5 tối ưu tốc độ (ONNX). Bộ eval chỉ 14 ảnh, phần lớn chụp lại màn hình → số liệu
-chỉ mang tính tham khảo; cần test set camera thật ≥ 200 ảnh (SRS 6.2.2).
+Bộ eval 14 ảnh quá nhỏ: trên **test set 325 ảnh** của dataset (camera thật, không trùng xe với train) model mới đọc
+đúng 109/325 (cũ 98), nhưng **vẫn có 18 ca đọc sai mà tự động chấp nhận** (cũ 21) – lỗi nằm ở EasyOCR (sai cả khi tự
+tin "high"), biển 2 dòng chỉ đọc đúng 7/105, thời gian > 1 s/ảnh trên CPU. Chi tiết: [dataset/README.md](dataset/README.md).
+→ Module 3 train bộ đọc ký tự riêng (dữ liệu: `data/dataset/ocr/`), Module 5 tối ưu tốc độ (ONNX) + bỏ phiếu nhiều frame.
+**Chưa dùng để tự động mở barrier** khi chưa có các bước đó.
 
 ## Ghi chú
 
