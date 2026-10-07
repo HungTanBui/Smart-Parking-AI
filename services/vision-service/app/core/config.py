@@ -17,7 +17,8 @@ class Settings:
     api_key: str = field(default_factory=lambda: _env("VISION_API_KEY"))
     device: str = field(default_factory=lambda: _env("VISION_DEVICE", "auto"))            # auto | cpu | cuda
     vehicle_model: Path = field(default_factory=lambda: Path(_env("VISION_VEHICLE_MODEL", str(SERVICE_ROOT / "models" / "yolov8n.pt"))))
-    plate_model: Path = field(default_factory=lambda: Path(_env("VISION_PLATE_MODEL", str(SERVICE_ROOT / "models" / "license_plate_detector.pt"))))
+    # plate_yolov8n_vn.pt: YOLOv8n train lại trên dataset biển VN (dataset/README.md); bản cũ license_plate_detector.pt vẫn giữ.
+    plate_model: Path = field(default_factory=lambda: Path(_env("VISION_PLATE_MODEL", str(SERVICE_ROOT / "models" / "plate_yolov8n_vn.pt"))))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))

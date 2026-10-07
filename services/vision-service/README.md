@@ -59,18 +59,23 @@ kèm `plate_candidate` thay vì báo thành công.
 
 ## Chất lượng hiện tại (eval/labels.csv, 14 ảnh)
 
-| | python-ai (bản gốc) | vision-service |
-|---|---|---|
-| **Đọc SAI nhưng vẫn tự động chấp nhận** | **5** | **0** |
-| Đọc đúng (kể cả cần xác nhận) | 3 | 3 |
-| Tự động chấp nhận đúng | 3 | 1 |
-| Cần nhân viên xác nhận | 0 | 7 |
-| Không đọc được | 6 | 6 |
-| Thời gian / ảnh (CPU) | ~0,7–1,5 s | ~0,6–1,4 s |
+| | python-ai (bản gốc) | vision-service (license_plate_detector.pt) | **+ plate_yolov8n_vn.pt, nới khung 15%** |
+|---|---|---|---|
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | **5** | **0** | **0** |
+| Đọc đúng (kể cả cần xác nhận) | 3 | 3 | **8** |
+| Tự động chấp nhận đúng | 3 | 1 | **6** |
+| Cần nhân viên xác nhận | 0 | 7 | 4 |
+| Không đọc được | 6 | 6 | 4 |
+| Thời gian / ảnh (CPU, p50) | ~0,7–1,5 s | ~1,0 s | ~1,7 s |
 
-Tái cấu trúc chỉ làm hệ thống **an toàn** (không tự động chấp nhận kết quả đoán). Muốn **đọc đúng nhiều hơn** cần train lại:
-YOLO phát hiện biển trên dataset biển số VN + bộ nhận diện ký tự cho biển VN (1 và 2 dòng), so sánh bằng `eval/run_eval.py`.
-Ảnh trong `eval/images` phần lớn là ảnh chụp lại màn hình điện thoại – nên bổ sung ảnh camera thật tại bãi.
+`plate_yolov8n_vn.pt` = YOLOv8n train lại trên dataset biển VN (3.073 ảnh, xem [dataset/README.md](dataset/README.md),
+notebook `training/`). Trên 450 ảnh val: tìm đúng biển **100 %** (model cũ 74,4 %; biển 1 dòng 62 %), khung đúng 99,6 %,
+IoU 0,88. Khung model mới ôm sát hơn nên use case nới khung 15% (`PLATE_PADDING`) trước khi OCR – không nới thì OCR mất
+ký tự ở mép và có 4 ca sai-mà-chấp-nhận. Đổi lại model cũ: `VISION_PLATE_MODEL=models/license_plate_detector.pt`.
+
+Còn yếu: **biển 2 dòng chưa đọc được** (cả 3 ảnh) và thời gian > 1 s/ảnh trên CPU → Module 3 train bộ đọc ký tự riêng
+(dữ liệu: `data/dataset/ocr/`), Module 5 tối ưu tốc độ (ONNX). Bộ eval chỉ 14 ảnh, phần lớn chụp lại màn hình → số liệu
+chỉ mang tính tham khảo; cần test set camera thật ≥ 200 ảnh (SRS 6.2.2).
 
 ## Ghi chú
 
