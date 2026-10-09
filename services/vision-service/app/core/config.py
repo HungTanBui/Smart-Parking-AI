@@ -19,6 +19,9 @@ class Settings:
     vehicle_model: Path = field(default_factory=lambda: Path(_env("VISION_VEHICLE_MODEL", str(SERVICE_ROOT / "models" / "yolov8n.pt"))))
     # plate_yolov8n_vn.pt: YOLOv8n train lại trên dataset biển VN (dataset/README.md); bản cũ license_plate_detector.pt vẫn giữ.
     plate_model: Path = field(default_factory=lambda: Path(_env("VISION_PLATE_MODEL", str(SERVICE_ROOT / "models" / "plate_yolov8n_vn.pt"))))
+    # YOLO: onnx = ONNX Runtime (nhanh trên CPU, không cần PyTorch – dùng file .onnx cùng tên với model .pt);
+    # torch = Ultralytics; auto = onnx nếu có đủ file .onnx.
+    runtime: str = field(default_factory=lambda: _env("VISION_RUNTIME", "auto"))
     # Bộ đọc chữ: crnn = model train riêng cho biển VN (ONNX, training/plate_ocr); easyocr = bản cũ;
     # auto = crnn nếu có file model, không thì easyocr.
     ocr_engine: str = field(default_factory=lambda: _env("VISION_OCR_ENGINE", "auto"))

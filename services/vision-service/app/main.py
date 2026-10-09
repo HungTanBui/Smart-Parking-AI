@@ -16,10 +16,20 @@ log = logging.getLogger("vision")
 
 
 def resolve_device(requested: str) -> str:
-    import torch
-    if requested == "auto":
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    return requested
+    if requested != "auto":
+        return requested
+    try:
+        import torch
+    except ImportError:          # bản cài chỉ có ONNX Runtime
+        return "cpu"
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def resolve_runtime(settings: Settings) -> str:
+    if settings.runtime != "auto":
+        return settings.runtime
+    wanted = [settings.vehicle_model] + ([settings.plate_model] if settings.plate_model.is_file() else [])
+    return "onnx" if all(m.with_suffix(".onnx").is_file() for m in wanted) else "torch"
 
 
 @dataclass
@@ -33,19 +43,30 @@ class Components:
 
 
 def build_components(settings: Settings) -> Components:
-    from app.infrastructure.detection.yolo import YoloPlateDetector, YoloVehicleDetector
     from app.infrastructure.imaging.opencv_images import OpenCvImages
 
     device = resolve_device(settings.device)
-    log.info("Nạp model trên %s: xe=%s, biển số=%s", device, settings.vehicle_model, settings.plate_model)
-    plates = None
-    if settings.plate_model.is_file():
-        plates = YoloPlateDetector(str(settings.plate_model), device)
+    runtime = resolve_runtime(settings)
+    if runtime == "onnx":
+        from app.infrastructure.detection.onnx_yolo import OnnxPlateDetector as PlateDetector
+        from app.infrastructure.detection.onnx_yolo import OnnxVehicleDetector as VehicleDetector
+        vehicle_model = settings.vehicle_model.with_suffix(".onnx")
+        plate_model = settings.plate_model.with_suffix(".onnx")
+        load = {}
     else:
-        log.warning("Không thấy %s → chỉ đoán vùng biển số theo hình học (độ tin cậy bị hạ).", settings.plate_model)
-    vehicles = YoloVehicleDetector(str(settings.vehicle_model), device)
-    spot_vehicles = YoloVehicleDetector(str(settings.vehicle_model), device, settings.spot_imgsz, settings.spot_conf,
-                                        shared=vehicles)
+        from app.infrastructure.detection.yolo import YoloPlateDetector as PlateDetector
+        from app.infrastructure.detection.yolo import YoloVehicleDetector as VehicleDetector
+        vehicle_model, plate_model = settings.vehicle_model, settings.plate_model
+        load = {"device": device}
+    log.info("Nạp model (%s, %s): xe=%s, biển số=%s", runtime, device, vehicle_model, plate_model)
+    plates = None
+    if plate_model.is_file():
+        plates = PlateDetector(str(plate_model), **load)
+    else:
+        log.warning("Không thấy %s → chỉ đoán vùng biển số theo hình học (độ tin cậy bị hạ).", plate_model)
+    vehicles = VehicleDetector(str(vehicle_model), **load)
+    spot_vehicles = VehicleDetector(str(vehicle_model), imgsz=settings.spot_imgsz, conf=settings.spot_conf,
+                                    shared=vehicles, **load)
     return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), threading.Lock())
 
 
