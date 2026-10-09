@@ -34,7 +34,7 @@ def post(api, name: str):
 
 
 @pytest.mark.parametrize("name, plate", [("lamborghini_51F88838.jpeg", "51F-888.38"),
-                                         ("bmw_51G99999.jpg", "51G-999.99"),
+                                         ("bmw_51G99999.jpg", "51G-999.99"),     # xe tự tin nhất là xe khác ở góc ảnh
                                          ("camry_30V5759.png", "30V-5759")])
 def test_clear_plates_are_read_end_to_end(api, name, plate):
     r = post(api, name)

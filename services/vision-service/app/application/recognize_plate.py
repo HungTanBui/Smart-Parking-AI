@@ -55,8 +55,7 @@ class RecognizePlate:
 
         with self._lock:
             vehicles = sorted(self._vehicles.detect(image), key=lambda d: d.score, reverse=True)
-            vehicle = vehicles[0] if vehicles else None
-            region, used_fallback = self._plate_region(image, vehicle)
+            region, used_fallback, vehicle = self._plate_region(image, vehicles)
             crop = self._images.crop(image, region)
             if crop is None:
                 return _failure("PLATE_NOT_READ", _type_of(vehicle), None, used_fallback, started)
@@ -84,16 +83,23 @@ class RecognizePlate:
             elapsed_ms=_ms(started),
         )
 
-    def _plate_region(self, image, vehicle: Detection | None) -> tuple[Box, bool]:
-        if self._plates is not None:
-            for plate in sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True):
-                if vehicle is None or _inside(plate.box, vehicle.box):
-                    return _padded(plate.box, *self._images.size(image)), False
+    def _plate_region(self, image, vehicles: list[Detection]) -> tuple[Box, bool, Detection | None]:
+        """→ (vùng biển, có phải vùng đoán không, xe chứa biển). Xét mọi xe (ảnh chụp sát đầu xe: xe tự tin nhất có thể
+        là xe khác ở góc ảnh); biển nằm ngoài mọi xe (chữ trên biển quảng cáo...) bị bỏ qua."""
+        size = self._images.size(image)
+        plates = sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True) if self._plates else []
+        for vehicle in vehicles:
+            for plate in plates:
+                if _inside(plate.box, vehicle.box):
+                    return _padded(plate.box, *size), False, vehicle
+        if plates and not vehicles:   # chụp sát biển, không thấy xe nào
+            return _padded(plates[0].box, *size), False, None
+        vehicle = vehicles[0] if vehicles else None
         if vehicle is not None:
             x1, y1, x2, y2 = vehicle.box
-            return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True
-        width, height = self._images.size(image)
-        return (0, height * CLOSEUP_LOWER_START, width, height), True
+            return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True, vehicle
+        width, height = size
+        return (0, height * CLOSEUP_LOWER_START, width, height), True, None
 
 
 def _padded(box: Box, width: int, height: int) -> Box:
