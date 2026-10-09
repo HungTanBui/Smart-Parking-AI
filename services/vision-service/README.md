@@ -114,6 +114,27 @@ Xe chiếm ô khi khung xe phủ ≥ 35 % diện tích ô hoặc điểm chạm 
 
 Lỗi chủ yếu là bỏ sót xe nhỏ ở hàng xa nhất của PUCPR → camera thật nên đặt sao cho mỗi ô cao ≥ 40 px trên ảnh.
 
+### Kiểu thân ô tô (`bodyType`: Sedan / SUV / Hatchback / Pickup / Van)
+
+YOLO COCO chỉ phân biệt Car / Motorbike / Truck / Bus. Ô tô con được phân loại thêm kiểu thân bằng MobileNetV3-Large
+ONNX (`models/vehicle_body_type.onnx`, 17 MB, ~10 ms / xe trên CPU), có trong kết quả `/plates/recognize` và
+`/spots/analyze`; `null` khi không phải ô tô con, model không chắc (< 0,5) hoặc thiếu file model. Chỉ để hiển thị /
+thống kê – **không dùng để chặn xe**. Coupe gộp vào Sedan, wagon vào Hatchback, MPV vào Van (camera cổng chỉ thấy đầu /
+đuôi xe nên không phân biệt được).
+
+Train (`training/body_type/train.py`, Kaggle GPU ~30 phút): [Stanford Cars](https://ai.stanford.edu/~jkrause/cars/car_dataset.html)
+(16 nghìn ảnh, chỉ dùng cho nghiên cứu / học tập; kiểu thân lấy từ tên mẫu xe) + 67 xe VN cắt từ tập train của dataset,
+nhãn gán bằng mắt (`data/dataset/body_types.csv`).
+
+| | Chỉ Stanford Cars | **+ 67 xe VN** |
+|---|---|---|
+| Test Stanford Cars (8 nghìn ảnh) | 95,5–95,8 % | 95,8 % |
+| **34 xe VN** (camera cổng, tập test, `python -m eval.body_type`) | 62–74 % | **94 %** (32/34) |
+
+Còn yếu: MPV (Innova, Xpander) nhìn từ đuôi dễ thành Hatchback / SUV (đúng 1/3); ảnh chụp thẳng đầu xe trong `eval/`
+đúng 9/14 (Santa Fe → Sedan, VinFast Lux A lẫn Sedan / SUV). Thêm ảnh xe VN (nhất là MPV, chụp thẳng đầu xe) vào
+`body_types.csv` rồi train lại để cải thiện.
+
 ## Chất lượng hiện tại (eval/labels.csv, 14 ảnh)
 
 | | python-ai (bản gốc) | vision-service (license_plate_detector.pt) | **+ plate_yolov8n_vn.pt, nới khung 15%** |

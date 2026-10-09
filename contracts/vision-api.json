@@ -534,7 +534,7 @@
        }
       ],
       "title": "Bodytype",
-      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
+      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
      },
      "usedFallbackRegion": {
       "type": "boolean",
@@ -662,7 +662,7 @@
        }
       ],
       "title": "Bodytype",
-      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
+      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
      },
      "usedFallbackRegion": {
       "type": "boolean",
