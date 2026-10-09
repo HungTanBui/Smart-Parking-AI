@@ -83,22 +83,23 @@ tin "high"), biển 2 dòng chỉ đọc đúng 7/105, thời gian > 1 s/ảnh t
 ### Bộ đọc ký tự riêng (Sprint 3) – `models/plate_ocr_crnn.onnx`
 
 CRNN nhỏ (CNN + Conv1D, CTC, 4,2 MB, chạy bằng ONNX Runtime) train trên ảnh cắt biển của dataset (`training/plate_ocr/`,
-notebook `training/kaggle_train_plate_ocr.ipynb`, GPU T4 ~20 phút). Biển 2 dòng được ghép thành 1 dòng rồi tách lại theo
+notebook `training/kaggle_train_plate_ocr.ipynb`, GPU T4 80 epoch ~27 phút). Biển 2 dòng được ghép thành 1 dòng rồi tách lại theo
 vị trí ký tự. Dataset thật ~60 % biển tỉnh 36 → model đầu tiên học thuộc tiền tố ("30E-…" đọc thành "36A-…" mà vẫn tự tin);
 mỗi epoch trộn thêm cùng số lượng **biển tổng hợp** (`training/plate_ocr/synth.py`, mã tỉnh / seri / số ngẫu nhiên) đã
 sửa được. Biển xanh / đỏ chữ trắng: đọc cả ảnh gốc và ảnh đảo màu, giữ cách đọc tự tin hơn.
 Chọn bằng `VISION_OCR_ENGINE=auto|crnn|easyocr` (auto = crnn khi có file model).
 
-| Test set 325 ảnh (cả pipeline) | EasyOCR | **CRNN** |
-|---|---|---|
-| Đọc đúng | 109 | **262** |
-| **Đọc SAI nhưng vẫn tự động chấp nhận** | 18 | **3** |
-| Biển 2 dòng đọc đúng | 7/105 | **87/105** |
-| Không đọc được / cần xác nhận | – | 49 / 13 |
+| Test set 325 ảnh (cả pipeline) | EasyOCR | CRNN v2 | **CRNN v3** |
+|---|---|---|---|
+| Đọc đúng | 109 | 262 | **300** |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | 18 | 3 | **3** |
+| Biển 2 dòng đọc đúng | 7/105 | 87/105 | **87/105** |
+| Không đọc được / cần xác nhận | – | 49 / 13 | **19 / 4** |
 
-Eval 14 ảnh: đúng 10/14, sai-mà-chấp-nhận 0. 45/49 ca "không đọc được" là cùng một xe 27F-222.27 của camera cổng cũ
-(miếng dán đỏ bên trái biển bị đọc thành "5" → sai định dạng → không chấp nhận, an toàn). 3 ca sai còn lại lệch 1 ký tự
-(56→58, 1975→1976, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
+v3 = sửa 2 nhãn sai trong dataset, biển tổng hợp chỉ dùng mã tỉnh hợp lệ, 80 epoch. Eval 14 ảnh: v2 đúng 10/14 →
+**v3 đúng 14/14**, sai-mà-chấp-nhận 0. v2 không đọc được 45 ảnh của cùng một xe 27F-222.27 (camera cổng cũ, miếng dán đỏ
+bên trái biển bị đọc thành "5"); v3 đọc được – xe này chỉ có trong tập test nên không phải học thuộc. 3 ca sai còn lại
+lệch 1 ký tự (1975→1976, 7880→2880, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
 
 ## Ghi chú
 
