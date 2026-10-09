@@ -39,6 +39,17 @@ class PlateResult(CamelModel):
     elapsed_ms: int
 
 
+class RecognizeBurstRequest(BaseModel):
+    images: list[str] = Field(min_length=1, max_length=10,
+                              description="3–5 khung hình liên tiếp của cùng một lượt xe (base64 / data URL)")
+
+
+class BurstResult(PlateResult):
+    frames: int = Field(description="Số khung hợp lệ đã đọc")
+    agreeing_frames: int = Field(description="Số khung đọc ra cùng plateCandidate")
+    conflict: bool = Field(description="Có khung tự tin đọc ra biển khác → bắt buộc nhân viên xem")
+
+
 class PostProcessRequest(BaseModel):
     raw_ocr: list[str] = []
     confidence_scores: list[float] = []

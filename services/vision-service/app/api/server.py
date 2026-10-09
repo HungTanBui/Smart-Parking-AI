@@ -11,9 +11,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, PlateResult, PostProcessRequest, RecognizeRequest,
-                             SpotOut, SpotsResult)
+from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, BurstResult, PlateResult, PostProcessRequest,
+                             RecognizeBurstRequest, RecognizeRequest, SpotOut, SpotsResult)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
+from app.application.recognize_burst import RecognizeBurst
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
 from app.domain.plate import TextSegment, parse_plate
@@ -84,6 +85,25 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
         if result.accepted:
             return ApiResponse[PlateResult](success=True, message="Nhận diện biển số thành công.", data=data)
         payload = ApiResponse[PlateResult](success=False, message=MESSAGES[result.error_code],
+                                           error_code=result.error_code, data=data)
+        return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
+
+    burst = RecognizeBurst(recognizer)
+
+    @app.post("/api/v1/plates/recognize-burst", tags=["Plates"], response_model=ApiResponse[BurstResult],
+              response_model_by_alias=True, dependencies=[Depends(require_api_key)])
+    def recognize_burst(body: RecognizeBurstRequest):
+        result = burst.execute([_decode(image, settings) for image in body.images])
+        if result.best_frame is None:
+            raise ApiError(400, "INVALID_IMAGE", MESSAGES["INVALID_IMAGE"])
+        v = result.vote
+        base = _to_dto(result.best_frame).model_dump()
+        base.update(plate=v.plate, plate_candidate=v.plate_candidate, confidence=v.confidence,
+                    needs_review=not v.accepted and v.plate_candidate is not None)
+        data = BurstResult(**base, frames=v.frames, agreeing_frames=v.agreeing, conflict=v.conflict)
+        if v.accepted:
+            return ApiResponse[BurstResult](success=True, message="Nhận diện biển số thành công.", data=data)
+        payload = ApiResponse[BurstResult](success=False, message=MESSAGES[result.error_code],
                                            error_code=result.error_code, data=data)
         return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
 

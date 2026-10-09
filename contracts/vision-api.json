@@ -84,6 +84,65 @@
     }
    }
   },
+  "/api/v1/plates/recognize-burst": {
+   "post": {
+    "tags": [
+     "Plates"
+    ],
+    "summary": "Recognize Burst",
+    "operationId": "recognize_burst_api_v1_plates_recognize_burst_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecognizeBurstRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_BurstResult_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/spots/analyze": {
    "post": {
     "tags": [
@@ -284,6 +343,50 @@
     ],
     "title": "AnalyzeSpotsRequest"
    },
+   "ApiResponse_BurstResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/BurstResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[BurstResult]"
+   },
    "ApiResponse_PlateResult_": {
     "properties": {
      "success": {
@@ -371,6 +474,109 @@
      "message"
     ],
     "title": "ApiResponse[SpotsResult]"
+   },
+   "BurstResult": {
+    "properties": {
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Biển số đã xác nhận – chỉ có khi đủ tin cậy để tự động xử lý."
+     },
+     "plateCandidate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Platecandidate",
+      "description": "Kết quả đọc được; khi needsReview=true cần nhân viên xác nhận."
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview"
+     },
+     "confidence": {
+      "type": "number",
+      "title": "Confidence"
+     },
+     "confidenceStatus": {
+      "type": "string",
+      "title": "Confidencestatus",
+      "description": "high | medium | low"
+     },
+     "vehicleType": {
+      "type": "string",
+      "title": "Vehicletype",
+      "description": "Car | Motorbike | Truck | Bus | Unknown"
+     },
+     "vehicleTypeId": {
+      "type": "integer",
+      "title": "Vehicletypeid",
+      "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
+     },
+     "usedFallbackRegion": {
+      "type": "boolean",
+      "title": "Usedfallbackregion"
+     },
+     "croppedImage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Croppedimage",
+      "description": "Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu"
+     },
+     "elapsedMs": {
+      "type": "integer",
+      "title": "Elapsedms"
+     },
+     "frames": {
+      "type": "integer",
+      "title": "Frames",
+      "description": "Số khung hợp lệ đã đọc"
+     },
+     "agreeingFrames": {
+      "type": "integer",
+      "title": "Agreeingframes",
+      "description": "Số khung đọc ra cùng plateCandidate"
+     },
+     "conflict": {
+      "type": "boolean",
+      "title": "Conflict",
+      "description": "Có khung tự tin đọc ra biển khác → bắt buộc nhân viên xem"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "plateCandidate",
+     "needsReview",
+     "confidence",
+     "confidenceStatus",
+     "vehicleType",
+     "vehicleTypeId",
+     "usedFallbackRegion",
+     "croppedImage",
+     "elapsedMs",
+     "frames",
+     "agreeingFrames",
+     "conflict"
+    ],
+    "title": "BurstResult"
    },
    "HTTPValidationError": {
     "properties": {
@@ -514,6 +720,25 @@
     },
     "type": "object",
     "title": "PostProcessRequest"
+   },
+   "RecognizeBurstRequest": {
+    "properties": {
+     "images": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 10,
+      "minItems": 1,
+      "title": "Images",
+      "description": "3–5 khung hình liên tiếp của cùng một lượt xe (base64 / data URL)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "images"
+    ],
+    "title": "RecognizeBurstRequest"
    },
    "RecognizeRequest": {
     "properties": {
