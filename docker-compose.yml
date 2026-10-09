@@ -30,12 +30,18 @@ services:
     restart: unless-stopped
 
   vision:
-    build: ./services/vision-service
+    build: ./services/vision-service     # ONNX Runtime, không PyTorch – xem services/vision-service/Dockerfile
     ports:
       - "5001:5001"
     environment:
       VISION_API_KEY: ${VISION_API_KEY:-}
       VISION_CORS_ORIGINS: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      VISION_AUTO_ACCEPT_CONFIDENCE: ${VISION_AUTO_ACCEPT_CONFIDENCE:-0.90}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     restart: unless-stopped
 
 volumes:

@@ -1,22 +1,21 @@
+# vision-service chạy bằng ONNX Runtime: không PyTorch / EasyOCR → image ~400 MB thay vì ~3 GB, khởi động vài giây.
 FROM python:3.12-slim
 
-# OpenCV / EasyOCR cần các thư viện hệ thống này.
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt \
-    --extra-index-url https://download.pytorch.org/whl/cpu
-
-# Tải sẵn model OCR khi build → container khởi động không cần mạng.
-RUN python -c "import easyocr; easyocr.Reader(['en'], gpu=False)"
+RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
 COPY app ./app
-COPY models ./models
+# Chỉ model ONNX (xe, biển số, đọc chữ) – file .pt dùng cho train, không cần lúc chạy.
+COPY models/*.onnx ./models/
 
-ENV VISION_DEVICE=cpu VISION_PORT=5001
+ENV VISION_DEVICE=cpu VISION_RUNTIME=onnx VISION_OCR_ENGINE=crnn VISION_PORT=5001 PYTHONUNBUFFERED=1
 EXPOSE 5001
-RUN useradd --create-home vision && cp -r /root/.EasyOCR /home/vision/ && chown -R vision /home/vision
+RUN useradd --create-home vision
 USER vision
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=3)"
 CMD ["python", "-m", "app.main"]
