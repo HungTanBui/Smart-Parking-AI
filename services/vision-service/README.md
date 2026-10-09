@@ -186,8 +186,8 @@ làm chậm đã sửa: luồng ONNX Runtime quay vòng chờ việc giành CPU 
 262 → 74 ms cho xe + biển) và nạp PyTorch vào cùng tiến trình (chỉ nạp khi dùng YOLO .pt hoặc EasyOCR).
 
 Chỉ tự động chấp nhận khi độ tin cậy ≥ `VISION_AUTO_ACCEPT_CONFIDENCE` (0,90, SRS). Test set 325 ảnh: đọc đúng
-**274/325** (2 dòng 99/105), tự động chấp nhận đúng 270, **sai mà vẫn chấp nhận 1** (36N-1975 → 1976, biển xe tải mờ),
-cần xác nhận 17, không đọc được 37. Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi
+**312/325** (2 dòng 99/105), tự động chấp nhận đúng 301, **sai mà vẫn chấp nhận 1** (36N-1975 → 1976, biển xe tải mờ),
+cần xác nhận 16, không đọc được 7 (OCR v3). Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi
 ≥ 2 khung đọc giống nhau và không khung nào tự tin đọc ra biển khác.
 
 ## Ghi chú
