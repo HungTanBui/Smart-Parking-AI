@@ -72,7 +72,7 @@ def build_components(settings: Settings) -> Components:
 
 def build_recognizer(settings: Settings, parts: Components | None = None) -> RecognizePlate:
     p = parts or build_components(settings)
-    return RecognizePlate(p.vehicles, p.plates, p.reader, p.images, p.lock)
+    return RecognizePlate(p.vehicles, p.plates, p.reader, p.images, p.lock, settings.auto_accept_confidence)
 
 
 def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> AnalyzeSpots:

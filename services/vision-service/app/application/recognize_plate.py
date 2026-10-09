@@ -18,6 +18,8 @@ SQUARE_PLATE_MAX_ASPECT = 2.0   # rộng/cao < 2 → biển vuông 2 dòng
 # Khung YOLO ôm sát viền biển → cắt sát làm OCR mất ký tự ở mép (đọc "29A-0613" thay vì 29A-061.31 mà vẫn tự tin).
 # Nới mỗi phía 15% chiều rộng/cao: trên eval/ đọc đúng 2 → 8/14, sai-mà-chấp-nhận 4 → 0 (model plate_yolov8n_vn).
 PLATE_PADDING = 0.15
+# SRS: chỉ tự động mở barrier khi độ tin cậy > 90 %; thấp hơn → nhân viên xác nhận (LOW_CONFIDENCE + plateCandidate).
+AUTO_ACCEPT_MIN_CONFIDENCE = 0.90
 
 
 @dataclass(frozen=True)
@@ -39,9 +41,11 @@ class PlateRecognition:
 
 
 class RecognizePlate:
-    def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader, images: ImageProcessor,
-                 lock: threading.Lock | None = None):
+    def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader,
+                 images: ImageProcessor, lock: threading.Lock | None = None,
+                 min_auto_confidence: float = AUTO_ACCEPT_MIN_CONFIDENCE):
         self._vehicles = vehicles
+        self._min_auto_confidence = min_auto_confidence
         self._plates = plates
         self._reader = reader
         self._images = images
@@ -72,7 +76,7 @@ class RecognizePlate:
             return _failure("PLATE_NOT_READ", _type_of(vehicle), jpeg, used_fallback, started)
 
         status = _downgrade(reading.confidence_status) if used_fallback else reading.confidence_status
-        accepted = status is not ConfidenceStatus.LOW
+        accepted = status is not ConfidenceStatus.LOW and reading.average_confidence >= self._min_auto_confidence
         return PlateRecognition(
             accepted=accepted,
             plate=reading.formatted_plate if accepted else None,

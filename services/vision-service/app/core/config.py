@@ -30,6 +30,8 @@ class Settings:
     # Camera khu đỗ (phát hiện ô có xe): xe nhỏ, nhìn từ trên cao – xem eval/spots_pklot.py.
     spot_imgsz: int = field(default_factory=lambda: int(_env("VISION_SPOT_IMGSZ", "1280")))
     spot_conf: float = field(default_factory=lambda: float(_env("VISION_SPOT_CONF", "0.10")))
+    # Ngưỡng tự động chấp nhận biển số (SRS 6.2: > 90 %) – thấp hơn thì trả LOW_CONFIDENCE để nhân viên xác nhận.
+    auto_accept_confidence: float = field(default_factory=lambda: float(_env("VISION_AUTO_ACCEPT_CONFIDENCE", "0.90")))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))
