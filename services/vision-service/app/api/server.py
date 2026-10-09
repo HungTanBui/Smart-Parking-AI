@@ -11,10 +11,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.schemas import ApiResponse, PlateResult, PostProcessRequest, RecognizeRequest
+from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, PlateResult, PostProcessRequest, RecognizeRequest,
+                             SpotOut, SpotsResult)
+from app.application.analyze_spots import AnalyzeSpots, SpotResult
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
 from app.domain.plate import TextSegment, parse_plate
+from app.domain.spot import Spot
+from app.domain.vehicle import VehicleType
 
 log = logging.getLogger("vision.api")
 
@@ -31,11 +35,12 @@ class ApiError(Exception):
         self.status, self.code, self.message = status, code, message
 
 
-def create_app(recognizer: RecognizePlate, settings: Settings | None = None) -> FastAPI:
+def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
+               spot_analyzer: AnalyzeSpots | None = None) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Smart Parking – Vision Service",
                   description="Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
-                  version="1.0.0")
+                  version="1.1.0")
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                        allow_headers=["Content-Type", "X-Api-Key"])
     if not settings.api_key:
@@ -59,7 +64,7 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None) -> 
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(_: Request, __: RequestValidationError):
-        return _error(400, "INVALID_REQUEST", "Request không hợp lệ (body phải là JSON có trường 'image').")
+        return _error(400, "INVALID_REQUEST", "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).")
 
     @app.exception_handler(Exception)
     async def unexpected(_: Request, exc: Exception):
@@ -81,6 +86,21 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None) -> 
         payload = ApiResponse[PlateResult](success=False, message=MESSAGES[result.error_code],
                                            error_code=result.error_code, data=data)
         return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
+
+    # Camera khu đỗ: ô nào có xe, loại xe, đúng xe đã đặt hay đỗ sai chỗ. Chỉ cảnh báo – Backend quyết định xử lý.
+    if spot_analyzer is not None:
+        @app.post("/api/v1/spots/analyze", tags=["Spots"], response_model=ApiResponse[SpotsResult],
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)])
+        def analyze_spots(body: AnalyzeSpotsRequest):
+            spots = [Spot(s.spot_id, tuple(s.polygon), s.expected_plate,
+                          frozenset(VehicleType(t) for t in s.allowed_vehicle_types), s.reserved_only)
+                     for s in body.spots]
+            analysis = spot_analyzer.execute(_decode(body.image, settings), spots)
+            if analysis.error_code:
+                raise ApiError(400, analysis.error_code, MESSAGES[analysis.error_code])
+            data = SpotsResult(spots=[_spot_dto(r) for r in analysis.spots], vehicles=analysis.vehicles,
+                               elapsed_ms=analysis.elapsed_ms)
+            return ApiResponse[SpotsResult](success=True, message="Phân tích ô đỗ thành công.", data=data)
 
     # ── Tương thích frontend cũ (python-ai/main.py) – giữ nguyên đường dẫn & khuôn response, thêm trường mới. ──
     @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)])
@@ -133,6 +153,13 @@ def _to_dto(r: PlateRecognition) -> PlateResult:
                        vehicle_type=r.vehicle_type.value, vehicle_type_id=r.vehicle_type.legacy_id,
                        used_fallback_region=r.used_fallback_region, cropped_image=_data_url(r.plate_image_jpeg),
                        elapsed_ms=r.elapsed_ms)
+
+
+def _spot_dto(r: SpotResult) -> SpotOut:
+    return SpotOut(spot_id=r.spot_id, occupied=r.occupied, occupancy_score=r.occupancy_score,
+                   vehicle_type=r.vehicle_type.value if r.vehicle_type else None, vehicle_score=r.vehicle_score,
+                   plate=r.plate, plate_candidate=r.plate_candidate, status=r.verdict.status.value,
+                   needs_review=r.verdict.needs_review, message=r.verdict.reason)
 
 
 def _data_url(jpeg: bytes | None) -> str | None:

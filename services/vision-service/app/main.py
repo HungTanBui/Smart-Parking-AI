@@ -5,7 +5,10 @@
 from __future__ import annotations
 
 import logging
+import threading
+from dataclasses import dataclass
 
+from app.application.analyze_spots import AnalyzeSpots
 from app.application.recognize_plate import RecognizePlate
 from app.core.config import Settings
 
@@ -19,7 +22,17 @@ def resolve_device(requested: str) -> str:
     return requested
 
 
-def build_recognizer(settings: Settings) -> RecognizePlate:
+@dataclass
+class Components:
+    vehicles: object
+    spot_vehicles: object          # cùng model xe, cấu hình cho camera khu đỗ
+    plates: object | None
+    reader: object
+    images: object
+    lock: threading.Lock
+
+
+def build_components(settings: Settings) -> Components:
     from app.infrastructure.detection.yolo import YoloPlateDetector, YoloVehicleDetector
     from app.infrastructure.imaging.opencv_images import OpenCvImages
 
@@ -30,8 +43,20 @@ def build_recognizer(settings: Settings) -> RecognizePlate:
         plates = YoloPlateDetector(str(settings.plate_model), device)
     else:
         log.warning("Không thấy %s → chỉ đoán vùng biển số theo hình học (độ tin cậy bị hạ).", settings.plate_model)
-    return RecognizePlate(vehicles=YoloVehicleDetector(str(settings.vehicle_model), device), plates=plates,
-                          reader=build_reader(settings, device), images=OpenCvImages())
+    vehicles = YoloVehicleDetector(str(settings.vehicle_model), device)
+    spot_vehicles = YoloVehicleDetector(str(settings.vehicle_model), device, settings.spot_imgsz, settings.spot_conf,
+                                        shared=vehicles)
+    return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), threading.Lock())
+
+
+def build_recognizer(settings: Settings, parts: Components | None = None) -> RecognizePlate:
+    p = parts or build_components(settings)
+    return RecognizePlate(p.vehicles, p.plates, p.reader, p.images, p.lock)
+
+
+def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> AnalyzeSpots:
+    p = parts or build_components(settings)
+    return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock)
 
 
 def build_reader(settings: Settings, device: str):
@@ -53,7 +78,8 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings()
-    app = create_app(build_recognizer(settings), settings)
+    parts = build_components(settings)     # một bộ model dùng chung cho cả 2 use case
+    app = create_app(build_recognizer(settings, parts), settings, build_spot_analyzer(settings, parts))
     uvicorn.run(app, host=settings.host, port=settings.port)
 
 

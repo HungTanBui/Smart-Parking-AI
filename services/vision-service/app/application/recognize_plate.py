@@ -39,13 +39,15 @@ class PlateRecognition:
 
 
 class RecognizePlate:
-    def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader, images: ImageProcessor):
+    def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader, images: ImageProcessor,
+                 lock: threading.Lock | None = None):
         self._vehicles = vehicles
         self._plates = plates
         self._reader = reader
         self._images = images
-        # YOLO / EasyOCR không đảm bảo an toàn khi nhiều request dùng chung model cùng lúc.
-        self._lock = threading.Lock()
+        # YOLO / bộ đọc chữ không đảm bảo an toàn khi nhiều request dùng chung model cùng lúc → các use case dùng
+        # chung model phải dùng chung khoá.
+        self._lock = lock or threading.Lock()
 
     def execute(self, image_bytes: bytes) -> PlateRecognition:
         started = time.perf_counter()
@@ -88,7 +90,7 @@ class RecognizePlate:
         if self._plates is not None:
             for plate in sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True):
                 if vehicle is None or _inside(plate.box, vehicle.box):
-                    return _padded(plate.box, *self._images.size(image)), False
+                    return padded_plate_box(plate.box, *self._images.size(image)), False
         if vehicle is not None:
             x1, y1, x2, y2 = vehicle.box
             return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True
@@ -96,7 +98,7 @@ class RecognizePlate:
         return (0, height * CLOSEUP_LOWER_START, width, height), True
 
 
-def _padded(box: Box, width: int, height: int) -> Box:
+def padded_plate_box(box: Box, width: int, height: int) -> Box:
     x1, y1, x2, y2 = box
     dx, dy = (x2 - x1) * PLATE_PADDING, (y2 - y1) * PLATE_PADDING
     return max(0, x1 - dx), max(0, y1 - dy), min(width, x2 + dx), min(height, y2 + dy)
@@ -127,4 +129,4 @@ def _ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
 
-__all__ = ["PlateRecognition", "RecognizePlate", "PlateReading"]
+__all__ = ["PlateRecognition", "RecognizePlate", "PlateReading", "padded_plate_box"]
