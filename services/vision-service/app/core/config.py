@@ -19,6 +19,11 @@ class Settings:
     vehicle_model: Path = field(default_factory=lambda: Path(_env("VISION_VEHICLE_MODEL", str(SERVICE_ROOT / "models" / "yolov8n.pt"))))
     # plate_yolov8n_vn.pt: YOLOv8n train lại trên dataset biển VN (dataset/README.md); bản cũ license_plate_detector.pt vẫn giữ.
     plate_model: Path = field(default_factory=lambda: Path(_env("VISION_PLATE_MODEL", str(SERVICE_ROOT / "models" / "plate_yolov8n_vn.pt"))))
+    # Bộ đọc chữ: crnn = model train riêng cho biển VN (ONNX, training/plate_ocr); easyocr = bản cũ;
+    # auto = crnn nếu có file model, không thì easyocr.
+    ocr_engine: str = field(default_factory=lambda: _env("VISION_OCR_ENGINE", "auto"))
+    ocr_model: Path = field(default_factory=lambda: Path(
+        _env("VISION_OCR_MODEL", str(SERVICE_ROOT / "models" / "plate_ocr_crnn.onnx"))))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))

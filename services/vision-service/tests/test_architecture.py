@@ -6,7 +6,7 @@ import pytest
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
-HEAVY = {"cv2", "numpy", "torch", "ultralytics", "easyocr"}
+HEAVY = {"cv2", "numpy", "torch", "ultralytics", "easyocr", "onnxruntime"}
 WEB = {"fastapi", "starlette", "pydantic", "uvicorn", "flask"}
 
 

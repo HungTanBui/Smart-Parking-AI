@@ -1,6 +1,7 @@
 # Phiên bản đã kiểm tra (Python 3.12–3.14, CPU). Docker dùng bản PyTorch CPU (xem Dockerfile).
 ultralytics==8.4.164
 easyocr==1.7.2
+onnxruntime==1.30.0
 torch==2.14.0
 torchvision==0.29.0
 opencv-python-headless==5.0.0.93
