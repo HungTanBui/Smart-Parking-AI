@@ -16,17 +16,18 @@ def probs_for(text_by_frame: dict[int, str], frames: int = 56, p: float = 0.98) 
 
 
 class FakeSession:
-    def __init__(self, probs):
+    def __init__(self, probs, inverted_probs=None):
         self.probs = probs
+        self.inverted = inverted_probs if inverted_probs is not None else probs_for({})   # ảnh đảo màu: không đọc ra gì
 
     def run(self, _, feeds):
-        assert next(iter(feeds.values())).shape == (1, 1, INPUT_HEIGHT, INPUT_WIDTH)
-        return [self.probs[None]]
+        assert next(iter(feeds.values())).shape == (2, 1, INPUT_HEIGHT, INPUT_WIDTH)   # ảnh gốc + ảnh đảo màu
+        return [np.stack([self.probs, self.inverted])]
 
 
-def reader_with(probs) -> CrnnReader:
+def reader_with(probs, inverted_probs=None) -> CrnnReader:
     reader = CrnnReader.__new__(CrnnReader)
-    reader._session, reader._input = FakeSession(probs), "image"
+    reader._session, reader._input = FakeSession(probs, inverted_probs), "image"
     return reader
 
 
@@ -61,3 +62,9 @@ def test_two_line_plate_is_split_back_by_position_so_car_and_motorbike_formats_d
     bike = {3: "5", 8: "9", 13: "X", 18: "1", 33: "1", 38: "2", 43: "3", 48: "4"}
     segments = reader_with(probs_for(bike)).read(np.zeros((100, 140, 3), np.uint8))
     assert parse_plate(segments, square_plate=True).formatted_plate == "59X1-1234"
+
+
+def test_white_on_blue_plate_uses_the_inverted_reading_when_it_is_more_confident():
+    frames = {i * 5: c for i, c in enumerate("80A12345")}
+    segments = reader_with(probs_for(frames, p=0.6), probs_for(frames, p=0.99)).read(np.zeros((50, 230, 3), np.uint8))
+    assert segments[0].text == "80A12345" and segments[0].confidence > 0.9
