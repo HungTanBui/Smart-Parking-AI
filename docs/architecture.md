@@ -114,14 +114,28 @@ Lỡ thêm một class Application dùng `HttpClient` → `dotnet test` báo
 
 ```
 services/vision-service/app/
-├── domain/          # luật biển số VN: mẫu biển, mã tỉnh, chữ seri hợp lệ, mức tin cậy – chỉ thư viện chuẩn
-├── application/     # RecognizePlate + cổng VehicleDetector, PlateDetector, TextReader, ImageProcessor (Protocol)
-├── infrastructure/  # YOLOv8 (detection/), EasyOCR (ocr/), OpenCV (imaging/)
+├── domain/          # luật biển số VN (mẫu, mã tỉnh, seri, mức tin cậy), ô đỗ (có xe / đỗ sai chỗ, hình học),
+│                    # bỏ phiếu nhiều khung hình – chỉ thư viện chuẩn
+├── application/     # RecognizePlate, RecognizeBurst, AnalyzeSpots + cổng VehicleDetector, PlateDetector, TextReader,
+│                    # ImageProcessor (Protocol)
+├── infrastructure/  # detection/ (YOLOv8 qua ONNX Runtime | Ultralytics), ocr/ (model đọc chữ biển VN qua ONNX |
+│                    # EasyOCR), imaging/ (OpenCV)
 ├── api/             # FastAPI: route, schema, X-Api-Key, giới hạn kích thước, lỗi không lộ chi tiết
 ├── core/            # Settings từ biến môi trường
-└── main.py          # composition root – nơi duy nhất nạp model
+└── main.py          # composition root – nơi duy nhất nạp model, chọn runtime ONNX / PyTorch
 ```
 
+```mermaid
+flowchart LR
+    G[Camera cổng<br/>3–5 khung] -->|recognize-burst| R[RecognizeBurst] --> P[RecognizePlate ×N]
+    P --> V[YOLO xe] & D[YOLO biển] --> O[đọc chữ CRNN] --> L[luật biển VN<br/>+ ngưỡng 90 %] --> B[bỏ phiếu]
+    B -->|plate / plateCandidate| BE[Backend: kiểm tra đặt chỗ<br/>rồi mới mở barrier]
+    S[Camera khu đỗ] -->|spots/analyze| A[AnalyzeSpots] --> V2[YOLO xe 1280 px] --> J[luật ô đỗ] -->|Ok / WrongVehicle ...| BE
+```
+
+AI chỉ đề xuất: không tự mở barrier, không thu tiền – Backend quyết định (SRS). Model dùng chung giữa các use case qua
+một khoá (YOLO / ONNX session không an toàn khi gọi song song).
+
 `tests/test_architecture.py` quét import (AST): domain chỉ dùng thư viện chuẩn; application không import cv2, numpy,
-torch, ultralytics, easyocr, FastAPI/pydantic hay infrastructure; infrastructure không biết FastAPI.
+torch, ultralytics, easyocr, onnxruntime, FastAPI/pydantic hay infrastructure; infrastructure không biết FastAPI.
 Chi tiết, kết quả đánh giá và hướng tăng độ chính xác: `services/vision-service/README.md`.
