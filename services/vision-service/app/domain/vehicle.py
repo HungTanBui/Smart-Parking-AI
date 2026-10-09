@@ -15,12 +15,11 @@ class VehicleType(str, Enum):
 
 
 class BodyType(str, Enum):
-    """Kiểu thân xe ô tô con (chỉ phân loại khi YOLO thấy Car)."""
-    SEDAN = "Sedan"
+    """Kiểu thân xe ô tô con (chỉ phân loại khi YOLO thấy Car). Camera cổng chỉ thấy đầu / đuôi xe nên không tách
+    coupe khỏi sedan, wagon khỏi hatchback."""
+    SEDAN = "Sedan"          # gồm coupe / mui trần
     SUV = "SUV"
-    HATCHBACK = "Hatchback"
-    WAGON = "Wagon"
-    COUPE = "Coupe"          # gồm cả mui trần
+    HATCHBACK = "Hatchback"  # gồm wagon
     PICKUP = "Pickup"        # bán tải
     VAN = "Van"              # gồm MPV / minivan
 

@@ -56,3 +56,10 @@ def test_wrong_reading_is_never_auto_accepted_on_eval_images(api):
         r = post(api, row["file"])
         if r.status_code == 200:
             assert r.json()["data"]["plate"] == row["expected_plate"], row["file"]
+
+
+def test_car_body_type_is_reported_end_to_end(api):
+    pytest.importorskip("onnxruntime")
+    if not Settings().body_type_model.is_file():
+        pytest.skip("thiếu model kiểu thân xe")
+    assert post(api, "camry_30V5759.png").json()["data"]["bodyType"] == "Sedan"
