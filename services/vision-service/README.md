@@ -41,7 +41,7 @@ $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = k
 ```
 
 Docker: `docker compose up -d --build vision` ở thư mục gốc repo (image chỉ chứa `app/` + model ONNX, có
-HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL2): image **691 MB**, container healthy,
+HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL2): image **723 MB** (gồm model kiểu thân xe), container healthy,
 14 ảnh `eval/` gửi qua HTTP → đọc đúng 10, sai-mà-chấp-nhận 0, p50 ~140 ms / request (kể cả mã hoá base64 + mạng).
 
 | Biến môi trường | Mặc định | |
