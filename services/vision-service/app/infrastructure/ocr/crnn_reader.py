@@ -18,6 +18,7 @@ from app.infrastructure.ocr.plate_lines import ctc_decode, is_two_line, model_in
 class CrnnReader:
     def __init__(self, model_path: str, threads: int = 0):
         options = ort.SessionOptions()
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")   # xem onnx_yolo.session_options
         if threads:
             options.intra_op_num_threads = threads
         self._session = ort.InferenceSession(model_path, options, providers=["CPUExecutionProvider"])
