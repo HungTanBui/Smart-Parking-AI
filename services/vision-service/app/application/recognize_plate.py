@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from app.application.ports import Box, Detection, ImageProcessor, PlateDetector, TextReader, VehicleDetector
+from app.application.ports import (Box, BodyTypeClassifier, Detection, ImageProcessor, PlateDetector, TextReader,
+                                   VehicleDetector)
 from app.domain.plate import ConfidenceStatus, PlateReading, parse_plate
-from app.domain.vehicle import VehicleType
+from app.domain.vehicle import BODY_TYPE_MIN_CONFIDENCE, BodyType, VehicleType
 
 # Biển số nằm trong khung xe (cho lệch mép vài pixel) → loại chữ trên biển quảng cáo, áo người đi đường...
 EDGE_TOLERANCE_PX = 10
@@ -32,6 +33,7 @@ class PlateRecognition:
     plate_image_jpeg: bytes | None
     error_code: str | None              # INVALID_IMAGE | PLATE_NOT_READ | LOW_CONFIDENCE
     elapsed_ms: int
+    body_type: BodyType | None = None   # Sedan / SUV / ... – chỉ với ô tô con, None khi không rõ
 
     @property
     def needs_review(self) -> bool:
@@ -40,8 +42,9 @@ class PlateRecognition:
 
 class RecognizePlate:
     def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader, images: ImageProcessor,
-                 lock: threading.Lock | None = None):
+                 lock: threading.Lock | None = None, body_types: BodyTypeClassifier | None = None):
         self._vehicles = vehicles
+        self._body_types = body_types
         self._plates = plates
         self._reader = reader
         self._images = images
@@ -64,11 +67,12 @@ class RecognizePlate:
             width, height = self._images.size(crop)
             square = height > 0 and width / height < SQUARE_PLATE_MAX_ASPECT
             segments = self._reader.read(self._images.enhance_for_ocr(crop))
+            body = classify_body(self._body_types, self._images, image, vehicle)
 
         reading = parse_plate(segments, square_plate=None if used_fallback else square)
         jpeg = self._images.encode_jpeg(crop)
         if not reading.success:
-            return _failure("PLATE_NOT_READ", _type_of(vehicle), jpeg, used_fallback, started)
+            return replace(_failure("PLATE_NOT_READ", _type_of(vehicle), jpeg, used_fallback, started), body_type=body)
 
         status = _downgrade(reading.confidence_status) if used_fallback else reading.confidence_status
         accepted = status is not ConfidenceStatus.LOW
@@ -83,6 +87,7 @@ class RecognizePlate:
             plate_image_jpeg=jpeg,
             error_code=None if accepted else "LOW_CONFIDENCE",
             elapsed_ms=_ms(started),
+            body_type=body,
         )
 
     def _plate_region(self, image, vehicles: list[Detection]) -> tuple[Box, bool, Detection | None]:
@@ -102,6 +107,17 @@ class RecognizePlate:
             return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True, vehicle
         width, height = size
         return (0, height * CLOSEUP_LOWER_START, width, height), True, None
+
+
+def classify_body(classifier: BodyTypeClassifier | None, images: ImageProcessor, image,
+                  vehicle: Detection | None) -> BodyType | None:
+    if classifier is None or vehicle is None or vehicle.vehicle_type is not VehicleType.CAR:
+        return None
+    crop = images.crop(image, vehicle.box)
+    if crop is None:
+        return None
+    kind, confidence = classifier.classify(crop)
+    return kind if confidence >= BODY_TYPE_MIN_CONFIDENCE else None
 
 
 def padded_plate_box(box: Box, width: int, height: int) -> Box:
@@ -135,4 +151,4 @@ def _ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
 
-__all__ = ["PlateRecognition", "RecognizePlate", "PlateReading", "padded_plate_box"]
+__all__ = ["PlateRecognition", "RecognizePlate", "PlateReading", "classify_body", "padded_plate_box"]

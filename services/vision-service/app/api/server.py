@@ -151,6 +151,7 @@ def _to_dto(r: PlateRecognition) -> PlateResult:
     return PlateResult(plate=r.plate, plate_candidate=r.plate_candidate, needs_review=r.needs_review,
                        confidence=r.confidence, confidence_status=r.confidence_status.value,
                        vehicle_type=r.vehicle_type.value, vehicle_type_id=r.vehicle_type.legacy_id,
+                       body_type=r.body_type.value if r.body_type else None,
                        used_fallback_region=r.used_fallback_region, cropped_image=_data_url(r.plate_image_jpeg),
                        elapsed_ms=r.elapsed_ms)
 
@@ -158,6 +159,7 @@ def _to_dto(r: PlateRecognition) -> PlateResult:
 def _spot_dto(r: SpotResult) -> SpotOut:
     return SpotOut(spot_id=r.spot_id, occupied=r.occupied, occupancy_score=r.occupancy_score,
                    vehicle_type=r.vehicle_type.value if r.vehicle_type else None, vehicle_score=r.vehicle_score,
+                   body_type=r.body_type.value if r.body_type else None,
                    plate=r.plate, plate_candidate=r.plate_candidate, status=r.verdict.status.value,
                    needs_review=r.verdict.needs_review, message=r.verdict.reason)
 
