@@ -32,6 +32,9 @@ class Settings:
     spot_conf: float = field(default_factory=lambda: float(_env("VISION_SPOT_CONF", "0.10")))
     # Ngưỡng tự động chấp nhận biển số (SRS 6.2: > 90 %) – thấp hơn thì trả LOW_CONFIDENCE để nhân viên xác nhận.
     auto_accept_confidence: float = field(default_factory=lambda: float(_env("VISION_AUTO_ACCEPT_CONFIDENCE", "0.90")))
+    # Kiểu thân ô tô (Sedan / SUV / ...): MobileNetV3 ONNX train trên Stanford Cars (training/body_type); thiếu file → bỏ qua.
+    body_type_model: Path = field(default_factory=lambda: Path(
+        _env("VISION_BODY_TYPE_MODEL", str(SERVICE_ROOT / "models" / "vehicle_body_type.onnx"))))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))

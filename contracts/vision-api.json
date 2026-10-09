@@ -524,6 +524,18 @@
       "title": "Vehicletypeid",
       "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
      },
+     "bodyType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bodytype",
+      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
+     },
      "usedFallbackRegion": {
       "type": "boolean",
       "title": "Usedfallbackregion"
@@ -639,6 +651,18 @@
       "type": "integer",
       "title": "Vehicletypeid",
       "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
+     },
+     "bodyType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bodytype",
+      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
      },
      "usedFallbackRegion": {
       "type": "boolean",
@@ -851,6 +875,18 @@
      "vehicleScore": {
       "type": "number",
       "title": "Vehiclescore"
+     },
+     "bodyType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bodytype",
+      "description": "Kiểu thân ô tô (Sedan | SUV | ...), null khi không rõ"
      },
      "plate": {
       "anyOf": [
