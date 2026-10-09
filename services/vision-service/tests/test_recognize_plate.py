@@ -56,3 +56,11 @@ def test_vehicle_type_comes_from_most_confident_vehicle():
     bike = Detection((100, 100, 900, 550), 0.95, VehicleType.MOTORBIKE)
     r = recognizer([("59X1", 0.95), ("123.45", 0.95)], vehicles=(CAR, bike)).execute(b"img")
     assert r.vehicle_type is VehicleType.MOTORBIKE
+
+
+def test_plate_of_a_less_confident_vehicle_is_still_used():
+    corner_car = Detection((0, 0, 60, 60), 0.9, VehicleType.CAR)        # xe khác ở góc ảnh, tự tin hơn
+    close_car = Detection((100, 100, 400, 400), 0.4, VehicleType.CAR)   # chiếc xe chụp sát đầu
+    plate = Detection((200, 300, 300, 330), 0.8)
+    r = recognizer([("51G-999.99", 0.95)], vehicles=(corner_car, close_car), plates=(plate,)).execute(b"img")
+    assert r.accepted and not r.used_fallback_region and r.plate == "51G-999.99"
