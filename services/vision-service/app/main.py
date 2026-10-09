@@ -45,8 +45,10 @@ class Components:
 def build_components(settings: Settings) -> Components:
     from app.infrastructure.imaging.opencv_images import OpenCvImages
 
-    device = resolve_device(settings.device)
     runtime = resolve_runtime(settings)
+    # Chỉ nạp PyTorch khi thật sự dùng (YOLO .pt hoặc EasyOCR): có torch trong cùng tiến trình, ONNX Runtime chậm ~3 lần
+    # (hai bộ thread pool OpenMP tranh CPU).
+    device = resolve_device(settings.device) if runtime == "torch" or resolve_ocr_engine(settings) == "easyocr" else "cpu"
     if runtime == "onnx":
         from app.infrastructure.detection.onnx_yolo import OnnxPlateDetector as PlateDetector
         from app.infrastructure.detection.onnx_yolo import OnnxVehicleDetector as VehicleDetector
@@ -80,11 +82,14 @@ def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> 
     return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock)
 
 
+def resolve_ocr_engine(settings: Settings) -> str:
+    if settings.ocr_engine != "auto":
+        return settings.ocr_engine
+    return "crnn" if settings.ocr_model.is_file() else "easyocr"
+
+
 def build_reader(settings: Settings, device: str):
-    engine = settings.ocr_engine
-    if engine == "auto":
-        engine = "crnn" if settings.ocr_model.is_file() else "easyocr"
-    if engine == "crnn":
+    if resolve_ocr_engine(settings) == "crnn":
         from app.infrastructure.ocr.crnn_reader import CrnnReader
         log.info("Bộ đọc chữ: CRNN %s", settings.ocr_model)
         return CrnnReader(str(settings.ocr_model))

@@ -18,12 +18,19 @@ PAD_VALUE = 114
 STRIDE = 32
 
 
+def session_options(threads: int = 0) -> ort.SessionOptions:
+    """Service chạy 3 model ONNX nối tiếp nhau (xe → biển → chữ). Mặc định luồng của ONNX Runtime quay vòng chờ việc
+    sau mỗi lần chạy và giành CPU với model kế tiếp → chậm ~3 lần (đo: tìm xe + tìm biển 262 ms → 74 ms khi tắt)."""
+    options = ort.SessionOptions()
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    if threads:
+        options.intra_op_num_threads = threads
+    return options
+
+
 class OnnxYolo:
     def __init__(self, path: str, imgsz: int = 640, threads: int = 0):
-        options = ort.SessionOptions()
-        if threads:
-            options.intra_op_num_threads = threads
-        self._session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+        self._session = ort.InferenceSession(path, session_options(threads), providers=["CPUExecutionProvider"])
         model_input = self._session.get_inputs()[0]
         self._input = model_input.name
         fixed = model_input.shape[2]

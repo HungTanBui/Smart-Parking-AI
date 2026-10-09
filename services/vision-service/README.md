@@ -138,6 +138,18 @@ Eval 14 ảnh: đúng 10/14, sai-mà-chấp-nhận 0. 45/49 ca "không đọc đ
 (miếng dán đỏ bên trái biển bị đọc thành "5" → sai định dạng → không chấp nhận, an toàn). 3 ca sai còn lại lệch 1 ký tự
 (56→58, 1975→1976, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
 
+### Tốc độ + ngưỡng tự động chấp nhận (Sprint 5)
+
+YOLO xe / biển xuất ONNX (`training/export_onnx.py`) + CRNN ONNX, chạy hoàn toàn bằng ONNX Runtime trên CPU
+(`eval.benchmark`, 14 ảnh × 5 lần, laptop Intel 22 luồng): **p50 97 ms · p95 128 ms** – mục tiêu < 500 ms. Hai điều
+làm chậm đã sửa: luồng ONNX Runtime quay vòng chờ việc giành CPU giữa 3 model chạy nối tiếp (tắt `allow_spinning`:
+262 → 74 ms cho xe + biển) và nạp PyTorch vào cùng tiến trình (chỉ nạp khi dùng YOLO .pt hoặc EasyOCR).
+
+Chỉ tự động chấp nhận khi độ tin cậy ≥ `VISION_AUTO_ACCEPT_CONFIDENCE` (0,90, SRS). Test set 325 ảnh: đọc đúng
+**274/325** (2 dòng 99/105), tự động chấp nhận đúng 270, **sai mà vẫn chấp nhận 1** (36N-1975 → 1976, biển xe tải mờ),
+cần xác nhận 17, không đọc được 37. Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi
+≥ 2 khung đọc giống nhau và không khung nào tự tin đọc ra biển khác.
+
 ## Ghi chú
 
 - Mã nguồn gốc: `python-ai` (dựa trên tutorial ANPR YOLOv8 + EasyOCR, giấy phép **AGPL-3.0** – Ultralytics cũng AGPL;
