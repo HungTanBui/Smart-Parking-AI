@@ -7,4 +7,5 @@ training/
 dataset/
 *.pyc
 *.pt
+models/*.pt
 Dockerfile

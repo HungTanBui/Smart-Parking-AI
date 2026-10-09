@@ -1,4 +1,4 @@
-# vision-service chạy bằng ONNX Runtime: không PyTorch / EasyOCR → image ~400 MB thay vì ~3 GB, khởi động vài giây.
+# vision-service chạy bằng ONNX Runtime: không PyTorch / EasyOCR → image ~700 MB thay vì ~3 GB, khởi động vài giây.
 FROM python:3.12-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 \
@@ -9,8 +9,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
 COPY app ./app
-# Chỉ model ONNX (xe, biển số, đọc chữ) – file .pt dùng cho train, không cần lúc chạy.
-COPY models/*.onnx ./models/
+# Model ONNX (xe, biển số, đọc chữ, kiểu thân xe) + file .json mô tả nhãn – file .pt chỉ dùng cho train (.dockerignore).
+COPY models/ ./models/
 
 ENV VISION_DEVICE=cpu VISION_RUNTIME=onnx VISION_OCR_ENGINE=crnn VISION_PORT=5001 PYTHONUNBUFFERED=1
 EXPOSE 5001
