@@ -3,6 +3,7 @@
     python -m training.plate_ocr.train                       # CPU ~25 phút; có GPU tự dùng
     python -m training.plate_ocr.train --epochs 5 --out D:/tmp/ocr.onnx    # chạy thử
     python -m training.plate_ocr.train --resume                 # chạy tiếp sau khi bị ngắt (lưu sau mỗi epoch)
+    python -m training.plate_ocr.train --synth 0                # chỉ dùng ảnh thật (không trộn biển tổng hợp)
 
 Kết quả: models/plate_ocr_crnn.onnx + in độ chính xác (đọc đúng CẢ biển) theo tập / kiểu biển, và độ chính xác khi
 chỉ nhận các biển có độ tin cậy ≥ ngưỡng (dùng chọn ngưỡng tự động chấp nhận).
@@ -24,6 +25,7 @@ from app.infrastructure.ocr.plate_lines import INPUT_HEIGHT, INPUT_WIDTH, ctc_de
 from dataset.common import Dataset
 from training.plate_ocr.data import build_cache, eval_input, train_input
 from training.plate_ocr.model import Crnn, CrnnForExport
+from training.plate_ocr.synth import synth_crop
 
 THRESHOLDS = (0.5, 0.75, 0.9, 0.95)
 
@@ -70,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--repeat", type=int, default=1, help="số lượt làm nhiễu mỗi ảnh train trong 1 epoch")
+    ap.add_argument("--synth", type=float, default=1.0,
+                    help="số biển tổng hợp mỗi epoch, tính theo tỉ lệ so với số ảnh train thật (0 = tắt)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--root", type=Path, default=Dataset().root)
     ap.add_argument("--out", type=Path, default=SERVICE_ROOT / "models" / "plate_ocr_crnn.onnx")
@@ -87,7 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     test_x = np.stack([eval_input(c) for c in split["test"]])
 
     model = Crnn().to(device)
-    train_set = split["train"] * args.repeat
+    # None = chỗ cho một biển tổng hợp, vẽ mới mỗi lần lấy ra (không lặp lại giữa các epoch).
+    train_set = split["train"] * args.repeat + [None] * int(len(split["train"]) * args.repeat * args.synth)
     steps = args.epochs * math.ceil(len(train_set) / args.batch)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=args.lr, total_steps=steps, pct_start=0.15)
@@ -107,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         model.train()
         started, total = time.perf_counter(), 0.0
         for idx in batches(len(train_set), args.batch, rng):
-            items = [train_set[i] for i in idx]
+            items = [train_set[i] or synth_crop(rng) for i in idx]
             x = torch.from_numpy(np.stack([train_input(c, rng) for c in items])).to(device)
             targets = [encode(c.text) for c in items]
             log_probs = model(x).log_softmax(-1).permute(1, 0, 2)          # (T, B, lớp)
