@@ -6,8 +6,8 @@ assistant-service – xem [docs/architecture.md](../../docs/architecture.md).
 ```
 services/vision-service/
 ├── app/
-│   ├── domain/            # luật biển số VN (mẫu biển, mã tỉnh, seri, mức tin cậy) – chỉ thư viện chuẩn
-│   ├── application/       # use case RecognizePlate + cổng (VehicleDetector, PlateDetector, TextReader, ImageProcessor)
+│   ├── domain/            # luật biển số VN, luật ô đỗ (có xe / đỗ sai chỗ, hình học) – chỉ thư viện chuẩn
+│   ├── application/       # use case RecognizePlate, AnalyzeSpots + cổng (VehicleDetector, PlateDetector, TextReader...)
 │   ├── infrastructure/    # YOLO (detection/), EasyOCR (ocr/), OpenCV (imaging/)
 │   ├── api/               # FastAPI: route, schema, API key, giới hạn kích thước, xử lý lỗi
 │   ├── core/              # cấu hình từ biến môi trường
@@ -57,6 +57,44 @@ $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = k
 Endpoint cũ của `python-ai` (`/api/v1/stream/recognize_uploaded_image`, `/api/v1/post_process`) **vẫn giữ nguyên đường dẫn
 và khuôn response** để frontend cũ không phải sửa; khác biệt duy nhất: kết quả độ tin cậy thấp giờ trả `success: false`
 kèm `plate_candidate` thay vì báo thành công.
+
+## Ô đỗ: có xe / đỗ sai chỗ – `POST /api/v1/spots/analyze`
+
+Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh, biển số đang được gán, loại xe được phép) → từng ô: có xe không,
+loại xe (`Car` / `Motorbike` / `Truck` / `Bus`), biển đọc được, và trạng thái:
+
+| `status` | Ý nghĩa | `needsReview` |
+|---|---|---|
+| `Empty` / `ReservedEmpty` | Ô trống (chưa / đã có người đặt) | false |
+| `Ok` | Có xe, đúng biển đã đặt (hoặc ô tự do, đúng loại xe) | false |
+| `WrongVehicle` | Đọc **chắc chắn** biển khác biển đã đặt → đỗ sai chỗ | true |
+| `WrongType` | Loại xe không được phép ở ô (xe tải ở ô ô tô con...) | true |
+| `Unexpected` | Xe đỗ ở ô chỉ dành cho người đặt trước nhưng chưa ai đặt | true |
+| `Unverified` | Có xe ở ô đã đặt nhưng chưa đọc chắc biển → nhân viên kiểm tra | true |
+
+```json
+{ "image": "<base64>", "spots": [ { "spotId": "B2-07", "polygon": [[412,300],[520,298],[530,410],[405,415]],
+  "expectedPlate": "51F-888.38", "allowedVehicleTypes": ["Car"], "reservedOnly": false } ] }
+```
+
+AI **chỉ cảnh báo** (SRS: AI không tự thu tiền / cấp quyền) – Backend quyết định xử lý. Không chắc chắn thì trả
+`Unverified`, không kết luận đỗ sai. Ô chưa gán biển thì không đọc biển (nhanh hơn).
+
+Xe chiếm ô khi khung xe phủ ≥ 35 % diện tích ô hoặc điểm chạm đất của xe nằm trong ô; mỗi xe tối đa 1 ô. Camera khu
+đỗ nhìn từ trên cao (xe nhỏ) → YOLO chạy ảnh 1280 px, ngưỡng 0,10 (`VISION_SPOT_IMGSZ`, `VISION_SPOT_CONF`).
+
+**Độ chính xác phát hiện ô có xe** trên [PKLot](https://web.inf.ufpr.br/vri/databases/parking-lot-database/)
+(CC BY 4.0; 135 ảnh nắng / mây / mưa của 3 bãi, chụp vào các ngày KHÁC phần dùng để chỉnh ngưỡng) –
+`python -m eval.spots_pklot --root <PKLot/PKLot> --images 15`:
+
+| Bãi | Ô | Đúng | Bắt được ô có xe | Báo có xe đúng |
+|---|---:|---:|---:|---:|
+| UFPR04 | 1.119 | 99,6 % | 99,6 % | 99,6 % |
+| UFPR05 | 1.782 | 99,4 % | 99,2 % | 99,9 % |
+| PUCPR (camera rất cao, ~100 ô / ảnh) | 4.401 | 88,6 % | 80,7 % | 97,4 % |
+| **Tất cả** | **7.302** | **92,9 %** (SRS: > 85 %) | 88,2 % | 98,5 % |
+
+Lỗi chủ yếu là bỏ sót xe nhỏ ở hàng xa nhất của PUCPR → camera thật nên đặt sao cho mỗi ô cao ≥ 40 px trên ảnh.
 
 ## Chất lượng hiện tại (eval/labels.csv, 14 ảnh)
 

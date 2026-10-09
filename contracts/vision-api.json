@@ -3,7 +3,7 @@
  "info": {
   "title": "Smart Parking – Vision Service",
   "description": "Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
-  "version": "1.0.0"
+  "version": "1.1.0"
  },
  "paths": {
   "/health": {
@@ -67,6 +67,65 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ApiResponse_PlateResult_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/spots/analyze": {
+   "post": {
+    "tags": [
+     "Spots"
+    ],
+    "summary": "Analyze Spots",
+    "operationId": "analyze_spots_api_v1_spots_analyze_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AnalyzeSpotsRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_SpotsResult_"
         }
        }
       }
@@ -201,6 +260,30 @@
  },
  "components": {
   "schemas": {
+   "AnalyzeSpotsRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "Ảnh camera khu đỗ, base64 hoặc data URL"
+     },
+     "spots": {
+      "items": {
+       "$ref": "#/components/schemas/SpotIn"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Spots"
+     }
+    },
+    "type": "object",
+    "required": [
+     "image",
+     "spots"
+    ],
+    "title": "AnalyzeSpotsRequest"
+   },
    "ApiResponse_PlateResult_": {
     "properties": {
      "success": {
@@ -244,6 +327,50 @@
      "message"
     ],
     "title": "ApiResponse[PlateResult]"
+   },
+   "ApiResponse_SpotsResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SpotsResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[SpotsResult]"
    },
    "HTTPValidationError": {
     "properties": {
@@ -300,7 +427,7 @@
      "vehicleType": {
       "type": "string",
       "title": "Vehicletype",
-      "description": "Car | Motorbike | Unknown"
+      "description": "Car | Motorbike | Truck | Bus | Unknown"
      },
      "vehicleTypeId": {
       "type": "integer",
@@ -401,6 +528,184 @@
      "image"
     ],
     "title": "RecognizeRequest"
+   },
+   "SpotIn": {
+    "properties": {
+     "spotId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Spotid"
+     },
+     "polygon": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "maxItems": 32,
+      "minItems": 3,
+      "title": "Polygon",
+      "description": "Các góc của ô trên ảnh camera (pixel), theo thứ tự quanh ô"
+     },
+     "expectedPlate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expectedplate",
+      "description": "Biển của lượt đặt / phiên gửi xe đang gán vào ô"
+     },
+     "allowedVehicleTypes": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "Car",
+        "Motorbike",
+        "Truck",
+        "Bus"
+       ]
+      },
+      "type": "array",
+      "title": "Allowedvehicletypes"
+     },
+     "reservedOnly": {
+      "type": "boolean",
+      "title": "Reservedonly",
+      "description": "Ô chỉ dành cho xe đã đặt trước",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "spotId",
+     "polygon"
+    ],
+    "title": "SpotIn"
+   },
+   "SpotOut": {
+    "properties": {
+     "spotId": {
+      "type": "string",
+      "title": "Spotid"
+     },
+     "occupied": {
+      "type": "boolean",
+      "title": "Occupied"
+     },
+     "occupancyScore": {
+      "type": "number",
+      "title": "Occupancyscore",
+      "description": "Tỉ lệ diện tích ô bị xe phủ (0..1)"
+     },
+     "vehicleType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vehicletype",
+      "description": "Car | Motorbike | Truck | Bus – loại xe trong ô"
+     },
+     "vehicleScore": {
+      "type": "number",
+      "title": "Vehiclescore"
+     },
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Biển đọc được đủ tin cậy"
+     },
+     "plateCandidate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Platecandidate"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "description": "Empty | ReservedEmpty | Ok | Unexpected | WrongVehicle | WrongType | Unverified"
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview",
+      "description": "Cần nhân viên kiểm tra – AI chỉ cảnh báo, không tự xử lý"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spotId",
+     "occupied",
+     "occupancyScore",
+     "vehicleType",
+     "vehicleScore",
+     "plate",
+     "plateCandidate",
+     "status",
+     "needsReview",
+     "message"
+    ],
+    "title": "SpotOut"
+   },
+   "SpotsResult": {
+    "properties": {
+     "spots": {
+      "items": {
+       "$ref": "#/components/schemas/SpotOut"
+      },
+      "type": "array",
+      "title": "Spots"
+     },
+     "vehicles": {
+      "type": "integer",
+      "title": "Vehicles",
+      "description": "Số xe phát hiện trong ảnh"
+     },
+     "elapsedMs": {
+      "type": "integer",
+      "title": "Elapsedms"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spots",
+     "vehicles",
+     "elapsedMs"
+    ],
+    "title": "SpotsResult"
    },
    "ValidationError": {
     "properties": {
