@@ -135,6 +135,26 @@ tin "high"), biển 2 dòng chỉ đọc đúng 7/105, thời gian > 1 s/ảnh t
 → Module 3 train bộ đọc ký tự riêng (dữ liệu: `data/dataset/ocr/`), Module 5 tối ưu tốc độ (ONNX) + bỏ phiếu nhiều frame.
 **Chưa dùng để tự động mở barrier** khi chưa có các bước đó.
 
+### Bộ đọc ký tự riêng (Sprint 3) – `models/plate_ocr_crnn.onnx`
+
+CRNN nhỏ (CNN + Conv1D, CTC, 4,2 MB, chạy bằng ONNX Runtime) train trên ảnh cắt biển của dataset (`training/plate_ocr/`,
+notebook `training/kaggle_train_plate_ocr.ipynb`, GPU T4 ~20 phút). Biển 2 dòng được ghép thành 1 dòng rồi tách lại theo
+vị trí ký tự. Dataset thật ~60 % biển tỉnh 36 → model đầu tiên học thuộc tiền tố ("30E-…" đọc thành "36A-…" mà vẫn tự tin);
+mỗi epoch trộn thêm cùng số lượng **biển tổng hợp** (`training/plate_ocr/synth.py`, mã tỉnh / seri / số ngẫu nhiên) đã
+sửa được. Biển xanh / đỏ chữ trắng: đọc cả ảnh gốc và ảnh đảo màu, giữ cách đọc tự tin hơn.
+Chọn bằng `VISION_OCR_ENGINE=auto|crnn|easyocr` (auto = crnn khi có file model).
+
+| Test set 325 ảnh (cả pipeline) | EasyOCR | **CRNN** |
+|---|---|---|
+| Đọc đúng | 109 | **262** |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | 18 | **3** |
+| Biển 2 dòng đọc đúng | 7/105 | **87/105** |
+| Không đọc được / cần xác nhận | – | 49 / 13 |
+
+Eval 14 ảnh: đúng 10/14, sai-mà-chấp-nhận 0. 45/49 ca "không đọc được" là cùng một xe 27F-222.27 của camera cổng cũ
+(miếng dán đỏ bên trái biển bị đọc thành "5" → sai định dạng → không chấp nhận, an toàn). 3 ca sai còn lại lệch 1 ký tự
+(56→58, 1975→1976, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
+
 ## Ghi chú
 
 - Mã nguồn gốc: `python-ai` (dựa trên tutorial ANPR YOLOv8 + EasyOCR, giấy phép **AGPL-3.0** – Ultralytics cũng AGPL;
