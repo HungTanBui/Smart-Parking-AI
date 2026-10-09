@@ -40,6 +40,7 @@ class Components:
     reader: object
     images: object
     lock: threading.Lock
+    body_types: object | None = None   # Sedan / SUV / ... – tuỳ chọn, thiếu file model thì bỏ qua
 
 
 def build_components(settings: Settings) -> Components:
@@ -69,17 +70,28 @@ def build_components(settings: Settings) -> Components:
     vehicles = VehicleDetector(str(vehicle_model), **load)
     spot_vehicles = VehicleDetector(str(vehicle_model), imgsz=settings.spot_imgsz, conf=settings.spot_conf,
                                     shared=vehicles, **load)
-    return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), threading.Lock())
+    return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), threading.Lock(),
+                      build_body_types(settings))
+
+
+def build_body_types(settings: Settings):
+    if not settings.body_type_model.is_file():
+        log.warning("Không thấy %s → không phân loại kiểu thân xe (bodyType = null).", settings.body_type_model)
+        return None
+    from app.infrastructure.classification.onnx_body_type import OnnxBodyTypeClassifier
+    log.info("Kiểu thân xe: %s", settings.body_type_model)
+    return OnnxBodyTypeClassifier(str(settings.body_type_model))
 
 
 def build_recognizer(settings: Settings, parts: Components | None = None) -> RecognizePlate:
     p = parts or build_components(settings)
-    return RecognizePlate(p.vehicles, p.plates, p.reader, p.images, p.lock, settings.auto_accept_confidence)
+    return RecognizePlate(p.vehicles, p.plates, p.reader, p.images, p.lock, settings.auto_accept_confidence,
+                          p.body_types)
 
 
 def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> AnalyzeSpots:
     p = parts or build_components(settings)
-    return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock)
+    return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock, p.body_types)
 
 
 def resolve_ocr_engine(settings: Settings) -> str:

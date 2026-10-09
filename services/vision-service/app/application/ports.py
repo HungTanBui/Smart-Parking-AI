@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.domain.plate import TextSegment
-from app.domain.vehicle import VehicleType
+from app.domain.vehicle import BodyType, VehicleType
 
 Image = Any
 Box = tuple[float, float, float, float]   # x1, y1, x2, y2 (pixel)
@@ -32,6 +32,11 @@ class PlateDetector(Protocol):
 
 class TextReader(Protocol):
     def read(self, plate_image: Image) -> list[TextSegment]: ...
+
+
+class BodyTypeClassifier(Protocol):
+    def classify(self, vehicle_image: Image) -> tuple[BodyType, float]:
+        """Ảnh cắt một chiếc ô tô → (kiểu thân xe có xác suất cao nhất, xác suất)."""
 
 
 class ImageProcessor(Protocol):

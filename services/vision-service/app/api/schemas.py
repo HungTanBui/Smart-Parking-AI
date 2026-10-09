@@ -34,6 +34,8 @@ class PlateResult(CamelModel):
     confidence_status: str = Field(description="high | medium | low")
     vehicle_type: str = Field(description="Car | Motorbike | Truck | Bus | Unknown")
     vehicle_type_id: int = Field(description="Mã cũ của frontend: 2 = ô tô, 1 = xe máy")
+    body_type: str | None = Field(None, description="Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | "
+                                                    "Van; null khi không phải ô tô con hoặc model không chắc")
     used_fallback_region: bool
     cropped_image: str | None = Field(description="Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu")
     elapsed_ms: int
@@ -77,6 +79,7 @@ class SpotOut(CamelModel):
     occupancy_score: float = Field(description="Tỉ lệ diện tích ô bị xe phủ (0..1)")
     vehicle_type: str | None = Field(description="Car | Motorbike | Truck | Bus – loại xe trong ô")
     vehicle_score: float
+    body_type: str | None = Field(None, description="Kiểu thân ô tô (Sedan | SUV | ...), null khi không rõ")
     plate: str | None = Field(description="Biển đọc được đủ tin cậy")
     plate_candidate: str | None
     status: str = Field(description="Empty | ReservedEmpty | Ok | Unexpected | WrongVehicle | WrongType | Unverified")

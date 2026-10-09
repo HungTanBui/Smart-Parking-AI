@@ -5,11 +5,11 @@ import threading
 import time
 from dataclasses import dataclass
 
-from app.application.ports import Detection, ImageProcessor, PlateDetector, TextReader, VehicleDetector
-from app.application.recognize_plate import SQUARE_PLATE_MAX_ASPECT, padded_plate_box
+from app.application.ports import BodyTypeClassifier, Detection, ImageProcessor, PlateDetector, TextReader, VehicleDetector
+from app.application.recognize_plate import SQUARE_PLATE_MAX_ASPECT, classify_body, padded_plate_box
 from app.domain.plate import parse_plate
 from app.domain.spot import OCCUPIED_MIN_COVER, Spot, SpotVerdict, coverage, judge, point_in_polygon
-from app.domain.vehicle import VehicleType
+from app.domain.vehicle import BodyType, VehicleType
 
 # Điểm đại diện chỗ bánh xe chạm đất: giữa cạnh dưới khung xe, nhích lên 15% chiều cao (camera nhìn chéo từ trên).
 FOOT_RAISE = 0.15
@@ -25,6 +25,7 @@ class SpotResult:
     plate: str | None                   # chỉ khi đọc đủ tin
     plate_candidate: str | None
     verdict: SpotVerdict
+    body_type: BodyType | None = None
 
 
 @dataclass(frozen=True)
@@ -37,8 +38,10 @@ class SpotAnalysis:
 
 class AnalyzeSpots:
     def __init__(self, vehicles: VehicleDetector, plates: PlateDetector | None, reader: TextReader,
-                 images: ImageProcessor, lock: threading.Lock | None = None):
+                 images: ImageProcessor, lock: threading.Lock | None = None,
+                 body_types: BodyTypeClassifier | None = None):
         self._vehicles, self._plates, self._reader, self._images = vehicles, plates, reader, images
+        self._body_types = body_types
         self._lock = lock or threading.Lock()   # dùng chung với RecognizePlate (cùng model)
 
     def execute(self, image_bytes: bytes, spots: list[Spot]) -> SpotAnalysis:
@@ -62,7 +65,8 @@ class AnalyzeSpots:
                                 plate or candidate, plate is not None)
                 results.append(SpotResult(spot.spot_id, vehicle is not None, round(score, 3),
                                           vehicle.vehicle_type if vehicle else None,
-                                          round(vehicle.score, 3) if vehicle else 0.0, plate, candidate, verdict))
+                                          round(vehicle.score, 3) if vehicle else 0.0, plate, candidate, verdict,
+                                          classify_body(self._body_types, self._images, image, vehicle)))
         return SpotAnalysis(results, len(vehicles), None, _ms(started))
 
     def _read_plate(self, image, vehicle: Detection, plates: list[Detection]) -> tuple[str | None, str | None]:
