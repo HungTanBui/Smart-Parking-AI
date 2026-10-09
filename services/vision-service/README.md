@@ -1,47 +1,60 @@
-# vision-service – Nhận diện biển số xe Việt Nam
+# vision-service – Nhận diện biển số xe Việt Nam & ô đỗ
 
-Python · FastAPI · YOLOv8 (phát hiện xe & vùng biển) · EasyOCR (đọc chữ). Clean Architecture, cùng nguyên tắc với
+Python · FastAPI · YOLOv8 (phát hiện xe & vùng biển, train lại trên dataset biển VN) · model đọc chữ riêng cho biển VN
+(CTC) · tất cả chạy bằng **ONNX Runtime** – không cần PyTorch lúc chạy. Clean Architecture, cùng nguyên tắc với
 assistant-service – xem [docs/architecture.md](../../docs/architecture.md).
 
 ```
 services/vision-service/
 ├── app/
-│   ├── domain/            # luật biển số VN, luật ô đỗ (có xe / đỗ sai chỗ, hình học) – chỉ thư viện chuẩn
-│   ├── application/       # use case RecognizePlate, AnalyzeSpots + cổng (VehicleDetector, PlateDetector, TextReader...)
-│   ├── infrastructure/    # YOLO (detection/), EasyOCR (ocr/), OpenCV (imaging/)
+│   ├── domain/            # luật biển số VN, ô đỗ (có xe / đỗ sai chỗ), bỏ phiếu nhiều khung – chỉ thư viện chuẩn
+│   ├── application/       # use case RecognizePlate, RecognizeBurst, AnalyzeSpots + cổng (VehicleDetector, TextReader...)
+│   ├── infrastructure/    # detection/ (YOLO ONNX | Ultralytics), ocr/ (CRNN ONNX | EasyOCR), imaging/ (OpenCV)
 │   ├── api/               # FastAPI: route, schema, API key, giới hạn kích thước, xử lý lỗi
 │   ├── core/              # cấu hình từ biến môi trường
 │   └── main.py            # composition root – nơi duy nhất nạp model
-├── models/                # yolov8n.pt (xe, COCO), license_plate_detector.pt (vùng biển)
-├── eval/                  # labels.csv (nhãn gán bằng mắt), images/, run_eval.py, results/
-├── dataset/               # công cụ xây dataset train/test: nhập ảnh, gán nhãn trước, Label Studio, chia tập – xem README
-├── training/              # notebook train YOLO trên Kaggle (GPU miễn phí)
-├── tests/                 # pytest: luật biển số, use case (bản giả), API, kiến trúc, dataset – không cần nạp model
-├── data/legacy/           # snapshot + lịch sử cũ (dữ liệu cá nhân – KHÔNG commit)
-├── data/dataset/          # ảnh + nhãn của dataset (dữ liệu cá nhân – KHÔNG commit)
-├── requirements.txt, requirements-dev.txt, Dockerfile
+├── models/                # *.onnx (chạy service) + *.pt (train / so sánh)
+├── eval/                  # run_eval (độ chính xác), benchmark (tốc độ), spots_pklot (ô đỗ), results/
+├── dataset/               # công cụ xây dataset biển số – xem dataset/README.md
+├── training/              # train model đọc chữ (plate_ocr/, chạy máy hoặc Kaggle), xuất ONNX, notebook Kaggle
+├── tests/                 # pytest: luật, use case (bản giả), API, kiến trúc, dataset, integration (model thật)
+├── data/                  # dataset + dữ liệu cũ (dữ liệu cá nhân – KHÔNG commit)
+├── requirements.txt       # chạy service (ONNX Runtime, OpenCV, FastAPI) – cũng là thứ cài trong Docker
+├── requirements-ml.txt    # + PyTorch, Ultralytics, EasyOCR: train, xuất ONNX, chạy bản cũ
+├── requirements-dev.txt   # + pytest
+└── Dockerfile
 ```
 
 ## Chạy
 
 ```powershell
 cd services/vision-service
-python -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
+python -m venv .venv; .venv\Scripts\pip install -r requirements.txt     # chỉ chạy service (~250 MB, không PyTorch)
 $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = không kiểm tra (chỉ dùng trên máy dev)
 .venv\Scripts\python -m app.main                           # http://localhost:5001/docs
-.venv\Scripts\python -m pytest                             # 55 test, vài giây
-.venv\Scripts\python -m eval.run_eval                      # đo chất lượng trên bộ ảnh có nhãn
-.venv\Scripts\python -m eval.run_eval --split test         # ... trên test set 325 ảnh của dataset/ (cần data/dataset)
+
+# phát triển / train / chạy test đầy đủ
+.venv\Scripts\pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\python -m pytest                             # unit + integration (integration tự bỏ qua khi thiếu model)
+.venv\Scripts\python -m eval.run_eval --split test         # độ chính xác trên test set 325 ảnh (cần data/dataset)
+.venv\Scripts\python -m eval.benchmark                     # thời gian / ảnh trên CPU
 ```
+
+Docker: `docker compose up -d --build vision` ở thư mục gốc repo (image chỉ chứa `app/` + `models/*.onnx`, có
+HEALTHCHECK, chạy user thường).
 
 | Biến môi trường | Mặc định | |
 |---|---|---|
 | `VISION_API_KEY` | (trống) | Bắt buộc header `X-Api-Key` khi có giá trị |
-| `VISION_DEVICE` | `auto` | `cpu` / `cuda` |
+| `VISION_RUNTIME` | `auto` | `onnx` (nhanh, không PyTorch) / `torch` (Ultralytics); auto = onnx nếu có file `.onnx` |
+| `VISION_OCR_ENGINE` | `auto` | `crnn` (model đọc chữ biển VN) / `easyocr`; auto = crnn nếu có `models/plate_ocr_crnn.onnx` |
+| `VISION_AUTO_ACCEPT_CONFIDENCE` | `0.90` | SRS: chỉ tự động chấp nhận khi độ tin cậy > 90 % |
+| `VISION_SPOT_IMGSZ`, `VISION_SPOT_CONF` | `1280`, `0.10` | YOLO cho camera khu đỗ (xe nhỏ, nhìn từ trên cao) |
+| `VISION_DEVICE` | `auto` | `cpu` / `cuda` (chỉ với `torch`) |
 | `VISION_MAX_UPLOAD_MB` | `8` | Ảnh lớn hơn → 413 |
 | `VISION_CORS_ORIGINS` | `http://localhost:5173` | Phân tách bằng dấu phẩy |
 | `VISION_PORT` | `5001` | |
-| `VISION_VEHICLE_MODEL`, `VISION_PLATE_MODEL` | `models/*.pt` | Đổi model không cần sửa code |
+| `VISION_VEHICLE_MODEL`, `VISION_PLATE_MODEL`, `VISION_OCR_MODEL` | `models/...` | Đổi model không cần sửa code |
 
 ## API (`contracts/vision-api.json`)
 
@@ -49,10 +62,14 @@ $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = k
 
 | Kết quả | HTTP | `success` | `errorCode` | Gợi ý xử lý ở cổng |
 |---|---|---|---|---|
-| Đọc chắc chắn | 200 | true | – | Tự động mở barrier / ghi nhận |
+| Đọc chắc chắn (> 90 %) | 200 | true | – | Backend kiểm tra đặt chỗ / phiên gửi xe rồi mới mở barrier |
 | Đọc được nhưng chưa chắc | 422 | false | `LOW_CONFIDENCE` | Hiện `data.plateCandidate` + ảnh `croppedImage` cho nhân viên xác nhận |
 | Không đọc được | 422 | false | `PLATE_NOT_READ` | Nhân viên nhập tay |
 | Ảnh hỏng / quá lớn / sai khoá | 400 / 413 / 401 | false | `INVALID_IMAGE` / `IMAGE_TOO_LARGE` / `UNAUTHORIZED` | |
+
+`POST /api/v1/plates/recognize-burst` – body `{"images": [3–5 khung liên tiếp]}`: **nên dùng ở cổng**. Chỉ chấp nhận
+khi ≥ 2 khung đọc ra cùng một biển và không khung nào tự tin đọc ra biển khác (`conflict`) – một ảnh lẻ có thể đọc
+nhầm mà vẫn tự tin. Response như trên + `frames`, `agreeingFrames`, `conflict`.
 
 Endpoint cũ của `python-ai` (`/api/v1/stream/recognize_uploaded_image`, `/api/v1/post_process`) **vẫn giữ nguyên đường dẫn
 và khuôn response** để frontend cũ không phải sửa; khác biệt duy nhất: kết quả độ tin cậy thấp giờ trả `success: false`

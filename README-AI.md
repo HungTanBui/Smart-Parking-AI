@@ -6,7 +6,7 @@ GROUP 1 · HCM26_CPL_NET_07. Microservice; mỗi service tự tổ chức theo C
 | Service | Công nghệ | Chức năng | Trạng thái |
 |---|---|---|---|
 | [assistant-service](services/assistant-service) | .NET 10 | Trợ lý AI chat + giọng nói: tìm/gợi ý bãi, phí, chính sách, xe của tôi, soạn bản nháp đặt/huỷ chỗ, chỉ đường | Chạy được với Backend mock |
-| [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 · EasyOCR | Nhận diện biển số VN + loại xe từ ảnh camera | Chạy được; cần train lại để tăng độ chính xác |
+| [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 + model đọc chữ riêng, chạy ONNX Runtime | Nhận diện biển số VN, loại xe, ô đỗ có xe / đỗ sai chỗ từ ảnh camera | Chạy được; model train trên dataset biển VN |
 
 ```
 SmartParkingSystem/
@@ -50,7 +50,8 @@ Chưa cài Ollama mà có Gemini key: chạy nhanh hơn nếu đặt Gemini trư
 `$env:Llm__Providers__0="Gemini"; $env:Llm__Providers__1="Local"` rồi `dotnet run`.
 
 vision-service không cần key: xem [services/vision-service/README.md](services/vision-service/README.md)
-(`pip install -r requirements-dev.txt` – có PyTorch nên tải khá lâu).
+(chỉ chạy service: `pip install -r requirements.txt` – không cần PyTorch; train / chạy test đầy đủ:
+`requirements-dev.txt`, có PyTorch nên tải khá lâu).
 
 ### Cách 2 – Docker Compose (assistant + Ollama + vision)
 
