@@ -34,8 +34,8 @@ class PlateResult(CamelModel):
     confidence_status: str = Field(description="high | medium | low")
     vehicle_type: str = Field(description="Car | Motorbike | Truck | Bus | Unknown")
     vehicle_type_id: int = Field(description="Mã cũ của frontend: 2 = ô tô, 1 = xe máy")
-    body_type: str | None = Field(None, description="Kiểu thân ô tô: Sedan | SUV | Hatchback | Wagon | Coupe | Pickup | "
-                                                    "Van; null khi không phải ô tô con hoặc model không chắc")
+    body_type: str | None = Field(None, description="Kiểu thân ô tô: Sedan | SUV | Hatchback | Pickup | Van; "
+                                                    "null khi không phải ô tô con hoặc model không chắc")
     used_fallback_region: bool
     cropped_image: str | None = Field(description="Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu")
     elapsed_ms: int
