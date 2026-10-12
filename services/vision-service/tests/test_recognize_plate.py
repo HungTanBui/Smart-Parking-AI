@@ -50,7 +50,7 @@ def test_closeup_without_vehicle_uses_best_plate():
     assert r.accepted and r.vehicle_type is VehicleType.UNKNOWN
 
 
-def test_detected_plate_ispadded_plate_box_before_ocr_but_stays_inside_image():
+def test_detected_plate_is_padded_before_ocr_but_stays_inside_image():
     from app.application.recognize_plate import PLATE_PADDING, padded_plate_box
 
     x1, y1, x2, y2 = padded_plate_box((100, 200, 300, 250), 1000, 600)
