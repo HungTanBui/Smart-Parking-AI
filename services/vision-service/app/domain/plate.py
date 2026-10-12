@@ -30,6 +30,8 @@ SERIES_LETTERS = frozenset("ABCDEFGHKLMNPRSTUVXYZ")
 CORRECTION_THRESHOLD = 0.75
 LOW_SEGMENT_CONFIDENCE = 0.50
 LOW_AVERAGE_CONFIDENCE = 0.60
+# Ký tự thừa ở đầu / cuối (tem dán, ốc, viền biển bị đọc thành chữ) chỉ bị bỏ khi model không chắc về nó.
+EDGE_NOISE_MAX_CONFIDENCE = 0.90
 # 2^n tổ hợp đoạn chữ: giới hạn để một ảnh nhiều chữ (biển quảng cáo, áo...) không làm treo server.
 MAX_SEGMENTS = 8
 
@@ -48,10 +50,12 @@ class ConfidenceStatus(str, Enum):
 
 @dataclass(frozen=True)
 class TextSegment:
-    """Một đoạn chữ OCR đọc được. box = (x1, y1, x2, y2) trong ảnh biển số, nếu có."""
+    """Một đoạn chữ OCR đọc được. box = (x1, y1, x2, y2) trong ảnh biển số, nếu có.
+    char_confidences: độ tin cậy từng ký tự của text, nếu bộ đọc cho biết (không thì dùng chung confidence)."""
     text: str
     confidence: float
     box: tuple[float, float, float, float] | None = None
+    char_confidences: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -148,7 +152,9 @@ def parse_plate(segments: list[TextSegment], square_plate: bool | None = None) -
     square_plate: biển vuông/2 dòng (xe máy, biển xanh/vàng 2 dòng) hay biển dài 1 dòng – dùng để phân biệt mẫu
     8 ký tự (59X1-1234 với 51F-888.38). None = không biết.
     """
-    cleaned = [TextSegment(normalize(s.text), s.confidence, s.box) for s in segments]
+    cleaned = [TextSegment(normalize(s.text), s.confidence, s.box,
+                           s.char_confidences if len(s.char_confidences) == len(normalize(s.text)) else ())
+               for s in segments]
     cleaned = [s for s in cleaned if s.text]
     if not cleaned:
         return PlateReading(success=False, error_code="INVALID_PATTERN")
@@ -185,31 +191,48 @@ def parse_plate(segments: list[TextSegment], square_plate: bool | None = None) -
 def _fit_subsets(subsets: list[list[TextSegment]], square_plate: bool | None):
     found = []
     for sub in subsets:
-        text = "".join(s.text for s in sub)
-        confs = [s.confidence for s in sub for _ in s.text]
-        for template, formatter in _TEMPLATES:
-            if len(text) != len(template):
-                continue
-            fitted, cost = _best_fit(text, confs, template)
-            if fitted is None:
-                continue
-            if formatter is None:   # 8 ký tự: xe máy cũ hay ô tô?
-                formatter = _fmt_four_head if _looks_like_motorbike(sub, square_plate) else _fmt_one_letter
-            found.append((formatter(fitted), cost, sum(confs) / len(confs), sub))
+        lines = [s.text for s in sub]
+        text = "".join(lines)
+        per_char = all(s.char_confidences for s in sub)
+        confs = [c for s in sub for c in (s.char_confidences or (s.confidence,) * len(s.text))]
+        average = sum(s.confidence for s in sub for _ in s.text) / len(text)
+        # (các dòng chữ, độ tin cậy từng ký tự, chi phí đã mất): nguyên văn + bản bỏ ký tự thừa ở đầu / cuối mà model
+        # không chắc.
+        variants = [(lines, confs, 0.0)]
+        if per_char and len(text) > 1:
+            if confs[0] < EDGE_NOISE_MAX_CONFIDENCE:
+                variants.append(([lines[0][1:], *lines[1:]], confs[1:], max(confs[0], 0.01)))
+            if confs[-1] < EDGE_NOISE_MAX_CONFIDENCE:
+                variants.append(([*lines[:-1], lines[-1][:-1]], confs[:-1], max(confs[-1], 0.01)))
+        for variant, char_confs, spent in variants:
+            chars = "".join(variant)
+            for template, formatter in _TEMPLATES:
+                if len(chars) != len(template):
+                    continue
+                fitted, cost = _best_fit(chars, char_confs, template)
+                if fitted is None:
+                    continue
+                if formatter is None:   # 8 ký tự: xe máy cũ hay ô tô?
+                    formatter = _fmt_four_head if _looks_like_motorbike(variant, square_plate) else _fmt_one_letter
+                found.append((formatter(fitted), cost + spent, average, sub))
     return found
 
 
-def _looks_like_motorbike(sub: list[TextSegment], square_plate: bool | None) -> bool:
+def _looks_like_motorbike(lines: list[str], square_plate: bool | None) -> bool:
     """
     8 ký tự DDLDDDDD: xe máy cũ (dòng trên 4 ký tự "59X1" / dòng dưới "1234") hay ô tô (dòng trên 3 ký tự "29A" /
     "061.31" – cả biển 1 dòng "51F-888.38"). Ưu tiên cách OCR tách dòng; biển 2 dòng ô tô cũng vuông nên tỉ lệ khung
-    ảnh chỉ dùng khi không còn dấu hiệu nào khác.
+    ảnh chỉ dùng khi không còn dấu hiệu nào khác. Cả 8 ký tự nằm trên MỘT dòng thì là biển dài của ô tô dù khung ảnh
+    gần vuông (biển chụp nghiêng) – biển xe máy luôn 2 dòng.
     """
-    if len(sub) >= 2:
-        first = sub[0].text
+    lines = [line for line in lines if line]
+    if len(lines) == 1:
+        return False
+    if len(lines) >= 2:
+        first = lines[0]
         if len(first) == 3:
             return False
-        if len(first) == 4 or (len(first) == 2 and len(sub[1].text) == 2):
+        if len(first) == 4 or (len(first) == 2 and len(lines[1]) == 2):
             return True
     return bool(square_plate)
 
