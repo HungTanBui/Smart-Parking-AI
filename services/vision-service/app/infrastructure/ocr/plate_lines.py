@@ -23,9 +23,10 @@ def to_gray(image: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
 
 
-def single_line(gray: np.ndarray) -> np.ndarray:
+def single_line(gray: np.ndarray, two_line: bool | None = None) -> np.ndarray:
+    """two_line: ghép 2 dòng hay để nguyên; None = đoán theo tỉ lệ khung."""
     h, w = gray.shape[:2]
-    if not is_two_line(w, h):
+    if not (is_two_line(w, h) if two_line is None else two_line):
         return gray
     cut_top, cut_bottom = int(round(h * (0.5 + LINE_OVERLAP))), int(round(h * (0.5 - LINE_OVERLAP)))
     top, bottom = gray[:cut_top], gray[cut_bottom:]
@@ -34,9 +35,9 @@ def single_line(gray: np.ndarray) -> np.ndarray:
     return np.hstack([cv2.resize(top, half), cv2.resize(bottom, half)])
 
 
-def model_input(image: np.ndarray) -> np.ndarray:
+def model_input(image: np.ndarray, two_line: bool | None = None) -> np.ndarray:
     """Ảnh biển (BGR hoặc xám, mọi kích thước) → float32 (1, H, W), chuẩn hoá theo độ sáng của chính ảnh."""
-    line = cv2.resize(single_line(to_gray(image)), (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_AREA)
+    line = cv2.resize(single_line(to_gray(image), two_line), (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_AREA)
     x = line.astype(np.float32)
     x = (x - x.mean()) / (x.std() + 1e-6)
     return x[None]
