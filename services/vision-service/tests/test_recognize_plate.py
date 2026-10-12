@@ -26,9 +26,16 @@ def test_invalid_image():
     assert recognizer([]).execute(b"not-an-image").error_code == "INVALID_IMAGE"
 
 
-def test_plate_outside_vehicle_is_ignored_and_fallback_downgrades_confidence():
-    far_away = Detection((0, 0, 50, 20), 0.99)   # chữ trên biển quảng cáo, không thuộc chiếc xe
-    r = recognizer([("51F-888.38", 0.95)], plates=(far_away,)).execute(b"img")
+def test_plate_outside_every_vehicle_is_read_but_never_auto_accepted():
+    # Chụp sát đuôi xe: không nhận ra chính chiếc xe, chỉ thấy xe khác ở xa – hoặc đó là biển của xe khác.
+    elsewhere = Detection((0, 0, 50, 20), 0.99)
+    r = recognizer([("51F-888.38", 0.99)], plates=(elsewhere,)).execute(b"img")
+    assert not r.accepted and r.needs_review and r.plate_candidate == "51F-888.38"
+    assert r.vehicle_type is VehicleType.UNKNOWN and not r.used_fallback_region
+
+
+def test_guessed_plate_region_downgrades_confidence():
+    r = recognizer([("51F-888.38", 0.95)], plates=()).execute(b"img")
     assert r.used_fallback_region
     assert r.confidence_status is ConfidenceStatus.MEDIUM   # high → medium vì vùng biển chỉ là đoán
 
@@ -43,7 +50,7 @@ def test_closeup_without_vehicle_uses_best_plate():
     assert r.accepted and r.vehicle_type is VehicleType.UNKNOWN
 
 
-def test_detected_plate_ispadded_plate_box_before_ocr_but_stays_inside_image():
+def test_detected_plate_is_padded_before_ocr_but_stays_inside_image():
     from app.application.recognize_plate import PLATE_PADDING, padded_plate_box
 
     x1, y1, x2, y2 = padded_plate_box((100, 200, 300, 250), 1000, 600)
@@ -64,3 +71,12 @@ def test_plate_of_a_less_confident_vehicle_is_still_used():
     plate = Detection((200, 300, 300, 330), 0.8)
     r = recognizer([("51G-999.99", 0.95)], vehicles=(corner_car, close_car), plates=(plate,)).execute(b"img")
     assert r.accepted and not r.used_fallback_region and r.plate == "51G-999.99"
+
+
+def test_clearest_plate_wins_when_a_car_behind_also_shows_its_plate():
+    behind = Detection((0, 0, 200, 200), 0.9, VehicleType.MOTORBIKE)        # xe phía sau, thấy rõ cả thân
+    faint_plate = Detection((50, 150, 90, 165), 0.3)
+    at_gate = Detection((250, 100, 950, 580), 0.4, VehicleType.CAR)     # xe ở cổng, chụp sát nên kém tự tin
+    clear_plate = Detection((500, 450, 700, 500), 0.9)
+    r = recognizer([("30A-016.70", 0.95)], vehicles=(behind, at_gate), plates=(clear_plate, faint_plate)).execute(b"img")
+    assert r.accepted and r.vehicle_type is VehicleType.CAR

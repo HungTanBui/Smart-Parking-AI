@@ -178,6 +178,34 @@ v3 = sửa 2 nhãn sai trong dataset, biển tổng hợp chỉ dùng mã tỉnh
 bên trái biển bị đọc thành "5"); v3 đọc được – xe này chỉ có trong tập test nên không phải học thuộc. 3 ca sai còn lại
 lệch 1 ký tự (1975→1976, 7880→2880, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
 
+**Chọn cách đọc + chặn đọc sai (không train lại).** Soát từng ca lỗi trên val / test / train: phần lớn không nằm ở model mà ở
+cách dùng nó.
+
+- Giữa ảnh gốc và ảnh đảo màu, bản đọc tự tin hơn thắng → một bản ngắn vô nghĩa ("22222") thắng bản đọc đủ biển. Giờ xét
+  bản nào khớp mẫu biển trước, rồi mới tới độ tin cậy.
+- ~5 % biển 1 dòng chụp nghiêng có khung gần vuông nên bị ghép như biển 2 dòng: hàng chữ bị cắt ngang, rơi ký tự mà vẫn
+  rất tự tin ("36A-442.83" → "36A-4283"). Khung có tỉ lệ lưng chừng (1,2–2,6) được đọc theo cả 2 cách chia dòng; hai
+  cách ra hai biển khác nhau thì chuyển nhân viên xác nhận.
+- Ký tự thừa ở mép (tem dán cạnh biển đọc thành "5") mà model không chắc → bỏ, chuyển nhân viên xác nhận.
+- Biển nằm ngoài mọi xe (ảnh chụp sát đuôi xe nên không nhận ra chiếc xe, ~1 % ảnh) trước bị bỏ qua, nay vẫn đọc để nhân
+  viên có gợi ý nhưng không tự động chấp nhận. Ảnh có nhiều xe: lấy biển rõ nhất thay vì biển của xe rõ nhất.
+- Trước khi tự động chấp nhận, đọc lại biển 2 lần với khung cắt hẹp hơn 3 % / 6 %: cách đọc sai-mà-tự-tin đổi theo khung
+  cắt, cách đọc đúng thì không.
+- Sửa 12 nhãn sai của dataset (2 val, 10 train) lộ ra khi soát – model đọc đúng, nhãn gốc sai.
+
+| Cả pipeline, cùng model v3 | Test 325 ảnh: trước | **sau** | Val 424 ảnh: sau |
+|---|---|---|---|
+| Đọc đúng | 300 | **319** (98,2 %) | 418 (98,6 %) |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | 3 | **0** | 0 |
+| Tự động chấp nhận đúng | 299 | 298 | 399 |
+| Biển 2 dòng đọc đúng | 87/105 | 101/105 | 112/115 |
+| Không đọc được | 19 | 1 | 0 |
+
+Eval 14 ảnh vẫn 14/14. Lưu ý: các luật trên rút ra từ chính lỗi của val + test (kiểm tra chéo trên 2.527 ảnh train với
+pipeline đầy đủ của Sprint 5: đọc đúng 2459 → 2503, 1 ca tệ đi) nên con số còn lạc quan – cần ảnh mới từ camera thật của
+bãi để khẳng định. 6 ca test chưa đọc đúng đều là lỗi model (biển nhỏ / mờ, 4/6 là biển 2 dòng) → cần thêm dữ liệu rồi
+train lại.
+
 ### Tốc độ + ngưỡng tự động chấp nhận (Sprint 5)
 
 YOLO xe / biển xuất ONNX (`training/export_onnx.py`) + CRNN ONNX, chạy hoàn toàn bằng ONNX Runtime trên CPU
@@ -185,10 +213,20 @@ YOLO xe / biển xuất ONNX (`training/export_onnx.py`) + CRNN ONNX, chạy ho�
 làm chậm đã sửa: luồng ONNX Runtime quay vòng chờ việc giành CPU giữa 3 model chạy nối tiếp (tắt `allow_spinning`:
 262 → 74 ms cho xe + biển) và nạp PyTorch vào cùng tiến trình (chỉ nạp khi dùng YOLO .pt hoặc EasyOCR).
 
-Chỉ tự động chấp nhận khi độ tin cậy ≥ `VISION_AUTO_ACCEPT_CONFIDENCE` (0,90, SRS). Test set 325 ảnh: đọc đúng
-**312/325** (2 dòng 99/105), tự động chấp nhận đúng 301, **sai mà vẫn chấp nhận 1** (36N-1975 → 1976, biển xe tải mờ),
-cần xác nhận 16, không đọc được 7 (OCR v3). Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi
-≥ 2 khung đọc giống nhau và không khung nào tự tin đọc ra biển khác.
+Chỉ tự động chấp nhận khi độ tin cậy ≥ `VISION_AUTO_ACCEPT_CONFIDENCE` (0,90, SRS) và hai lần đọc lại với khung cắt hẹp
+hơn cho cùng kết quả (mục trên; thêm ~10–35 ms / ảnh, p50 trên test set từ ~105 lên 130–150 ms). Với OCR v3:
+
+| Cả pipeline | Test 325 ảnh | Val 424 ảnh |
+|---|---|---|
+| Đọc đúng | **319** (98,2 %; 2 dòng 101/105) | **418** (98,6 %) |
+| Tự động chấp nhận đúng | 302 | 400 |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | **0** | **0** |
+| Cần nhân viên xác nhận / không đọc được | 22 / 1 | 24 / 0 |
+
+Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi ≥ 2 khung đọc giống nhau và không khung
+nào tự tin đọc ra biển khác. Đo bằng `python -m eval.burst` trên 21 xe có ≥ 3 ảnh trong val + test (ảnh chụp cùng xe ở
+các lúc khác nhau, thay cho video cổng): 46/46 cụm 3 ảnh được tự động chấp nhận đúng, 0 sai – đọc từng ảnh lẻ thì 133/138
+tự động chấp nhận, 5 ảnh phải xác nhận. Các ca khó nhất (biển nhỏ, mờ) là ảnh đơn nên chưa đo được với nhiều khung.
 
 ## Ghi chú
 

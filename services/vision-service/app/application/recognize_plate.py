@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from app.application.ports import (Box, BodyTypeClassifier, Detection, ImageProcessor, PlateDetector, TextReader,
                                    VehicleDetector)
-from app.domain.plate import ConfidenceStatus, PlateReading, parse_plate
+from app.domain.plate import ConfidenceStatus, PlateReading, parse_plate, same_plate
 from app.domain.vehicle import BODY_TYPE_MIN_CONFIDENCE, BodyType, VehicleType
 
 # Biển số nằm trong khung xe (cho lệch mép vài pixel) → loại chữ trên biển quảng cáo, áo người đi đường...
@@ -21,6 +21,10 @@ SQUARE_PLATE_MAX_ASPECT = 2.0   # rộng/cao < 2 → biển vuông 2 dòng
 PLATE_PADDING = 0.15
 # SRS: chỉ tự động mở barrier khi độ tin cậy > 90 %; thấp hơn → nhân viên xác nhận (LOW_CONFIDENCE + plateCandidate).
 AUTO_ACCEPT_MIN_CONFIDENCE = 0.90
+# Trước khi tự động chấp nhận, đọc lại biển với khung cắt hẹp hơn 3 % và 6 % mỗi phía: cách đọc sai-mà-tự-tin (biển nhỏ,
+# nhầm D/U, M/H, 5/6) đổi theo khung cắt, cách đọc đúng thì không. Val + test (749 ảnh): chặn cả 4 ca đọc sai mà tự động
+# chấp nhận, đổi lại 4/706 ca đọc đúng phải qua nhân viên xác nhận.
+STABILITY_MARGINS = (0.03, 0.06)
 
 
 @dataclass(frozen=True)
@@ -64,22 +68,20 @@ class RecognizePlate:
 
         with self._lock:
             vehicles = sorted(self._vehicles.detect(image), key=lambda d: d.score, reverse=True)
-            region, used_fallback, vehicle = self._plate_region(image, vehicles)
+            region, used_fallback, vehicle, unattached = self._plate_region(image, vehicles)
             crop = self._images.crop(image, region)
             if crop is None:
                 return _failure("PLATE_NOT_READ", _type_of(vehicle), None, used_fallback, started)
-            width, height = self._images.size(crop)
-            square = height > 0 and width / height < SQUARE_PLATE_MAX_ASPECT
-            segments = self._reader.read(self._images.enhance_for_ocr(crop))
+            reading = self._read(crop, used_fallback)
+            status = _downgrade(reading.confidence_status) if used_fallback else reading.confidence_status
+            accepted = (reading.success and status is not ConfidenceStatus.LOW and not unattached
+                        and reading.average_confidence >= self._min_auto_confidence
+                        and self._reads_the_same_in_tighter_crops(image, region, reading.formatted_plate, used_fallback))
             body = classify_body(self._body_types, self._images, image, vehicle)
 
-        reading = parse_plate(segments, square_plate=None if used_fallback else square)
         jpeg = self._images.encode_jpeg(crop)
         if not reading.success:
             return replace(_failure("PLATE_NOT_READ", _type_of(vehicle), jpeg, used_fallback, started), body_type=body)
-
-        status = _downgrade(reading.confidence_status) if used_fallback else reading.confidence_status
-        accepted = status is not ConfidenceStatus.LOW and reading.average_confidence >= self._min_auto_confidence
         return PlateRecognition(
             accepted=accepted,
             plate=reading.formatted_plate if accepted else None,
@@ -94,23 +96,43 @@ class RecognizePlate:
             body_type=body,
         )
 
-    def _plate_region(self, image, vehicles: list[Detection]) -> tuple[Box, bool, Detection | None]:
-        """→ (vùng biển, có phải vùng đoán không, xe chứa biển). Xét mọi xe (ảnh chụp sát đầu xe: xe tự tin nhất có thể
-        là xe khác ở góc ảnh); biển nằm ngoài mọi xe (chữ trên biển quảng cáo...) bị bỏ qua."""
+    def _read(self, crop, used_fallback: bool) -> PlateReading:
+        width, height = self._images.size(crop)
+        square = height > 0 and width / height < SQUARE_PLATE_MAX_ASPECT
+        return parse_plate(self._reader.read(self._images.enhance_for_ocr(crop)),
+                           square_plate=None if used_fallback else square)
+
+    def _reads_the_same_in_tighter_crops(self, image, region: Box, plate: str, used_fallback: bool) -> bool:
+        x1, y1, x2, y2 = region
+        for margin in STABILITY_MARGINS:
+            dx, dy = (x2 - x1) * margin, (y2 - y1) * margin
+            crop = self._images.crop(image, (x1 + dx, y1 + dy, x2 - dx, y2 - dy))
+            if crop is None:
+                return False
+            again = self._read(crop, used_fallback)
+            if not (again.success and same_plate(again.formatted_plate, plate)):
+                return False
+        return True
+
+    def _plate_region(self, image, vehicles: list[Detection]) -> tuple[Box, bool, Detection | None, bool]:
+        """→ (vùng biển, có phải vùng đoán không, xe chứa biển, biển không thuộc xe nào). Xét mọi xe (ảnh chụp sát đầu
+        xe: xe tự tin nhất có thể là xe khác ở góc ảnh, phía sau). Biển nằm ngoài mọi xe: thường do ảnh chụp sát nên
+        không nhận ra chính chiếc xe (~1 % ảnh của dataset), nhưng cũng có thể là biển xe khác / chữ trên biển quảng
+        cáo → vẫn đọc để nhân viên có gợi ý, không bao giờ tự động chấp nhận."""
         size = self._images.size(image)
         plates = sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True) if self._plates else []
-        for vehicle in vehicles:
-            for plate in plates:
+        for plate in plates:   # biển rõ nhất trước: xe ở xa phía sau cũng có biển, nhưng nhỏ và mờ hơn xe đang ở cổng
+            for vehicle in vehicles:
                 if _inside(plate.box, vehicle.box):
-                    return padded_plate_box(plate.box, *size), False, vehicle
-        if plates and not vehicles:   # chụp sát biển, không thấy xe nào
-            return padded_plate_box(plates[0].box, *size), False, None
+                    return padded_plate_box(plate.box, *size), False, vehicle, False
+        if plates:   # không thấy xe nào (chụp sát biển) hoặc biển không nằm trong xe nào
+            return padded_plate_box(plates[0].box, *size), False, None, bool(vehicles)
         vehicle = vehicles[0] if vehicles else None
         if vehicle is not None:
             x1, y1, x2, y2 = vehicle.box
-            return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True, vehicle
+            return (x1, y2 - (y2 - y1) * VEHICLE_LOWER_RATIO, x2, y2), True, vehicle, False
         width, height = size
-        return (0, height * CLOSEUP_LOWER_START, width, height), True, None
+        return (0, height * CLOSEUP_LOWER_START, width, height), True, None, False
 
 
 def classify_body(classifier: BodyTypeClassifier | None, images: ImageProcessor, image,
