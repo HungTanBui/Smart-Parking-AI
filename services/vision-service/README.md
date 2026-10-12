@@ -160,6 +160,34 @@ v3 = sửa 2 nhãn sai trong dataset, biển tổng hợp chỉ dùng mã tỉnh
 bên trái biển bị đọc thành "5"); v3 đọc được – xe này chỉ có trong tập test nên không phải học thuộc. 3 ca sai còn lại
 lệch 1 ký tự (1975→1976, 7880→2880, 19C→79C) → Sprint 5 thêm ngưỡng tự động chấp nhận + bỏ phiếu nhiều khung hình.
 
+**Chọn cách đọc + chặn đọc sai (không train lại).** Soát từng ca lỗi trên val / test / train: phần lớn không nằm ở model mà ở
+cách dùng nó.
+
+- Giữa ảnh gốc và ảnh đảo màu, bản đọc tự tin hơn thắng → một bản ngắn vô nghĩa ("22222") thắng bản đọc đủ biển. Giờ xét
+  bản nào khớp mẫu biển trước, rồi mới tới độ tin cậy.
+- ~5 % biển 1 dòng chụp nghiêng có khung gần vuông nên bị ghép như biển 2 dòng: hàng chữ bị cắt ngang, rơi ký tự mà vẫn
+  rất tự tin ("36A-442.83" → "36A-4283"). Khung có tỉ lệ lưng chừng (1,2–2,6) được đọc theo cả 2 cách chia dòng; hai
+  cách ra hai biển khác nhau thì chuyển nhân viên xác nhận.
+- Ký tự thừa ở mép (tem dán cạnh biển đọc thành "5") mà model không chắc → bỏ, chuyển nhân viên xác nhận.
+- Biển nằm ngoài mọi xe (ảnh chụp sát đuôi xe nên không nhận ra chiếc xe, ~1 % ảnh) trước bị bỏ qua, nay vẫn đọc để nhân
+  viên có gợi ý nhưng không tự động chấp nhận. Ảnh có nhiều xe: lấy biển rõ nhất thay vì biển của xe rõ nhất.
+- Trước khi tự động chấp nhận, đọc lại biển 2 lần với khung cắt hẹp hơn 3 % / 6 %: cách đọc sai-mà-tự-tin đổi theo khung
+  cắt, cách đọc đúng thì không.
+- Sửa 12 nhãn sai của dataset (2 val, 10 train) lộ ra khi soát – model đọc đúng, nhãn gốc sai.
+
+| Cả pipeline, cùng model v3 | Test 325 ảnh: trước | **sau** | Val 424 ảnh: sau |
+|---|---|---|---|
+| Đọc đúng | 300 | **319** (98,2 %) | 418 (98,6 %) |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | 3 | **0** | 0 |
+| Tự động chấp nhận đúng | 299 | 298 | 399 |
+| Biển 2 dòng đọc đúng | 87/105 | 101/105 | 112/115 |
+| Không đọc được | 19 | 1 | 0 |
+
+Eval 14 ảnh vẫn 14/14. Lưu ý: các luật trên rút ra từ chính lỗi của val + test (kiểm tra chéo trên 2.527 ảnh train với
+pipeline đầy đủ của Sprint 5: đọc đúng 2459 → 2503, 1 ca tệ đi) nên con số còn lạc quan – cần ảnh mới từ camera thật của
+bãi để khẳng định. 6 ca test chưa đọc đúng đều là lỗi model (biển nhỏ / mờ, 4/6 là biển 2 dòng) → cần thêm dữ liệu rồi
+train lại.
+
 ## Ghi chú
 
 - Mã nguồn gốc: `python-ai` (dựa trên tutorial ANPR YOLOv8 + EasyOCR, giấy phép **AGPL-3.0** – Ultralytics cũng AGPL;

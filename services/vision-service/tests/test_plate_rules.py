@@ -31,6 +31,22 @@ def test_motorbike_plate_with_four_char_head():
     assert r.formatted_plate == "59X1-123.45"
 
 
+def test_eight_characters_on_one_line_are_a_car_plate_even_in_a_square_crop():
+    # Biển dài chụp nghiêng: khung gần vuông nhưng chữ vẫn nằm trên một dòng – xe máy thì luôn 2 dòng.
+    assert parse_plate([seg("36C08275")], square_plate=True).formatted_plate == "36C-082.75"
+
+
+def test_unsure_extra_character_at_the_edge_is_dropped_and_needs_review():
+    # Tem dán cạnh biển bị đọc thành "5": model không chắc về ký tự đó, chắc về phần còn lại.
+    r = parse_plate([TextSegment("527F22227", 0.5, char_confidences=(0.5,) + (1.0,) * 8)])
+    assert r.formatted_plate == "27F-222.27" and r.corrected
+    assert r.confidence_status is ConfidenceStatus.LOW
+
+
+def test_confident_extra_character_is_not_dropped():
+    assert not parse_plate([TextSegment("527F22227", 0.95, char_confidences=(0.95,) + (1.0,) * 8)]).success
+
+
 def test_unknown_province_is_rejected():
     assert not parse_plate([seg("00A12345")]).success
 
