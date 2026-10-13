@@ -3,6 +3,7 @@
 
     python -m dataset.split --test-sources self_captured,eval_khoi       # nguồn ảnh camera thật → test
     python -m dataset.split --val 0.15 --test 0.15 --seed 42             # không chỉ định → cắt ngẫu nhiên theo xe
+    python -m dataset.split --test-sources ... --keep-existing           # nhập thêm ảnh: chỉ chia ảnh mới, tập cũ giữ nguyên
 
 Ghi: images.csv (cột group, split), splits/{train,val,test}.txt, splits/data.yaml (dùng thẳng cho `yolo train`).
 SRS 6.2.2: test set ≥ 200 ảnh, đủ biển 1 dòng / 2 dòng, ngày / đêm, KHÔNG dùng để train.
@@ -48,23 +49,34 @@ def assign_groups(images: list[dict], plates: dict[str, list[dict]]) -> dict[str
 
 
 def split(ds: Dataset, val: float = 0.15, test: float = 0.15, seed: int = 42,
-          test_sources: set[str] | None = None) -> dict[str, list[str]]:
+          test_sources: set[str] | None = None, keep_existing: bool = False) -> dict[str, list[str]]:
+    """keep_existing: ảnh đã có tập thì KHÔNG đổi tập, ảnh mới của xe đã chia vào cùng tập với xe đó, chỉ chia các xe
+    chưa có tập – để val / test đã dùng chấm điểm các model trước không bị xáo lại khi nhập thêm một đợt ảnh."""
     images = ds.load_images()
     groups = assign_groups(images, plates_by_image(ds.load_plates()))
     members: dict[str, list[dict]] = {}
+    kept: dict[str, str] = {}
     for row in images:
         row["group"] = groups[row["image_id"]]
         members.setdefault(row["group"], []).append(row)
+    if keep_existing:
+        for g, rows in members.items():
+            used = Counter(r["split"] for r in rows if r.get("split") in SPLITS)
+            if used:   # nhóm nằm ở nhiều tập (sửa nhãn làm 2 xe thành 1): ảnh mới theo test > val > train
+                kept[g] = next(s for s in reversed(SPLITS) if used[s])
 
     forced_test = {g for g, rows in members.items() if test_sources and any(r["source"] in test_sources for r in rows)}
     chosen = {s: set() for s in SPLITS}
+    for g, s in kept.items():
+        chosen[s].add(g)
+    forced_test -= set(kept)
     chosen["test"] |= forced_test
     test_share = 0.0 if test_sources else test
     open_splits = ("train", "val") if test_sources else SPLITS
     # Chia riêng từng nguồn ảnh (theo nguồn chiếm đa số trong nhóm) → val có đủ cả ảnh camera cổng lẫn ảnh cận cảnh,
     # không để nguồn có nhóm to (1 xe hàng chục frame) dồn hết vào train.
     by_source: dict[str, list[str]] = {}
-    for g in sorted(set(members) - forced_test):
+    for g in sorted(set(members) - forced_test - set(kept)):
         by_source.setdefault(Counter(r["source"] for r in members[g]).most_common(1)[0][0], []).append(g)
     rng = random.Random(seed)
     for source in sorted(by_source):
@@ -81,8 +93,9 @@ def split(ds: Dataset, val: float = 0.15, test: float = 0.15, seed: int = 42,
     for s in SPLITS:
         for g in chosen[s]:
             for row in members[g]:
-                row["split"] = s
-                out[s].append(row["file"])
+                if not (keep_existing and row.get("split") in SPLITS):
+                    row["split"] = s
+                out[row["split"]].append(row["file"])
     ds.save_images(images)
 
     folder = ds.root / "splits"
@@ -107,11 +120,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--test", type=float, default=0.15, help="bỏ qua khi có --test-sources")
     ap.add_argument("--test-sources", default="", help="các source đưa trọn vào test, phân tách bằng dấu phẩy")
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--keep-existing", action="store_true", help="giữ tập của các xe đã chia, chỉ chia ảnh mới nhập")
     ap.add_argument("--root", type=Path, default=Dataset().root)
     args = ap.parse_args(argv)
 
     sources = {s for s in args.test_sources.split(",") if s.strip()} or None
-    out = split(Dataset(args.root), args.val, args.test, args.seed, sources)
+    out = split(Dataset(args.root), args.val, args.test, args.seed, sources, args.keep_existing)
     print(" · ".join(f"{s}: {len(out[s])} ảnh" for s in SPLITS) + f" → {Dataset(args.root).root / 'splits'}")
     if len(out["test"]) < MIN_TEST_IMAGES:
         print(f"  ! test set mới có {len(out['test'])} ảnh – SRS 6.2.2 cần ≥ {MIN_TEST_IMAGES}")

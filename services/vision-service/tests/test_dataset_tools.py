@@ -32,6 +32,13 @@ def test_canonical_plate_formats_valid_labels():
     assert canonical_plate(UNREADABLE) == UNREADABLE
 
 
+def test_canonical_plate_tells_four_digit_motorbike_plates_from_cars():
+    assert canonical_plate("90H50741") == "90H-507.41"                    # không có gợi ý → ô tô
+    assert canonical_plate("90H50741", motorbike=True) == "90H5-0741"
+    assert canonical_plate("90H5-0741") == "90H5-0741"                    # nhãn đã lưu trong plates.csv đọc lại y nguyên
+    assert canonical_plate("29G157016", motorbike=True) == "29G1-570.16"
+
+
 def test_canonical_plate_rejects_typos():
     assert canonical_plate("00A-123.45") is None                # mã tỉnh không tồn tại
     assert canonical_plate("29I-0613") is None                  # chữ I không dùng trên biển VN
@@ -189,6 +196,33 @@ def test_split_shares_every_source_between_train_and_val(tmp_path):
     assert len({r["split"] for r in ds.load_images() if r["source"] == "gate" and r["image_id"] < "gate_00030"}) == 1
 
 
+def test_split_keep_existing_only_divides_new_vehicles(tmp_path):
+    ds = Dataset(tmp_path / "ds")
+
+    def add(source: str, texts: list[str]) -> None:
+        images, plates = ds.load_images() if ds.images_csv.is_file() else [],             ds.load_plates() if ds.plates_csv.is_file() else []
+        for n, text in enumerate(texts):
+            iid = f"{source}_{n:05d}"
+            images.append({"image_id": iid, "file": f"images/{source}/{iid}.jpg", "source": source})
+            plates.append({"image_id": iid, "box_index": 0, "plate_text": text, "verified": "1"})
+        ds.save_images(images)
+        ds.save_plates(plates)
+
+    add("car", [f"30A-{100 + i}.{10 + i}" for i in range(40)])
+    split(ds, val=0.25, test=0.25, seed=3)
+    before = {r["image_id"]: r["split"] for r in ds.load_images()}
+    test_car = next(i for i, s in before.items() if s == "test")
+    test_plate = next(p["plate_text"] for p in ds.load_plates() if p["image_id"] == test_car)
+    add("moto", [f"29G1-{100 + i}.{10 + i}" for i in range(40)] + [test_plate])   # ảnh cuối: xe đã nằm trong test
+    add("mototest", ["59X1-123.45"])
+    split(ds, val=0.25, seed=99, test_sources={"mototest"}, keep_existing=True)
+    after = {r["image_id"]: r["split"] for r in ds.load_images()}
+    assert {i: after[i] for i in before} == before
+    assert after["moto_00040"] == "test" and after["mototest_00000"] == "test"
+    new = Counter(after[f"moto_{n:05d}"] for n in range(40))
+    assert new["train"] == 30 and new["val"] == 10 and new["test"] == 0
+
+
 def test_fill_text_suggests_plates_for_boxes_without_text(tmp_path, monkeypatch):
     import dataset.prelabel as prelabel
     from app.domain.plate import TextSegment
@@ -207,7 +241,7 @@ def test_fill_text_suggests_plates_for_boxes_without_text(tmp_path, monkeypatch)
     assert first["plate_text"] == "51F-888.38" and first["verified"] == "0" and first["layout"] == "1line"
 
 
-def test_vnlp_names_are_parsed_and_motorbikes_skipped(tmp_path):
+def test_vnlp_names_are_parsed_and_motorbikes_imported_only_on_request(tmp_path):
     import zipfile
 
     from dataset.import_vnlp import import_vnlp, parse_name
@@ -230,6 +264,11 @@ def test_vnlp_names_are_parsed_and_motorbikes_skipped(tmp_path):
     # Đợt nhập thêm làm test set: source riêng, không lấy lại biển đã có trong dataset.
     again = import_vnlp(archive, ds, {"one_row": 5, "two_rows": 5}, source="vnlp_test")
     assert again["added"] == 0 and {r["source"] for r in ds.load_images()} == {"vnlp"}
+    moto = import_vnlp(archive, ds, {"two_rows_label_xe_may": 5}, source="vnlp_moto")
+    assert moto["added"] == 1
+    plate = next(p for p in ds.load_plates() if p["image_id"].startswith("vnlp_moto"))
+    assert plate["plate_text"] == "29M1-394.12" and plate["layout"] == "2line" and "motorbike" in plate["notes"]
+    assert parse_name("4_690_0_34F12310_408_57_550_195.jpg", motorbike=True)[0] == "34F1-2310"
 
 
 def test_detector_matching_counts_hits_misses_and_extras():
