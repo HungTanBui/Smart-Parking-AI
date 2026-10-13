@@ -2,6 +2,8 @@
 chỉ chấp nhận chuỗi khớp đúng mẫu biển VN – sai là lỗi gõ nhãn cần sửa tay."""
 from __future__ import annotations
 
+import re
+
 from app.domain.plate import SERIES_LETTERS, VALID_PROVINCES, normalize
 
 UNREADABLE = "###"   # biển có trong ảnh nhưng bị che / mờ, người không đọc được
@@ -15,19 +17,24 @@ def _head4(s: str) -> str:     # 51LD-1234 · 51LD-123.45 · 59X1-123.45
     return f"{s[:4]}-{s[4:]}" if len(s) == 8 else f"{s[:4]}-{s[4:7]}.{s[7:]}"
 
 
-# D = số, L = chữ seri. "DDLDDDDD" luôn hiểu là ô tô (51F-888.38) vì dự án chỉ nhận ô tô.
-_TEMPLATES = [("DDLDDDD", _head3), ("DDLDDDDD", _head3), ("DDLLDDDD", _head4), ("DDLLDDDDD", _head4),
+# D = số, L = chữ seri. "DDLDDDDD" là ô tô (51F-888.38) hoặc xe máy biển 4 số (59X1-1234) – xem canonical_plate.
+_AMBIGUOUS = "DDLDDDDD"
+_TEMPLATES = [("DDLDDDD", _head3), (_AMBIGUOUS, _head3), ("DDLLDDDD", _head4), ("DDLLDDDDD", _head4),
               ("DDLDDDDDD", _head4)]
 
 
-def canonical_plate(text: str | None) -> str | None:
-    """'51f 888 38' → '51F-888.38'; '###' giữ nguyên; chuỗi không phải biển VN hợp lệ → None."""
+def canonical_plate(text: str | None, motorbike: bool = False) -> str | None:
+    """'51f 888 38' → '51F-888.38'; '###' giữ nguyên; chuỗi không phải biển VN hợp lệ → None.
+    8 ký tự kiểu 59X11234: hiểu là xe máy (59X1-1234) khi motorbike=True hoặc nhãn đã viết tách sau 4 ký tự đầu
+    ('59X1-1234' đọc lại từ plates.csv); còn lại là ô tô (51F-888.38)."""
     if (text or "").strip() == UNREADABLE:
         return UNREADABLE
     s = normalize(text)
     for template, fmt in _TEMPLATES:
         if len(s) == len(template) and s[:2] in VALID_PROVINCES and all(
                 ch.isdigit() if kind == "D" else ch in SERIES_LETTERS for ch, kind in zip(s, template)):
+            if template == _AMBIGUOUS and (motorbike or len(normalize(re.split(r"[-\s.]", text.strip())[0])) == 4):
+                fmt = _head4
             return fmt(s)
     return None
 
