@@ -18,12 +18,17 @@ import sys
 from pathlib import Path
 
 from app.core.config import Settings
-from app.domain.plate import same_plate
+from app.domain.plate import normalize, same_plate
 from app.main import build_recognizer
 from dataset.common import SPLITS, Dataset, plates_by_image
 from dataset.plate_label import UNREADABLE, canonical_plate
 
 HERE = Path(__file__).resolve().parent
+
+
+def vehicle_kind(plate: str) -> str:
+    """Biển xe máy có số sau chữ seri (59X1-123.45, 90H5-0741); ô tô thì không (51F-888.38)."""
+    return "xe máy" if normalize(plate)[3:4].isdigit() and "-" in plate[4:5] else "ô tô"
 
 
 def dataset_rows(ds: Dataset, split: str) -> list[dict]:
@@ -75,7 +80,8 @@ def main() -> int:
               f"{r.confidence_status.value:<6} {r.elapsed_ms:>5} ms  {mark}")
         results.append({"file": row["file"], "expected": row["expected_plate"], "plate": r.plate,
                         "candidate": r.plate_candidate, "status": r.confidence_status.value, "outcome": outcome,
-                        "fallback": r.used_fallback_region, "ms": r.elapsed_ms, "layout": row.get("layout", "")})
+                        "fallback": r.used_fallback_region, "ms": r.elapsed_ms, "layout": row.get("layout", ""),
+                        "vehicle": vehicle_kind(row["expected_plate"])})
 
     n = len(rows)
     read_right = counts["correct_accepted"] + counts["review_correct"]
@@ -87,11 +93,20 @@ def main() -> int:
         mine = [x for x in results if x["layout"] == layout]
         right = sum(x["outcome"] in ("correct_accepted", "review_correct") for x in mine)
         summary[f"read_correctly_{layout}"] = f"{right}/{len(mine)}"
+    by_vehicle = {}
+    for kind in sorted({x["vehicle"] for x in results}):
+        mine = [x["outcome"] for x in results if x["vehicle"] == kind]
+        by_vehicle[kind] = {"total": len(mine), **{k: mine.count(k) for k in counts}}
+    summary["by_vehicle"] = by_vehicle
     print(f"\n  Đọc đúng {read_right}/{n} · tự động chấp nhận đúng {counts['correct_accepted']} · "
           f"SAI mà vẫn chấp nhận {counts['wrong_accepted']} · cần review {counts['review_correct'] + counts['review_wrong']} · "
           f"không đọc được {counts['not_read']} · p50 {summary['p50_ms']} ms")
     for key in (k for k in summary if k.startswith("read_correctly_")):
         print(f"  {key.removeprefix('read_correctly_')}: đọc đúng {summary[key]}")
+    if len(by_vehicle) > 1:
+        for kind, c in by_vehicle.items():
+            print(f"  {kind}: đọc đúng {c['correct_accepted'] + c['review_correct']}/{c['total']} · tự động chấp nhận đúng "
+                  f"{c['correct_accepted']} · SAI mà vẫn chấp nhận {c['wrong_accepted']} · không đọc được {c['not_read']}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
