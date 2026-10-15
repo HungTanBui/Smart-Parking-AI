@@ -60,7 +60,7 @@ Ollama  :11434  ── model fine-tune "smartparking-qwen-v6-step260"
 
 | | |
 |---|---|
-| **Link tải** | **`<<DÁN LINK GOOGLE DRIVE VÀO ĐÂY>>`** |
+| **Link tải** | **[Thư mục Google Drive](https://drive.google.com/drive/folders/1yB2y1jvf8i7ozJ8Edig-TRslJQVB_hHM?usp=sharing)**: tải file `.gguf` bên trong |
 | Tên file | `smartparking-qwen-v6-step260-q4_k_m.gguf` |
 | Dung lượng | 4,36 GB (`4.683.073.600` byte) |
 | SHA-256 | `1be90ddc55c1c7b328b45ec3c046b990101594bb9ae0047210a6f829a0fcfd81` |
