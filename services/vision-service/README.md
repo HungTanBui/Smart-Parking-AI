@@ -188,6 +188,29 @@ pipeline đầy đủ của Sprint 5: đọc đúng 2459 → 2503, 1 ca tệ đi
 bãi để khẳng định. 6 ca test chưa đọc đúng đều là lỗi model (biển nhỏ / mờ, 4/6 là biển 2 dòng) → cần thêm dữ liệu rồi
 train lại.
 
+**OCR v5 + model tìm biển v3 (thêm dữ liệu, train lại).** Kiến trúc model và các luật đọc ở trên giữ nguyên.
+
+- Dataset v3 ([dataset/README.md](dataset/README.md)): thêm 6.000 ảnh ô tô VNLP cho train / val, **1.000 biển ô tô VNLP chưa
+  từng dùng** làm test mới (`vnlp_test2`) và 4.382 ảnh biển xe máy chụp từ camera cổng (`vnlp_moto`, test riêng
+  `vnlp_moto_test` 300 ảnh). Test set giờ 1.625 ảnh (1.328 ảnh ô tô).
+- OCR train 100 epoch trên cả ô tô lẫn xe máy (`--synth 0.5`). Bản chỉ train ô tô (`--exclude-sources vnlp_moto,vnlp_moto_test`)
+  đọc ô tô **kém hơn** (test ô tô 1.303 so với 1.318) nên giữ bản trộn.
+- `plate_yolov8n_vn` train lại trên dataset v3: test 625 ảnh mAP50 0,995, recall 0,997. Biển chỉ cần nằm ≥ 50 % trong khung
+  xe (`PLATE_ON_VEHICLE_MIN_OVERLAP`) thay vì nằm trọn – biển xe máy nhìn chéo thò ra ngoài khung xe.
+
+| Ô tô, cả pipeline (cùng model tìm biển v3) | OCR v3 | OCR v4 | **OCR v5** |
+|---|---|---|---|
+| 1.000 biển mới (`vnlp_test2`) – đọc đúng | 976 | 983 | **994** (99,4 %) |
+| Test cũ 325 ảnh – đọc đúng | 319 | 302 | **321** |
+| Toàn bộ 1.328 ảnh ô tô – đọc đúng | 1.295 | 1.288 | **1.318** (99,2 %) |
+| Tự động chấp nhận đúng | 1.241 | 1.218 | **1.289** |
+| **Đọc SAI nhưng vẫn tự động chấp nhận** | 3 | 2 | **1** |
+| Không đọc được | 8 | 8 | 4 |
+
+Ca sai-mà-chấp-nhận còn lại: `36C-095.40` đọc thành `36C-095.49` – ảnh mờ, số cuối nhìn giống 9 hơn 0 (nhãn có thể sai).
+Val ô tô 1.329 ảnh: đọc đúng 1.310, sai-mà-chấp-nhận 6. Xe máy (300 ảnh test): v3 đọc đúng 84 → v5 283, nhưng sai-mà-chấp-nhận
+3 (1 %) – chưa đủ tin để tự động mở barrier cho xe máy.
+
 ## Ghi chú
 
 - Mã nguồn gốc: `python-ai` (dựa trên tutorial ANPR YOLOv8 + EasyOCR, giấy phép **AGPL-3.0** – Ultralytics cũng AGPL;
