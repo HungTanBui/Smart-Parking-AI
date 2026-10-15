@@ -34,6 +34,16 @@ def test_plate_outside_every_vehicle_is_read_but_never_auto_accepted():
     assert r.vehicle_type is VehicleType.UNKNOWN and not r.used_fallback_region
 
 
+def test_plate_sticking_out_of_the_vehicle_box_still_belongs_to_it():
+    # Xe máy nhìn chéo từ phía sau: biển thò ra ngoài khung xe, hơn nửa biển vẫn nằm trong khung.
+    bike = Detection((100, 0, 460, 350), 0.6, VehicleType.MOTORBIKE)
+    r = recognizer([("29G1", 0.99), ("570.16", 0.99)], vehicles=(bike,), plates=(Detection((380, 5, 540, 120), 0.9),)).execute(b"img")
+    assert r.accepted and r.plate == "29G1-570.16" and r.vehicle_type is VehicleType.MOTORBIKE
+    mostly_outside = Detection((430, 5, 590, 120), 0.9)
+    r = recognizer([("29G1", 0.99), ("570.16", 0.99)], vehicles=(bike,), plates=(mostly_outside,)).execute(b"img")
+    assert not r.accepted and r.needs_review and r.vehicle_type is VehicleType.UNKNOWN
+
+
 def test_guessed_plate_region_downgrades_confidence():
     r = recognizer([("51F-888.38", 0.95)], plates=()).execute(b"img")
     assert r.used_fallback_region

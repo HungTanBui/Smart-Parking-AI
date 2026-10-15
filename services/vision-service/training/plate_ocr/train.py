@@ -4,6 +4,7 @@
     python -m training.plate_ocr.train --epochs 5 --out D:/tmp/ocr.onnx    # chạy thử
     python -m training.plate_ocr.train --resume                 # chạy tiếp sau khi bị ngắt (lưu sau mỗi epoch)
     python -m training.plate_ocr.train --synth 0                # chỉ dùng ảnh thật (không trộn biển tổng hợp)
+    python -m training.plate_ocr.train --exclude-sources vnlp_moto,vnlp_moto_test   # chỉ biển ô tô
 
 Kết quả: models/plate_ocr_crnn.onnx + in độ chính xác (đọc đúng CẢ biển) theo tập / kiểu biển, và độ chính xác khi
 chỉ nhận các biển có độ tin cậy ≥ ngưỡng (dùng chọn ngưỡng tự động chấp nhận).
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repeat", type=int, default=1, help="số lượt làm nhiễu mỗi ảnh train trong 1 epoch")
     ap.add_argument("--synth", type=float, default=1.0,
                     help="số biển tổng hợp mỗi epoch, tính theo tỉ lệ so với số ảnh train thật (0 = tắt)")
+    ap.add_argument("--exclude-sources", default="", help="các source không dùng (cả train / val / test), cách nhau dấu phẩy")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--root", type=Path, default=Dataset().root)
     ap.add_argument("--out", type=Path, default=SERVICE_ROOT / "models" / "plate_ocr_crnn.onnx")
@@ -84,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     rng = np.random.default_rng(args.seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     ds = Dataset(args.root)
-    crops = build_cache(ds, ds.root / "ocr_cache.pkl")
+    excluded = {s for s in args.exclude_sources.split(",") if s.strip()}
+    crops = [c for c in build_cache(ds, ds.root / "ocr_cache.pkl") if c.source not in excluded]
     split = {s: [c for c in crops if c.split == s] for s in ("train", "val", "test")}
     print(" · ".join(f"{s} {len(v)}" for s, v in split.items()), f"· thiết bị {device}")
     val_x = np.stack([eval_input(c) for c in split["val"]])

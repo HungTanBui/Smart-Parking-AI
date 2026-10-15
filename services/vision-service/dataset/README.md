@@ -73,6 +73,11 @@ python -m dataset.import_yolo --src D:/downloads/LP_detection --source lp_detect
 python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 1200 --two-row 800
 #    thêm một đợt VNLP KHÁC BIỂN SỐ làm test set (biển đã có trong dataset tự bỏ qua)
 python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 150 --two-row 100 --source vnlp_test --seed 7
+#    dataset v3: thêm ô tô cho train / val, 1.000 biển ô tô mới làm test, biển xe máy
+python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 600 --two-row 400 --source vnlp_test2 --seed 2026
+python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 3600 --two-row 2400 --seed 11
+python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 0 --two-row 0 --motorbike 300 --source vnlp_moto_test --seed 7
+python -m dataset.import_vnlp --zip D:/downloads/VNLP_detection.zip --one-row 0 --two-row 0 --motorbike 5000 --per-plate 2 --source vnlp_moto
 
 # 2. Gán nhãn trước bằng model hiện có (cần requirements.txt: ultralytics, easyocr, torch)
 python -m dataset.prelabel --ocr          # ảnh chưa có khung
@@ -90,6 +95,8 @@ label-studio start
 python -m dataset.validate
 python -m dataset.dedupe --apply
 python -m dataset.split --test-sources eval_khoi,vnlp_test          # có ảnh tự chụp: thêm ,self_captured
+#    nhập thêm một đợt: chỉ chia ảnh mới, ảnh đã có tập giữ nguyên (val / test cũ không bị xáo lại)
+python -m dataset.split --test-sources eval_khoi,vnlp_test,vnlp_test2,vnlp_moto_test --keep-existing
 python -m dataset.crop
 python -m dataset.stats
 
@@ -117,6 +124,10 @@ train/val **riêng từng nguồn** để val có đủ ảnh camera cổng lẫ
 Phiên bản: `plate_yolov8n_vn.pt` train trên **v1** (07/10 sáng – chữ `lp_detection_car` còn là gợi ý OCR, chia tập theo
 chữ sai nên 55/59 ảnh val của nguồn này trùng xe với train). **v2** (hiện tại): chữ đã duyệt, chia lại, thêm `vnlp_test`.
 Khung biển không đổi nên chưa bắt buộc train lại; nếu train lại thì upload v2 thành *New Version* của dataset Kaggle.
+**v3**: thêm `vnlp_test2`, 6.000 ảnh `vnlp`, `vnlp_moto`, `vnlp_moto_test` (chia bằng `--keep-existing`: ảnh của v2 giữ nguyên
+tập), sửa 27 nhãn sai lộ ra khi soát lỗi model (5 ở `vnlp_test2`, 22 ở biển xe máy val / test). `plate_yolov8n_vn` hiện tại
+train trên v3. Lưu ý: dataset Kaggle mới upload cần vài phút mới thành bản mới nhất – chạy notebook ngay sau khi upload có thể
+vẫn dùng bản cũ (in số ảnh train ở đầu log để kiểm tra).
 
 ## Nguồn dữ liệu
 
@@ -125,8 +136,11 @@ Khung biển không đổi nên chưa bắt buộc train lại; nếu train lạ
 | `eval_khoi` | 14 | nội bộ nhóm | `eval/images` – đưa trọn vào test |
 | `legacy_snapshots` | 59 | nội bộ (python-ai cũ) | chụp lại màn hình, có khung vẽ đè; 3 xe 27F-222.27 / 30F-557.75 / 30E-485.88 |
 | `lp_detection_car` | 1000 | không ghi license – chia sẻ công khai cho học tập | ảnh **camera cổng bãi xe ô tô**, có khung; chữ đã duyệt từng biển (gợi ý EasyOCR ban đầu chỉ đúng 105/747). Nguồn: [trungdinh22/License-Plate-Recognition](https://github.com/trungdinh22/License-Plate-Recognition) (gốc Mì AI, winter2897) – chỉ lấy `CarLongPlate*` (bỏ xe máy, biển quân đội và ~3.900 ảnh `CarLongPlateGen` là augment của chính các ảnh này) |
-| `vnlp` | 2000 | không ghi license – tải công khai, ghi nguồn | ảnh cận cảnh tại trung tâm đăng kiểm, có khung + **chữ do tác giả gán**; lấy mẫu 1.200 biển 1 dòng + 800 biển 2 dòng, mỗi biển 1 ảnh. Nguồn: [fict-labs/VNLP](https://github.com/fict-labs/VNLP) (~31.700 ảnh ô tô – còn nhiều để lấy thêm) |
+| `vnlp` | 8000 | không ghi license – tải công khai, ghi nguồn | ảnh cận cảnh tại trung tâm đăng kiểm, có khung + **chữ do tác giả gán**; lấy mẫu 1.200 + 3.600 (v3) biển 1 dòng, 800 + 2.400 (v3) biển 2 dòng, mỗi biển 1 ảnh. Nguồn: [fict-labs/VNLP](https://github.com/fict-labs/VNLP) (~31.700 ảnh ô tô – còn nhiều để lấy thêm) |
 | `vnlp_test` | 250 | như `vnlp` | 150 biển 1 dòng + 100 biển 2 dòng, **không trùng biển số** nào trong train/val – đưa trọn vào test |
+| `vnlp_test2` | 1000 | như `vnlp` | 600 biển 1 dòng + 400 biển 2 dòng, không trùng biển số nào – đưa trọn vào test |
+| `vnlp_moto` | 4082 | như `vnlp` | biển **xe máy** (`two_rows_label_xe_may`, camera IP ở cổng bãi), mỗi biển tối đa 2 ảnh; nhãn gốc sai ~3 % |
+| `vnlp_moto_test` | 300 | như `vnlp` | biển xe máy không trùng biển số nào – đưa trọn vào test |
 | `self_captured` | | tự chụp | bổ sung test set đúng bối cảnh cổng bãi xe (chưa có) |
 
 Gợi ý tìm dataset công khai: Roboflow Universe (tìm "vietnam license plate", "bien so xe"), Kaggle (tìm
