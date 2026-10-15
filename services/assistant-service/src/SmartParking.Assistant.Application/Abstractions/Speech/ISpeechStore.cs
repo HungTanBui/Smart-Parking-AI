@@ -1,8 +1,8 @@
 namespace SmartParking.Assistant.Application.Abstractions.Speech;
 
 /// <summary>
-/// Chỉ đọc những câu DO TRỢ LÝ TẠO RA: mỗi câu trả lời được đăng ký và nhận một speechId ngẫu nhiên.
-/// Endpoint TTS không nhận văn bản tuỳ ý → không ai dùng được server như một dịch vụ TTS miễn phí.
+/// Speaks only sentences THE ASSISTANT PRODUCED: each reply is registered and gets a random speechId.
+/// The TTS endpoint never accepts arbitrary text → nobody can use the server as a free TTS service.
 /// </summary>
 public interface ISpeechStore
 {

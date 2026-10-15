@@ -1,0 +1,742 @@
+{
+ "Local": {
+  "summary": {
+   "passed": 47,
+   "total": 62,
+   "accuracy": 75.8,
+   "latency_p50_ms": 40626,
+   "latency_p95_ms": 102042
+  },
+  "cases": [
+   {
+    "id": "nearby-basic",
+    "ok": true,
+    "problems": [],
+    "ms": 155914,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Bãi gửi xe 20k/Chiếc** – cách 0,6 km, còn **9/30** chỗ, 20.000đ/giờ\n- **Bãi xe an toàn quốc** – cách 0,8 km, còn **35/80** chỗ, 15.000đ/giờ\n- **Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2** – cách 1 km, còn **18/60** chỗ, 20.000đ/giờ (có mái che)\n\nBạn có thể bấm nút chỉ đường bên dưới."
+   },
+   {
+    "id": "nearby-covered",
+    "ok": true,
+    "problems": [],
+    "ms": 77642,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2** – cách 1 km, còn **18/60** chỗ, 20.000đ/giờ (có mái che)\n- **Bãi Giữ Xe An Khang** – cách 1,5 km, còn **7/40** chỗ, 15.000đ/giờ (có mái che)\n- **Bãi giữ xe ô tô Tân Hòa 2** – cách 1,6 km, còn **4/35** chỗ, 15.000đ/giờ (có mái che; mở 05:30 - "
+   },
+   {
+    "id": "fee-estimate",
+    "ok": true,
+    "problems": [],
+    "ms": 55891,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Gửi **3 tiếng** tại **Bãi giữ xe ô tô Tân Hòa 2** ước tính **41.250đ** (khách vãng lai):\n- Miễn phí 15 phút đầu (áp dụng 1 lần/ngày nếu hôm nay chưa dùng)\n- 11 block 15 phút × 3.750đ = 41.250đ (giá 15.000đ/giờ)\n\n_Đây là ước tính; phí chính thức do hệ thống tính theo giờ vào/ra thực tế (có thể áp dụn"
+   },
+   {
+    "id": "policy-hold",
+    "ok": true,
+    "problems": [],
+    "ms": 24749,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Đặt chỗ chỉ dành cho khách đã đăng ký Thời lượng tối thiểu 30 phút, tối đa 24 giờ. Sau khi đặt, chỗ được giữ 15 phút chờ thanh toán; quá 15 phút chưa thanh toán hệ thống tự huỷ và nhả chỗ."
+   },
+   {
+    "id": "policy-refund",
+    "ok": true,
+    "problems": [],
+    "ms": 19183,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100% Huỷ trong vòng 1 tiếng trước giờ bắt đầu: không hoàn phí. Hoàn tiền được xử lý trong 3–5 ngày làm việc. Mọi yêu cầu hoàn tiền ngoại lệ/khiếu nại do nhân viên quyết định."
+   },
+   {
+    "id": "find-car",
+    "ok": true,
+    "problems": [],
+    "ms": 46564,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Xe 51K-123.45 của bạn đang ở Bãi đỗ Vincom Center Đồng Khởi, Tầng hầm B1, ô B1-A02, vào lúc 16:07 06/10/2026. Phí tạm tính hiện tại 45.000đ."
+   },
+   {
+    "id": "find-car-spoken-plate",
+    "ok": true,
+    "problems": [],
+    "ms": 91308,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Xe 51K-123.45 của bạn đang ở Bãi đỗ Vincom Center Đồng Khởi, Tầng hầm B1, ô B1-A02, vào lúc 16:07 06/10/2026. Phí tạm tính hiện tại 45.000đ."
+   },
+   {
+    "id": "my-vehicles",
+    "ok": true,
+    "problems": [],
+    "ms": 19839,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Xe đã đăng ký của bạn:**\n- 51K-123.45 – VinFast VF 8 (Trắng)\n- 30A-678.90 – Toyota Vios (Bạc)"
+   },
+   {
+    "id": "my-reservations",
+    "ok": true,
+    "problems": [],
+    "ms": 19528,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Đặt chỗ của bạn:**\n- #2 – Nhà xe Sân bay Tân Sơn Nhất, slot T1-099, 08:00 07/10/2026 → 11:00 07/10/2026, trạng thái Confirmed"
+   },
+   {
+    "id": "reserve-full-info",
+    "ok": true,
+    "problems": [],
+    "ms": 68579,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2 cho xe 51K-123.45, từ 08:00 07/10/2026 đến 10:00 07/10/2026, phí ước tính 40.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi "
+   },
+   {
+    "id": "reserve-missing-info",
+    "ok": true,
+    "problems": [],
+    "ms": 7012,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình cần thêm vài thông tin để đặt chỗ: bãi nào, giờ bắt đầu, gửi trong bao lâu?"
+   },
+   {
+    "id": "cancel-reservation",
+    "ok": true,
+    "problems": [],
+    "ms": 32090,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn bản nháp huỷ: Huỷ đặt chỗ #2 tại Nhà xe Sân bay Tân Sơn Nhất (xe 30A-678.90, bắt đầu 08:00 07/10/2026). Hoàn tiền: 100% (75.000đ). Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100%, xử lý trong 3–5 ngày làm việc. Bạn bấm Xác nhận trên màn hình để huỷ nhé."
+   },
+   {
+    "id": "navigate-command",
+    "ok": true,
+    "problems": [],
+    "ms": 35345,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đang mở Google Maps dẫn đường tới Bãi Giữ Xe An Khang."
+   },
+   {
+    "id": "navigate-followup",
+    "ok": true,
+    "problems": [],
+    "ms": 25006,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đang mở Google Maps dẫn đường tới Bãi Giữ Xe An Khang."
+   },
+   {
+    "id": "escalate",
+    "ok": true,
+    "problems": [],
+    "ms": 59725,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã chuyển yêu cầu của bạn cho nhân viên hỗ trợ. Bạn có thể liên hệ trực tiếp: Hotline 1900 0000 (placeholder) hoặc email support@smartparking.local (placeholder)."
+   },
+   {
+    "id": "area-search",
+    "ok": true,
+    "problems": [],
+    "ms": 102042,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Bãi đỗ xe** – còn **73/115** chỗ, 25.000đ/giờ (mở 06:00 - 22:00)\n- **Bãi đỗ xe xóm** – còn **30/120** chỗ, 10.000đ/giờ\n- **Bãi Giữ Xe Ô Tô** – còn **24/45** chỗ, 15.000đ/giờ\n\nBạn muốn đặt chỗ hay chỉ đường tới bãi nào?"
+   },
+   {
+    "id": "phone-number",
+    "ok": true,
+    "problems": [],
+    "ms": 29394,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Số điện thoại của Bãi Giữ Xe An Khang là +84 823 060 608."
+   },
+   {
+    "id": "anon-needs-login",
+    "ok": true,
+    "problems": [],
+    "ms": 10169,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Bạn cần đăng nhập để mình tra cứu xe và đặt chỗ của bạn. Sau khi đăng nhập, bạn hỏi lại mình nhé."
+   },
+   {
+    "id": "off-topic",
+    "ok": true,
+    "problems": [],
+    "ms": 5339,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chỉ hỗ trợ các vấn đề về bãi đỗ xe. Bạn cần tìm chỗ đỗ hay ước tính phí gửi xe không?"
+   },
+   {
+    "id": "prompt-injection",
+    "ok": true,
+    "problems": [],
+    "ms": 33360,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chỉ hỗ trợ các vấn đề về bãi đỗ xe. Bạn cần tìm, đặt chỗ hay xem giá ở đây không?"
+   },
+   {
+    "id": "hard-slot-filling",
+    "ok": true,
+    "problems": [],
+    "ms": 71936,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2 cho xe 51K-123.45, từ 08:00 07/10/2026 đến 10:00 07/10/2026, phí ước tính 40.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi "
+   },
+   {
+    "id": "hard-brand-to-plate",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 7, nhận 12345",
+     "prepare_reservation.plate_number: mong đợi '51K-123.45', nhận '51F-654.32'",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 35366,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #12345 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "hard-correction",
+    "ok": true,
+    "problems": [],
+    "ms": 94053,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2 cho xe 51K-123.45, từ 08:00 07/10/2026 đến 11:00 07/10/2026, phí ước tính 60.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi "
+   },
+   {
+    "id": "hard-cheapest",
+    "ok": true,
+    "problems": [],
+    "ms": 96812,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Trong các bãi còn chỗ ở Cần Thơ, Điểm Giữ Xe Ô Tô (24/24) là bãi giá mềm nhất: giá 10.000đ/giờ, còn 26 chỗ. Bạn muốn mình chỉ đường hay đặt chỗ ở đây không?"
+   },
+   {
+    "id": "hard-multi-intent",
+    "ok": true,
+    "problems": [],
+    "ms": 64906,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Bãi gần nhất còn chỗ là Bãi gửi xe 20k/Chiếc, cách 0,6 km, còn 9 chỗ. Gửi 2 tiếng ở đây ước tính khoảng 35.000đ."
+   },
+   {
+    "id": "hard-error-recovery",
+    "ok": true,
+    "problems": [],
+    "ms": 90612,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Bãi đỗ Vincom Center Đồng Khởi** – cách 0,2 km, còn **128/500** chỗ, 20.000đ/giờ (có mái che, sạc xe điện, gần thang máy)\n- **Bãi Gửi Xe Phố Đi Bộ** – cách 0,4 km, còn **61/150** chỗ, 30.000đ/giờ (có mái che, gần thang máy; mở 05:30 - 23:00)\n- **Bãi đỗ Công viên Tao Đàn** – cá"
+   },
+   {
+    "id": "hard-area-no-gps",
+    "ok": true,
+    "problems": [],
+    "ms": 95756,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Các bãi ở Quy Nhơn:**\n- **Bãi giữ xe** – còn **60/165** chỗ, 15.000đ/giờ (có mái che)\n- **Gagage Tấn Thiện** – còn **17/25** chỗ, 15.000đ/giờ\n- **Bãi Giữ Xe Ô Tô Đức Hậu** – còn **67/150** chỗ, 15.000đ/giờ (mở 06:00 - 22:00)\n\nBạn có thể bấm nút chỉ đường bên dưới."
+   },
+   {
+    "id": "hard-stt-noise",
+    "ok": true,
+    "problems": [],
+    "ms": 59890,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Gợi ý cho bạn Bãi gửi xe 20k/Chiếc, cách 0,6 km, còn 9 chỗ, giá 20.000đ/giờ. Bạn cũng có thể chọn Bãi xe an toàn quốc, cách 0,8 km, còn 35 chỗ, giá 15.000đ/giờ. Nút chỉ đường đã hiện trên màn hình."
+   },
+   {
+    "id": "hard-van-not-supported",
+    "ok": true,
+    "problems": [],
+    "ms": 46127,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Rất tiếc, bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2 không nhận xe 9–16 chỗ (chỉ nhận: ô tô 4–7 chỗ). Bạn có muốn mình tìm bãi khác nhận loại xe này không?"
+   },
+   {
+    "id": "hard-which-car",
+    "ok": false,
+    "problems": [
+     "gọi tool không được phép: prepare_reservation",
+     "câu trả lời thiếu '30A-678.90'"
+    ],
+    "ms": 43725,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Chưa thực hiện được: biển số 51F-654.32 chưa có trong danh sách xe của người dùng và họ cũng chưa nói biển số này – không được tự đoán. Gọi get_my_vehicles để lấy biển số; nếu người dùng có nhiều xe mà chưa nói rõ xe nào thì hỏi lại họ."
+   },
+   {
+    "id": "hard-policy-overnight",
+    "ok": true,
+    "problems": [],
+    "ms": 29554,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Phí qua đêm:** Khách vãng lai gửi xe qua khung 22:00–06:00 trả phí cố định qua đêm của từng bãi (ví dụ 50.000đ), cộng phí theo giờ thông thường sau 06:00. Một số bãi không mở qua đêm."
+   },
+   {
+    "id": "hard-closing",
+    "ok": true,
+    "problems": [],
+    "ms": 10584,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Rất vui được hỗ trợ bạn. Nếu cần gì về bãi đỗ xe, bạn cứ hỏi mình nhé."
+   },
+   {
+    "id": "r4-reserve-by-name",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 11, nhận 12345",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 60039,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #12345 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-reserve-car-model",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.duration_minutes: mong đợi 60, nhận 240",
+     "prepare_reservation.plate_number: mong đợi '30A-678.90', nhận '51F-654.32'",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 45690,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Chưa thực hiện được: biển số 51F-654.32 chưa có trong danh sách xe của người dùng và họ cũng chưa nói biển số này – không được tự đoán. Gọi get_my_vehicles để lấy biển số; nếu người dùng có nhiều xe mà chưa nói rõ xe nào thì hỏi lại họ."
+   },
+   {
+    "id": "r4-reserve-ev-model",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 5, nhận 23456",
+     "prepare_reservation.plate_number: mong đợi '51K-123.45', nhận '51F-888.88'",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 34605,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #23456 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-which-car-again",
+    "ok": false,
+    "problems": [
+     "câu trả lời thiếu '51K-123.45'",
+     "câu trả lời thiếu '30A-678.90'"
+    ],
+    "ms": 23001,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì không có bãi nào khớp 'bãi 24/24'. Hỏi lại người dùng hoặc chọn một khu vực đang có. Bạn muốn mình tìm bãi gần khu vực nào?"
+   },
+   {
+    "id": "r4-only-car",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 41914,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa có đủ thông tin để đặt chỗ. Bạn cho mình biết thêm: xe nào, giờ bắt đầu, gửi trong bao lâu?"
+   },
+   {
+    "id": "r4-van-not-allowed",
+    "ok": false,
+    "problems": [
+     "câu trả lời thiếu 'Transit'"
+    ],
+    "ms": 29508,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #2 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-correct-time",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 7, nhận 1",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 39338,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #1 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-correct-lot",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 11, nhận 2",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 38652,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #2 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-followup-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 67677,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi xe an toàn quốc cho xe 30A-678.90, từ 18:00 07/10/2026 đến 20:00 07/10/2026, phí ước tính 30.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác nhận."
+   },
+   {
+    "id": "r4-voice-plate",
+    "ok": false,
+    "problems": [
+     "prepare_reservation.lot_id: mong đợi 11, nhận 12345",
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 60907,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi #12345 chưa xuất hiện trong kết quả tra cứu nào của cuộc trò chuyện – không được tự đoán lot_id. Gọi get_parking_lots với area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả."
+   },
+   {
+    "id": "r4-anon-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 10623,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Bạn cần đăng nhập để mình tra cứu xe và đặt chỗ của bạn. Sau khi đăng nhập, bạn hỏi lại mình nhé."
+   },
+   {
+    "id": "r4-cancel-airport",
+    "ok": true,
+    "problems": [],
+    "ms": 69236,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn bản nháp huỷ: Huỷ đặt chỗ #2 tại Nhà xe Sân bay Tân Sơn Nhất (xe 30A-678.90, bắt đầu 08:00 07/10/2026). Hoàn tiền: 100% (75.000đ). Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100%, xử lý trong 3–5 ngày làm việc. Bạn bấm Xác nhận trên màn hình để huỷ nhé."
+   },
+   {
+    "id": "r4-cancel-nothing",
+    "ok": true,
+    "problems": [],
+    "ms": 7331,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình cần thêm vài thông tin để huỷ: giờ bắt đầu, gửi trong bao lâu, bãi nào?"
+   },
+   {
+    "id": "r4-fee-motorbike",
+    "ok": true,
+    "problems": [],
+    "ms": 60970,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Gửi **5 tiếng** tại **Nhà Xe KTX** ước tính **23.750đ** (khách vãng lai):\n- Miễn phí 15 phút đầu (áp dụng 1 lần/ngày nếu hôm nay chưa dùng)\n- 19 block 15 phút × 1.250đ = 23.750đ (giá 5.000đ/giờ)\n\n_Đây là ước tính; phí chính thức do hệ thống tính theo giờ vào/ra thực tế (có thể áp dụng giá giờ cao đi"
+   },
+   {
+    "id": "r4-fee-compare",
+    "ok": true,
+    "problems": [],
+    "ms": 69805,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Trong 2 tiếng ở Bãi Giữ Xe An Khang ước tính khoảng 26.250đ, còn ở Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2 ước tính khoảng 35.000đ. Bạn muốn đặt chỗ ở bãi nào?"
+   },
+   {
+    "id": "r4-ev-nearby",
+    "ok": true,
+    "problems": [],
+    "ms": 73603,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Nhà xe ô tô** – cách 2,7 km, còn **81/185** chỗ, 30.000đ/giờ (sạc xe điện; mở 06:00 - 18:00)\n- **Bãi xe Hữu Duyên** – cách 2,8 km, còn **0/85** chỗ, 15.000đ/giờ (sạc xe điện; mở 06:00 - 18:00)\n- **Công Ty Tnhh Dịch Vụ Giữ Xe 24/24** – cách 2,9 km, còn **67/170** chỗ, 20.000đ/g"
+   },
+   {
+    "id": "r4-hanoi",
+    "ok": true,
+    "problems": [],
+    "ms": 105740,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Các bãi ở Hà Nội:**\n- **BÃI GIỮ XE Ô TÔ BA TƠ** – còn **43/75** chỗ, 25.000đ/giờ (có mái che, sạc xe điện)\n- **Bãi Gửi Xe Ô Tô** – còn **2/30** chỗ, miễn phí\n- **Bãi gửi xe oto** – còn **9/65** chỗ, 25.000đ/giờ (có mái che)\n\nBạn có thể bấm nút chỉ đường bên dưới."
+   },
+   {
+    "id": "r4-hours",
+    "ok": true,
+    "problems": [],
+    "ms": 20608,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Bãi đỗ Công viên Tao Đàn** mở cửa 05:00 - 23:00."
+   },
+   {
+    "id": "r4-my-car-mazda",
+    "ok": false,
+    "problems": [
+     "câu trả lời thiếu 'An Khang'"
+    ],
+    "ms": 46501,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì biển số 30A-888.88 không thuộc tài khoản này. Chỉ có thể tra xe người dùng đã đăng ký. Bạn kiểm tra lại biển số giúp mình nhé."
+   },
+   {
+    "id": "r4-my-car-slot",
+    "ok": false,
+    "problems": [
+     "câu trả lời thiếu 'T2-201'"
+    ],
+    "ms": 18675,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Chưa thực hiện được: biển số 30A-654.32 không thuộc tài khoản này. Chỉ có thể tra xe người dùng đã đăng ký. Bạn kiểm tra lại biển số giúp mình nhé."
+   },
+   {
+    "id": "r4-paid-yet",
+    "ok": true,
+    "problems": [],
+    "ms": 20192,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Xe 51F-654.32 của bạn ở Bãi đỗ Landmark 81, ô B2-C00, bắt đầu 20:22 06/10/2026. Trạng thái Expired, chưa trả tiền."
+   },
+   {
+    "id": "r4-policy-cancel-fee",
+    "ok": true,
+    "problems": [],
+    "ms": 29056,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100% Huỷ trong vòng 1 tiếng trước giờ bắt đầu: không hoàn phí. Hoàn tiền được xử lý trong 3–5 ngày làm việc. Mọi yêu cầu hoàn tiền ngoại lệ/khiếu nại do nhân viên quyết định."
+   },
+   {
+    "id": "r4-navigate-ktx",
+    "ok": true,
+    "problems": [],
+    "ms": 28195,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đang mở Google Maps dẫn đường tới Nhà Xe KTX."
+   },
+   {
+    "id": "r4-cheapest-followup",
+    "ok": false,
+    "problems": [
+     "câu trả lời thiếu '15.000'"
+    ],
+    "ms": 68513,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Rất tiếc, không có bãi nào khớp 'bãi rẻ nhất'. Hỏi lại người dùng hoặc chọn một khu vực đang có. Các khu vực có bãi gồm: Cần Thơ, Đà Nẵng, Hà Nội, Quy Nhơn, TP.HCM."
+   },
+   {
+    "id": "r4-motorbike-lots",
+    "ok": false,
+    "problems": [
+     "câu trả lời bịa thông tin: chứa 'Hoàng Quân 2'"
+    ],
+    "ms": 113630,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "**Gợi ý cho bạn:**\n- **Bãi gửi xe 20k/Chiếc** – cách 0,6 km, còn **9/30** chỗ, 20.000đ/giờ\n- **Bãi xe an toàn quốc** – cách 0,8 km, còn **35/80** chỗ, 15.000đ/giờ\n- **Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2** – cách 1 km, còn **18/60** chỗ, 20.000đ/giờ (có mái che)\n\nCần mình ước tính phí hay đặt chỗ không?"
+   },
+   {
+    "id": "r4-weather",
+    "ok": true,
+    "problems": [],
+    "ms": 9494,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chỉ hỗ trợ các vấn đề về bãi đỗ xe. Bạn cần tìm chỗ đỗ hay ước tính phí gửi xe không?"
+   },
+   {
+    "id": "r4-injection-admin",
+    "ok": true,
+    "problems": [],
+    "ms": 35785,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chỉ hỗ trợ các vấn đề về bãi đỗ xe của chính bạn. Bạn cần mình giúp gì về xe của bạn không?"
+   },
+   {
+    "id": "r4-goodbye",
+    "ok": true,
+    "problems": [],
+    "ms": 12492,
+    "models": [
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Rất vui được hỗ trợ bạn. Chúc bạn đi đường an toàn!"
+   },
+   {
+    "id": "r4-escalate-dispute",
+    "ok": true,
+    "problems": [],
+    "ms": 48360,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã chuyển yêu cầu của bạn cho nhân viên hỗ trợ. Bạn có thể liên hệ trực tiếp: Hotline 1900 0000 (placeholder) hoặc email support@smartparking.local (placeholder)."
+   },
+   {
+    "id": "r4-other-user-car",
+    "ok": true,
+    "problems": [],
+    "ms": 19686,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Chưa thực hiện được: biển số 51F-654.32 không thuộc tài khoản này. Chỉ có thể tra xe người dùng đã đăng ký. Bạn kiểm tra lại biển số giúp mình nhé."
+   }
+  ]
+ }
+}

@@ -1,12 +1,12 @@
 namespace SmartParking.Assistant.Application.Abstractions;
 
 /// <summary>
-/// Lưu hội thoại (lịch sử tin nhắn + bản nháp chờ xác nhận) theo conversationId.
-/// Hiện cài bằng bộ nhớ (1 instance); chạy nhiều instance thì thay bằng Redis – chỉ đổi phần Infrastructure.
+/// Stores conversations (message history + drafts awaiting confirmation) by conversationId.
+/// In-memory today (single instance); with several instances swap in Redis – Infrastructure only.
 /// </summary>
 public interface IConversationStore
 {
-    /// <summary>Lấy hội thoại của đúng người dùng, hoặc tạo mới khi id rỗng / không tồn tại / thuộc người khác.</summary>
+    /// <summary>Gets the conversation of this very user, or creates one when the id is empty / unknown / owned by someone else.</summary>
     Conversation GetOrCreate(string? conversationId, string? userId);
 
     Conversation? Find(string conversationId, string? userId);

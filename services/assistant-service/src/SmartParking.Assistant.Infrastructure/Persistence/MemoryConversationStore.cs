@@ -5,8 +5,8 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Infrastructure.Persistence;
 
 /// <summary>
-/// Lưu hội thoại in-memory, khoá theo (userId, conversationId) → user A không thể đọc/tiếp tục hội thoại của user B.
-/// Khi chạy nhiều instance cần chuyển sang Redis (SRS đã có Redis) – chỉ phải thay class này.
+/// In-memory conversation store keyed by (userId, conversationId) → user A can't read/continue user B's conversation.
+/// Several instances need Redis (the SRS already has Redis) – only this class changes.
 /// </summary>
 public sealed partial class MemoryConversationStore(IMemoryCache cache, IOptions<AssistantOptions> options) : IConversationStore
 {

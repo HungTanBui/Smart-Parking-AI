@@ -6,52 +6,61 @@ namespace SmartParking.Assistant.Infrastructure;
 
 public static class DependencyInjection
 {
-    /// <summary>Cài đặt các cổng của Application. Đổi nhà cung cấp (vd Backend mock → gRPC) chỉ sửa ở đây.</summary>
+    /// <summary>Implements the Application ports. Swapping a provider (e.g. mock Backend → gRPC) only changes this file.</summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration config)
     {
-        services.Configure<GeminiOptions>(config.GetSection(GeminiOptions.SectionName));
         services.Configure<LocalLlmOptions>(config.GetSection(LocalLlmOptions.SectionName));
         services.Configure<SerpApiOptions>(config.GetSection(SerpApiOptions.SectionName));
         services.Configure<MockDataOptions>(config.GetSection(MockDataOptions.SectionName));
         services.AddMemoryCache();
 
-        // ── LLM: Gemini (cloud) + API chuẩn OpenAI (Ollama / vLLM / LM Studio tự host) ──
-        services.AddHttpClient<GeminiLlmClient>((sp, http) =>
-        {
-            var gemini = sp.GetRequiredService<IOptions<GeminiOptions>>().Value;
-            http.BaseAddress = BaseUri(gemini.BaseUrl);
-            http.Timeout = TimeSpan.FromSeconds(gemini.TimeoutSeconds);
-        });
+        // ── LLM: OpenAI API (self-hosted Ollama / vLLM / LM Studio) – conversation data never leaves the server ──
         services.AddHttpClient<OpenAiCompatibleLlmClient>((sp, http) =>
         {
             var local = sp.GetRequiredService<IOptions<LocalLlmOptions>>().Value;
             http.BaseAddress = BaseUri(local.BaseUrl);
             http.Timeout = TimeSpan.FromSeconds(local.TimeoutSeconds);
         });
-        services.AddTransient<ILlmClient>(sp => sp.GetRequiredService<GeminiLlmClient>());
         services.AddTransient<ILlmClient>(sp => sp.GetRequiredService<OpenAiCompatibleLlmClient>());
+        services.AddTransient<ILlmHealthCheck>(sp => sp.GetRequiredService<OpenAiCompatibleLlmClient>());
 
-        // ── Chỉ đường thời gian thực (SerpApi). SerpApi nhận api_key qua query string →
-        //    RemoveAllLoggers để HttpClient không ghi URL (chứa key) vào log. ──
-        services.AddHttpClient<IDirectionsService, SerpApiDirectionsClient>((sp, http) =>
+        // ── Real-time directions (SerpApi). SerpApi takes api_key in the query string →
+        //    RemoveAllLoggers so HttpClient never logs the URL (which holds the key). ──
+        services.AddHttpClient<SerpApiDirectionsClient>((sp, http) =>
         {
             var serp = sp.GetRequiredService<IOptions<SerpApiOptions>>().Value;
             http.BaseAddress = BaseUri(serp.BaseUrl);
             http.Timeout = TimeSpan.FromSeconds(serp.TimeoutSeconds);
         }).RemoveAllLoggers();
-
-        // ── Giọng đọc phía server (Gemini TTS stream) – dùng chung Gemini:ApiKey/BaseUrl ──
-        services.AddSingleton<ISpeechStore, MemorySpeechStore>();
-        services.AddHttpClient<ITextToSpeech, GeminiTtsClient>((sp, http) =>
+        // Demo/eval without a key → offline estimate (MockData:EstimateDirections); otherwise get_directions stays hidden as before.
+        services.AddTransient<IDirectionsService>(sp =>
         {
-            http.BaseAddress = BaseUri(sp.GetRequiredService<IOptions<GeminiOptions>>().Value.BaseUrl);
-            http.Timeout = TimeSpan.FromSeconds(sp.GetRequiredService<IOptions<TtsOptions>>().Value.TimeoutSeconds);
+            var serp = sp.GetRequiredService<SerpApiDirectionsClient>();
+            return serp.IsConfigured || !sp.GetRequiredService<IOptions<MockDataOptions>>().Value.EstimateDirections
+                ? serp
+                : new EstimatedDirectionsClient();
         });
 
-        // ── Hội thoại: bộ nhớ trong (1 instance). Nhiều instance → thay bằng Redis. ──
+        // ── Server-side speech: Azure AI Speech + self-hosted Piper.
+        //    The order is decided by TtsRouter (Application) from Tts:Providers. ──
+        services.Configure<AzureSpeechOptions>(config.GetSection(AzureSpeechOptions.SectionName));
+        services.Configure<PiperOptions>(config.GetSection(PiperOptions.SectionName));
+        services.AddSingleton<ISpeechStore, MemorySpeechStore>();
+        services.AddHttpClient<AzureTtsClient>((sp, http) =>
+            http.Timeout = TimeSpan.FromSeconds(sp.GetRequiredService<IOptions<TtsOptions>>().Value.TimeoutSeconds));
+        services.AddTransient<ITextToSpeechProvider>(sp => sp.GetRequiredService<AzureTtsClient>());
+        services.AddHttpClient<PiperTtsClient>((sp, http) =>
+        {
+            var piper = sp.GetRequiredService<IOptions<PiperOptions>>().Value;
+            if (!string.IsNullOrWhiteSpace(piper.BaseUrl)) http.BaseAddress = BaseUri(piper.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(piper.TimeoutSeconds);
+        });
+        services.AddTransient<ITextToSpeechProvider>(sp => sp.GetRequiredService<PiperTtsClient>());
+
+        // ── Conversations: in memory (single instance). Several instances → swap in Redis. ──
         services.AddSingleton<IConversationStore, MemoryConversationStore>();
 
-        // ── Backend: mock (dữ liệu giả lập từ địa điểm thật). Khi Backend công bố .proto → GrpcParkingBackendClient. ──
+        // ── Backend: mock (simulated data from real places). Once the Backend publishes its .proto → GrpcParkingBackendClient. ──
         services.AddSingleton<IParkingBackendClient, MockParkingBackendClient>();
         return services;
     }

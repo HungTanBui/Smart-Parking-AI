@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace SmartParking.Assistant.Application.Common;
 
-/// <summary>Thời gian / quãng đường đọc được bằng tiếng Việt (dùng cho cả text và giọng nói).</summary>
+/// <summary>Durations / distances readable in Vietnamese (used for both text and voice).</summary>
 public static class TravelFormat
 {
     public static string Duration(int seconds)

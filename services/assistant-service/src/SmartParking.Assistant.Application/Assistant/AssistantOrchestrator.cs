@@ -5,10 +5,10 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>
-/// Vòng điều phối 1 lượt hội thoại:
-///   user message → LLM (kèm tool) → [tool calls → Backend → kết quả tool → LLM]* → câu trả lời.
-/// LLM là Gemini hoặc model tự host (Ollama/vLLM) tuỳ Llm:Providers – orchestrator không phụ thuộc nhà cung cấp.
-/// Hỗ trợ nhiều lượt (history), nhiều tool/lượt, gọi tool song song; ghi dữ liệu chỉ qua bản nháp + xác nhận.
+/// Orchestrates one conversation turn:
+///   user message → LLM (with tools) → [tool calls → Backend → tool results → LLM]* → reply.
+/// The LLM is a self-hosted model (Ollama/vLLM) chosen by Llm:Providers – the orchestrator is provider-agnostic.
+/// Supports multi-turn history, several tools per turn, parallel tool calls; writes happen only through draft + confirmation.
 /// </summary>
 public sealed class AssistantOrchestrator
 {
@@ -18,6 +18,7 @@ public sealed class AssistantOrchestrator
 
     private readonly LlmRouter _llm;
     private readonly ToolRegistry _tools;
+    private readonly ToolCallRepair _repair;
     private readonly IConversationStore _conversations;
     private readonly PendingActionExecutor _executor;
     private readonly FallbackResponder _fallback;
@@ -28,6 +29,7 @@ public sealed class AssistantOrchestrator
     public AssistantOrchestrator(
         LlmRouter llm,
         ToolRegistry tools,
+        ToolCallRepair repair,
         IConversationStore conversations,
         PendingActionExecutor executor,
         FallbackResponder fallback,
@@ -37,6 +39,7 @@ public sealed class AssistantOrchestrator
     {
         _llm = llm;
         _tools = tools;
+        _repair = repair;
         _conversations = conversations;
         _executor = executor;
         _fallback = fallback;
@@ -44,6 +47,18 @@ public sealed class AssistantOrchestrator
         _options = options.Value;
         _logger = logger;
     }
+
+    /// <summary>
+    /// The LLM request for one turn. Shared with <see cref="LlmWarmup"/> so the prompt prefix (system + tools) is byte-identical
+    /// → Ollama/vLLM reuses the warmed-up KV cache.
+    /// </summary>
+    internal static LlmRequest BuildRequest(ToolContext context, IReadOnlyList<LlmMessage> messages, ToolRegistry tools) => new(
+        SystemPromptBuilder.BuildStatic(context),
+        messages,
+        tools.GetAvailable(context.IsAuthenticated)
+            .Select(t => new LlmToolDeclaration(t.Name, t.Description, t.Parameters))
+            .ToList(),
+        SystemPromptBuilder.BuildContext(context));
 
     public async Task<AssistantTurnResult> ChatAsync(ChatTurnInput input, CancellationToken ct)
     {
@@ -58,22 +73,19 @@ public sealed class AssistantOrchestrator
                 UserId = _currentUser.UserId,
                 Location = input.Location,
                 Channel = input.Channel,
+                UserMessage = input.Message,
                 Now = VietnamTime.Now,
                 PendingActionTtl = TimeSpan.FromMinutes(_options.PendingActionTtlMinutes)
             };
 
             var result = new AssistantTurnResult { ConversationId = conversation.Id };
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
-            var request = new LlmRequest(
-                SystemPromptBuilder.BuildStatic(context),
-                working,
-                _tools.GetAvailable(context.IsAuthenticated)
-                    .Select(t => new LlmToolDeclaration(t.Name, t.Description, t.Parameters))
-                    .ToList(),
-                SystemPromptBuilder.BuildContext(context));
+            var request = BuildRequest(context, working, _tools);
 
             string? reply = null;
             var replyIsSynthetic = false;
+            var turnStart = working.Count - 1;
+            var directionsChecked = false;
 
             try
             {
@@ -91,6 +103,23 @@ public sealed class AssistantOrchestrator
 
                     working.Add(response.Message);
 
+                    if (response.ToolCalls.Count == 0 && !directionsChecked && round < _options.MaxToolRoundsPerTurn - 1
+                        && _tools.GetAvailable(context.IsAuthenticated).Any(t => t.Name == "get_directions"))
+                    {
+                        directionsChecked = true;
+                        if (await _repair.MissingDirectionsAsync(context, working[turnStart..], ct) is { } directionsCall)
+                        {
+                            const string note = "server called get_directions: the model answered distance/travel time without route data";
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", note, conversation.Id);
+                            working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [directionsCall] };   // drop the made-up answer
+                            var toolStopwatch = Stopwatch.StartNew();
+                            var directions = await _tools.InvokeAsync(directionsCall, context, ct);
+                            result.Collect(directionsCall, directions, toolStopwatch.ElapsedMilliseconds, note);
+                            working.Add(LlmMessage.ToolResultFor(directionsCall, directions.ToModelPayload()));
+                            continue;
+                        }
+                    }
+
                     if (response.ToolCalls.Count == 0)
                     {
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
@@ -99,29 +128,47 @@ public sealed class AssistantOrchestrator
                         break;
                     }
 
-                    foreach (var call in response.ToolCalls)
+                    foreach (var original in response.ToolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
-                        var toolResult = await _tools.InvokeAsync(call, context, ct);
-                        result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds);
+                        var repair = await _repair.RepairAsync(original, working, context, ct);
+                        var call = repair.Call;
+                        if (repair.Note is not null)
+                        {
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", repair.Note, conversation.Id);
+                            if (!ReferenceEquals(call, original)) ReplaceToolCall(working, original, call);
+                        }
+
+                        var toolResult = repair.Reject
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds)
+                                         ?? await _tools.InvokeAsync(call, context, ct);
+                        result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                     }
                 }
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
+
+                if (!replyIsSynthetic && ReplyGuard.LeaksInternals(reply))
+                {
+                    _logger.LogWarning("Reply leaked internal details, replaced. Conversation {ConversationId}: {Reply}", conversation.Id, reply);
+                    working.RemoveAt(working.Count - 1);   // the leaking reply stays out of history – the model must not copy it next turn
+                    (reply, replyIsSynthetic) = (ReplyGuard.SafeReply(result.ToolCalls.LastOrDefault(t => t.ErrorCode is not null)?.ErrorCode), true);
+                }
             }
             catch (LlmException ex)
             {
-                _logger.LogWarning(ex, "Không LLM provider nào khả dụng ({Kind}) → chuyển chế độ dự phòng. Conversation {ConversationId}",
+                _logger.LogWarning(ex, "No LLM provider available ({Kind}) → fallback mode. Conversation {ConversationId}",
                     ex.Kind, conversation.Id);
 
                 var (fallbackReply, fallbackActions) = await _fallback.BuildAsync(input.Location, input.Channel, ct);
                 result.Reply = fallbackReply;
                 result.Degraded = true;
                 result.DegradedReason = ex.Kind.ToString();
-                result.Actions.AddRange(fallbackActions);
+                result.Actions.AddRange(fallbackActions.Where(f =>
+                    !result.Actions.Any(a => a.Type == f.Type && a.LotId == f.LotId && a.Url == f.Url)));
                 result.ElapsedMs = stopwatch.ElapsedMilliseconds;
-                return result;   // không ghi lượt này vào history
+                return result;   // this turn is not written to history
             }
 
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(reply));
@@ -146,7 +193,21 @@ public sealed class AssistantOrchestrator
         }
     }
 
-    /// <summary>Người dùng bấm "Xác nhận"/"Huỷ" cho một bản nháp trên màn hình.</summary>
+    /// <summary>Replaces the call in the model's message with the repaired one – history matches the tool result that actually ran.</summary>
+    private static void ReplaceToolCall(List<LlmMessage> working, LlmToolCall original, LlmToolCall repaired)
+    {
+        var index = working.FindLastIndex(m => m.ToolCalls.Contains(original));
+        if (index < 0) return;
+        var message = working[index];
+        working[index] = new LlmMessage
+        {
+            Role = message.Role,
+            Text = message.Text,
+            ToolCalls = message.ToolCalls.Select(c => ReferenceEquals(c, original) ? repaired : c).ToList()
+        };
+    }
+
+    /// <summary>The user tapped "Confirm"/"Cancel" on a draft shown on screen.</summary>
     public async Task<ActionResolution> ResolvePendingActionAsync(string conversationId, string actionId, bool confirm, CancellationToken ct)
     {
         if (!_currentUser.IsAuthenticated)
@@ -159,7 +220,7 @@ public sealed class AssistantOrchestrator
         await conversation.Gate.WaitAsync(ct);
         try
         {
-            // Dùng một lần: xoá trước khi thực thi để bấm 2 lần không tạo 2 đặt chỗ.
+            // Single use: remove before executing so a double tap can't create two reservations.
             if (!conversation.PendingActions.Remove(actionId, out var action) || action.UserId != _currentUser.UserId)
                 return new ActionResolution(ActionResolutionStatus.NotFound, "Bản nháp không tồn tại hoặc đã được xử lý.");
 
@@ -179,7 +240,7 @@ public sealed class AssistantOrchestrator
                     outcome.Message, outcome.ErrorCode, outcome.Actions);
             }
 
-            // Ghi vào history để lượt chat sau model biết kết quả thật.
+            // Write to history so the model knows the real outcome on the next chat turn.
             var history = new List<LlmMessage>(conversation.Messages)
             {
                 LlmMessage.User($"[Người dùng đã bấm {(confirm ? "XÁC NHẬN" : "HUỶ")} cho bản nháp: {action.Summary}]"),

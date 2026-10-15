@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 
-/// <summary>Catalog địa điểm THẬT (Google Maps) – xem Backend/Mock/Data/real-parking-places.json.</summary>
-internal sealed record PlaceCatalog(IReadOnlyList<CatalogCampus> Campuses, IReadOnlyList<CatalogPlace> Places)
+/// <summary>Catalogue of REAL places (Google Maps) – see Backend/Mock/Data/real-parking-places.json.</summary>
+internal sealed record PlaceCatalog(IReadOnlyList<CatalogCampus> Campuses, IReadOnlyList<CatalogPlace> Places, IReadOnlyList<CatalogArea>? Areas = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -17,10 +17,16 @@ internal sealed record PlaceCatalog(IReadOnlyList<CatalogCampus> Campuses, IRead
 
 internal sealed record CatalogCampus(string Code, string City, string Name, string Address, double Latitude, double Longitude);
 
+/// <summary>Areas scanned on Google Maps (centre + radius kept) – see tools/mockdata/fetch_real_places.py.</summary>
+internal sealed record CatalogArea(string Code, string City, string CityName, string Name, double Latitude, double Longitude, double RadiusKm);
+
 internal sealed record CatalogHours(bool Open24h, string? Opens, string? Closes);
 
+/// <param name="Area">Area code, e.g. "hcm-q1", "hanoi-caugiay".</param>
+/// <param name="City">City code, e.g. "hcm", "hanoi", "danang".</param>
 internal sealed record CatalogPlace(
     string Area,
+    string City,
     string AreaName,
     string Name,
     string? Address,
@@ -35,19 +41,25 @@ internal sealed record CatalogPlace(
     bool Free);
 
 /// <summary>
-/// Sinh bãi đỗ giả lập từ địa điểm thật: giữ nguyên tên/địa chỉ/toạ độ/SĐT/đánh giá/giờ (nếu Google có),
-/// còn sức chứa, chỗ trống, giá, loại xe, tiện ích, giờ (nếu Google không có) thì ngẫu nhiên theo <see cref="Random"/> truyền vào
-/// → cùng seed cho ra cùng bộ dữ liệu.
+/// Generates mock lots from real places: keeps name/address/coordinates/phone/rating/hours (when Google has them),
+/// while capacity, free spots, price, vehicle types, amenities and hours (when Google lacks them) come from the given <see cref="Random"/>
+/// → the same seed gives the same data set.
 /// </summary>
 internal static class MockParkingGenerator
 {
-    private static readonly Dictionary<string, (int Min, int Max)> CarRateByArea = new()
+    /// <summary>Hourly car price (VND) per city – big cities cost more.</summary>
+    private static readonly Dictionary<string, (int Min, int Max)> CarRateByCity = new()
     {
         ["hcm"] = (15000, 30000),
-        ["hanoi"] = (15000, 30000),     // các bãi lấy được phần lớn ở nội thành / Nội Bài
+        ["hanoi"] = (15000, 30000),
         ["danang"] = (10000, 25000),
+        ["haiphong"] = (10000, 25000),
+        ["nhatrang"] = (10000, 25000),
+        ["vungtau"] = (10000, 25000),
+        ["dalat"] = (10000, 25000),
         ["cantho"] = (10000, 20000),
-        ["quynhon"] = (10000, 20000)
+        ["quynhon"] = (10000, 20000),
+        ["hue"] = (10000, 20000)
     };
 
     private static readonly Dictionary<string, string> CampusAreaName = new()
@@ -56,7 +68,7 @@ internal static class MockParkingGenerator
         ["hanoi"] = "Hà Nội – Hòa Lạc (gần ĐH FPT)",
         ["danang"] = "Đà Nẵng – Ngũ Hành Sơn (gần ĐH FPT)",
         ["cantho"] = "Cần Thơ – Ninh Kiều (gần ĐH FPT)",
-        ["quynhon"] = "Quy Nhơn (gần ĐH FPT)"
+        ["quynhon"] = "Quy Nhơn – Khu đô thị mới (gần ĐH FPT)"
     };
 
     public static List<MockLot> Generate(PlaceCatalog catalog, Random rng, int firstId, bool includePlaces, bool includeCampuses)
@@ -108,14 +120,15 @@ internal static class MockParkingGenerator
 
     private static MockLot PlaceLot(CatalogPlace place, int id, Random rng)
     {
-        var isGarage = place.GoogleType is "Gara đỗ xe" or "Kho giữ xe ô tô";
+        var isGarage = place.GoogleType is "Gara đỗ xe" or "Kho giữ xe ô tô" or "Dịch vụ đỗ xe có người phục vụ";
+        var isTruckLot = place.GoogleType == "Bãi đỗ xe tải";
         var capacity = place.MotorbikeOnly ? RoundTo(rng.Next(100, 501), 10)
             : place.GoogleType == "Khu đậu xe công cộng" ? RoundTo(rng.Next(80, 301), 10)
             : isGarage ? RoundTo(rng.Next(20, 151), 5)
             : RoundTo(rng.Next(20, 201), 5);
         var available = RandomAvailability(capacity, rng);
 
-        // Giờ: dùng giờ thật nếu Google có; không có thì ngẫu nhiên.
+        // Hours: real hours when Google has them; random otherwise.
         TimeOnly? opens = null, closes = null;
         if (place.Hours is { Open24h: false, Opens: { } o, Closes: { } c })
         {
@@ -139,11 +152,11 @@ internal static class MockParkingGenerator
             var types = new List<string> { VehicleCategories.Car };
             if (rng.NextDouble() < 0.4) types.Add(VehicleCategories.Motorbike);
             if (rng.NextDouble() < 0.3) types.Add(VehicleCategories.Van);
-            if (rng.NextDouble() < 0.1) types.Add(VehicleCategories.Truck);
+            if (isTruckLot || rng.NextDouble() < 0.1) types.Add(VehicleCategories.Truck);
             vehicleTypes = types;
         }
 
-        var (minRate, maxRate) = CarRateByArea.GetValueOrDefault(place.Area, (10000, 25000));
+        var (minRate, maxRate) = CarRateByCity.GetValueOrDefault(place.City, (10000, 25000));
         var hourly = place.Free ? 0
             : place.MotorbikeOnly ? RoundTo(rng.Next(3000, 6001), 1000)
             : RoundTo(rng.Next(minRate, maxRate + 1), 5000);
@@ -172,11 +185,11 @@ internal static class MockParkingGenerator
             HasEvCharging = !place.MotorbikeOnly && rng.NextDouble() < 0.2,
             HasCoveredRoof = covered,
             HasElevator = covered && capacity >= 150 && rng.NextDouble() < 0.3,
-            FreeSlotCodes = Slots($"{place.Area[..2].ToUpperInvariant()}{id}-", Math.Min(available, 20))
+            FreeSlotCodes = Slots($"P{id}-", Math.Min(available, 20))
         };
     }
 
-    /// <summary>~10% bãi đầy; còn lại trống 5–70% sức chứa.</summary>
+    /// <summary>~10% of lots are full; the rest have 5–70% of capacity free.</summary>
     private static int RandomAvailability(int capacity, Random rng) =>
         rng.NextDouble() < 0.1 ? 0 : Math.Max(1, (int)(capacity * (0.05 + rng.NextDouble() * 0.65)));
 

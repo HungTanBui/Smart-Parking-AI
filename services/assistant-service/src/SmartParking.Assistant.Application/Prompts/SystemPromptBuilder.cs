@@ -3,10 +3,10 @@ using System.Text;
 namespace SmartParking.Assistant.Application.Prompts;
 
 /// <summary>
-/// Prompt chia 2 phần:
-/// - <see cref="BuildStatic"/>: quy tắc cố định (chỉ phụ thuộc kênh text/voice) – đặt ĐẦU prompt, giống hệt giữa các request
-///   nên model tự host (Ollama/vLLM) dùng lại được KV cache: đo trên CPU, 1.500 token prompt 42s → 2,5s khi trùng tiền tố.
-/// - <see cref="BuildContext"/>: thông tin đổi theo từng lượt (giờ, đăng nhập, GPS) – đặt ngay trước câu hỏi mới.
+/// The prompt has 2 parts:
+/// - <see cref="BuildStatic"/>: fixed rules (depend only on the text/voice channel) – placed FIRST, identical across requests
+///   so the self-hosted model (Ollama/vLLM) reuses the KV cache: measured on CPU, a 1,500-token prompt 42s → 2.5s with a shared prefix.
+/// - <see cref="BuildContext"/>: per-turn info (time, sign-in, GPS) – placed right before the new question.
 /// </summary>
 public static class SystemPromptBuilder
 {

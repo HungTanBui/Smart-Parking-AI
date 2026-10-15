@@ -2,7 +2,7 @@
   "openapi": "3.0.4",
   "info": {
     "title": "Smart Parking AI Assistant API",
-    "description": "Trợ lý hội thoại & giọng nói: tìm/gợi ý bãi, chỉ đường, hỏi đáp chính sách, soạn bản nháp đặt/huỷ chỗ. Frontend → Assistant (LLM function calling: model tự host hoặc Gemini) → Backend → Assistant → Frontend.",
+    "description": "Conversational & voice assistant: find/suggest lots, directions, policy Q&A, reservation/cancellation drafts. Frontend → Assistant (LLM function calling: self-hosted model) → Backend → Assistant → Frontend.",
     "version": "v1"
   },
   "paths": {
@@ -11,7 +11,7 @@
         "tags": [
           "AI Assistant"
         ],
-        "summary": "Gửi tin nhắn (text hoặc transcript giọng nói) cho trợ lý AI",
+        "summary": "Send a message (text or voice transcript) to the AI assistant",
         "operationId": "AssistantChat",
         "requestBody": {
           "content": {
@@ -62,7 +62,7 @@
         "tags": [
           "AI Assistant"
         ],
-        "summary": "Người dùng bấm Xác nhận (confirm=true) hoặc Huỷ (confirm=false) một bản nháp đặt/huỷ chỗ",
+        "summary": "User taps Confirm (confirm=true) or Cancel (confirm=false) on a reservation/cancellation draft",
         "operationId": "ResolvePendingAction",
         "parameters": [
           {
@@ -151,7 +151,7 @@
         "tags": [
           "AI Assistant"
         ],
-        "summary": "Kết thúc và xoá hội thoại",
+        "summary": "End and delete the conversation",
         "operationId": "EndConversation",
         "parameters": [
           {
@@ -178,7 +178,7 @@
         "tags": [
           "AI Assistant"
         ],
-        "summary": "Stream giọng đọc câu trả lời (PCM 16-bit, 24 kHz, mono) – dùng speechId trong response của /chat",
+        "summary": "Stream the spoken reply (16-bit PCM, 24 kHz, mono) – use the speechId from the /chat response",
         "operationId": "AssistantSpeech",
         "parameters": [
           {

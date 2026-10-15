@@ -1,0 +1,172 @@
+// AI Assistant proposal for smart-parking-backend/src/Shared/SmartParking.Shared.Grpc/Protos/parking_lot.proto
+// (original: commit 58872ce, 10/10/2026). Parts without [AI] are unchanged; [AI] only ADDS rpcs/fields with new field
+// numbers, so code on the old proto is unaffected. The reason for each item: docs/integration/ai-backend-api.md.
+syntax = "proto3";
+
+option csharp_namespace = "SmartParking.Shared.Grpc.ParkingLot";
+
+package parking_lot;
+
+service ParkingLotGrpc {
+  rpc GetParkingLotById (GetParkingLotByIdRequest) returns (GetParkingLotByIdResponse);
+  rpc CheckSlotAvailability (CheckSlotAvailabilityRequest) returns (CheckSlotAvailabilityResponse);
+  rpc ReserveSlot (ReserveSlotRequest) returns (ReserveSlotResponse);
+  rpc ReleaseSlot (ReleaseSlotRequest) returns (ReleaseSlotResponse);
+
+  // [AI] Lot search – tools search_nearby_parking_lots / get_parking_lots. Read-only. (B1, US-3.1, US-3.2)
+  rpc SearchNearbyParkingLots (SearchNearbyParkingLotsRequest) returns (ListParkingLotsResponse);
+  rpc ListParkingLots (ListParkingLotsRequest) returns (ListParkingLotsResponse);
+  // [AI] Fee estimate – tool estimate_parking_fee. Same formula the Backend uses at exit (US-6.1). Read-only.
+  rpc EstimateFee (EstimateFeeRequest) returns (EstimateFeeResponse);
+  // [AI] Policies – tool get_parking_policies. The ONLY source the assistant uses to answer policy questions.
+  rpc ListPolicies (ListPoliciesRequest) returns (ListPoliciesResponse);
+}
+
+message GetParkingLotByIdRequest {
+  string parking_lot_id = 1;
+}
+
+message GetParkingLotByIdResponse {
+  string parking_lot_id = 1;
+  string name = 2;
+  string address = 3;
+  int32 total_slots = 4;
+  int32 available_slots = 5;      // [AI] suggestion: count only Free spots (not Maintenance / Reserved) – US-2.4
+  bool is_active = 6;
+
+  // [AI] Required to answer distance / directions: a text address alone can't be measured.
+  double latitude = 7;
+  double longitude = 8;
+  int64 hourly_rate_vnd = 9;      // money: integer VND, no doubles
+  int64 overnight_rate_vnd = 10;  // fixed fee 22:00–06:00; 0 = not open overnight
+  string operating_hours = 11;    // "24/7" or "05:30-22:00"
+  bool is_open_now = 12;
+  repeated string vehicle_types = 13;   // "Car", "Motorbike", ...
+  bool has_ev_charging = 14;
+  bool has_covered_roof = 15;
+  string area = 16;               // "TP.HCM – Thủ Đức" – for area search
+  string phone = 17;
+  repeated FloorAvailability floors = 18;    // B2, US-2.1 / US-2.3
+  repeated MonthlyPlan monthly_plans = 19;   // B3, US-4.4 / US-4.5
+}
+
+message CheckSlotAvailabilityRequest {
+  string parking_lot_id = 1;
+  string vehicle_type = 2;
+}
+
+message CheckSlotAvailabilityResponse {
+  bool is_available = 1;
+  string slot_id = 2;
+  int32 floor = 3;
+  string slot_number = 4;
+}
+
+message ReserveSlotRequest {
+  string slot_id = 1;
+  string booking_id = 2;
+}
+
+message ReserveSlotResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message ReleaseSlotRequest {
+  string slot_id = 1;
+  string booking_id = 2;
+}
+
+message ReleaseSlotResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// ───────────────────────────── [AI] ─────────────────────────────
+
+message FloorAvailability {
+  string floor = 1;               // "Tầng hầm B1"
+  int32 available_slots = 2;
+  int32 total_slots = 3;
+}
+
+message MonthlyPlan {
+  string type = 1;                // "RANDOM" | "RESERVED_24_7"
+  int64 price_per_month_vnd = 2;
+  int32 remaining = 3;            // all plans together ≤ 30% of spots (US-4.5)
+}
+
+enum LotSort {
+  LOT_SORT_UNSPECIFIED = 0;       // nearest when coordinates exist, otherwise best rated
+  LOT_SORT_DISTANCE = 1;
+  LOT_SORT_PRICE = 2;
+  LOT_SORT_RATING = 3;
+}
+
+message SearchNearbyParkingLotsRequest {
+  double latitude = 1;            // device position sent by the user
+  double longitude = 2;
+  double radius_km = 3;
+  bool only_available = 4;        // free spots + open + accepts the vehicle type
+  string vehicle_type = 5;
+  LotSort sort_by = 6;
+  int32 page_size = 7;            // default 10
+}
+
+message ListParkingLotsRequest {
+  string keyword = 1;             // matches name / address / area, diacritics-insensitive
+  bool only_available = 2;
+  string vehicle_type = 3;
+  LotSort sort_by = 4;
+  int64 max_hourly_rate_vnd = 5;
+  bool open_now = 6;
+  int32 page_size = 7;
+  string page_token = 8;
+  double latitude = 9;            // optional: when set, distance_km is returned
+  double longitude = 10;
+}
+
+message ParkingLotSummary {
+  GetParkingLotByIdResponse lot = 1;   // floors / monthly_plans may be empty in lists
+  double distance_km = 2;              // great-circle; 0 when the request has no coordinates
+}
+
+message ListParkingLotsResponse {
+  repeated ParkingLotSummary lots = 1;
+  int32 total_count = 2;
+  string next_page_token = 3;
+}
+
+message EstimateFeeRequest {
+  string parking_lot_id = 1;
+  string start_time = 2;          // ISO 8601 with offset, e.g. 2026-10-12T08:00:00+07:00
+  int32 duration_minutes = 3;
+  bool is_guest = 4;              // walk-in or registered customer
+  string user_id = 5;             // optional: applies the free 15 minutes if not used today
+}
+
+message FeeLine {
+  string description = 1;         // "5 block 15 phút × 5.000đ"
+  int64 amount_vnd = 2;
+}
+
+message EstimateFeeResponse {
+  int64 amount_vnd = 1;
+  repeated FeeLine breakdown = 2;
+  string error_code = 3;          // LOT_NOT_FOUND, OUTSIDE_OPERATING_HOURS... empty = success
+  string message = 4;             // Vietnamese, readable by the user
+}
+
+message ListPoliciesRequest {
+  string topic = 1;               // empty = all
+}
+
+message Policy {
+  string topic = 1;               // reservation | cancellation | pricing | grace_period | overnight | payment | subscription | security | privacy
+  string title = 2;
+  string content = 3;
+}
+
+message ListPoliciesResponse {
+  repeated Policy policies = 1;
+}

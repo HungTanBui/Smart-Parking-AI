@@ -7,8 +7,8 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Infrastructure.Speech;
 
 /// <summary>
-/// Chỉ đọc những câu DO TRỢ LÝ TẠO RA: mỗi câu trả lời được đăng ký và nhận một speechId ngẫu nhiên.
-/// Endpoint TTS không nhận văn bản tuỳ ý → không ai dùng được server như một dịch vụ TTS miễn phí.
+/// Speaks only sentences THE ASSISTANT PRODUCED: each reply is registered and gets a random speechId.
+/// The TTS endpoint never accepts arbitrary text → nobody can use the server as a free TTS service.
 /// </summary>
 public sealed partial class MemorySpeechStore(IMemoryCache cache, IOptions<TtsOptions> options) : ISpeechStore
 {
@@ -37,7 +37,7 @@ public sealed partial class MemorySpeechStore(IMemoryCache cache, IOptions<TtsOp
     private static string TextKey(string id) => $"speech:{id}";
 
     private string AudioKey(string text) =>
-        "tts:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{_options.Voice}|{text}")));
+        "tts:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     [GeneratedRegex("^[0-9a-f]{32}$")]
     private static partial Regex IdPattern();

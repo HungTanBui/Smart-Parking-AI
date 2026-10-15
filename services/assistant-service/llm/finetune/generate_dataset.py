@@ -1,18 +1,18 @@
 """
-Sinh dữ liệu fine-tune (định dạng chat + tool calling chuẩn OpenAI/HF) cho trợ lý Smart Parking.
+Generates fine-tune data (chat + tool calling, OpenAI/HF format) for the Smart Parking assistant.
 
-Model học 3 kỹ năng:
-  1. Hiểu người dùng cần gì  → chọn đúng tool + tham số, hoặc hỏi lại khi thiếu thông tin.
-  2. Hiểu Backend trả về gì   → đọc kết quả/lỗi của tool, trả lời đúng số liệu, không bịa.
-  3. Biết gọi Backend nhiều bước → tra lot_id rồi mới tính phí/đặt chỗ; hiểu "bãi đó" ở câu nối tiếp.
+The model learns 3 skills:
+  1. Understand what the user needs → pick the right tool + arguments, or ask back when information is missing.
+  2. Understand what the Backend returns → read tool results/errors, answer with the right figures, never make things up.
+  3. Call the Backend in several steps → look up lot_id before fees/reservations; understand "that lot" in follow-ups.
 
-System prompt, schema tool, định dạng câu hỏi và KẾT QUẢ TOOL đều lấy THẬT từ service (endpoint /dev/llm/*),
-nên dữ liệu train khớp từng byte với lúc chạy. Câu trả lời cuối dựng bằng mẫu câu từ đúng số liệu trong kết quả tool
-(KHÔNG dùng output của Gemini – điều khoản Google cấm dùng để huấn luyện model khác).
+System prompt, tool schemas, question format and TOOL RESULTS all come FROM the service (endpoints /dev/llm/*),
+so training data matches production byte for byte. Final replies are built from templates using the figures in the tool results
+(NOT Gemini output – Google's terms forbid using it to train other models).
 
-Chạy (service ở Development, MockData:Seed=42):
+Run (service in Development, MockData:Seed=42):
     python generate_dataset.py --base http://localhost:5006 --samples 1500
-Kết quả: data/train.jsonl, data/valid.jsonl, data/stats.json
+Output: data/train.jsonl, data/valid.jsonl, data/stats.json
 """
 import argparse
 import datetime as dt
@@ -37,7 +37,7 @@ LOCATIONS = {
     "fpt_quynhon": (13.8038844, 109.2191454),
 }
 
-# Từ khoá ngắn người dùng hay dùng để gọi tên bãi → bộ sinh tự kiểm tra từ khoá chỉ khớp đúng 1 bãi.
+# Short keywords users use to name a lot → the generator checks that each keyword matches exactly 1 lot.
 LOT_ALIASES = {
     1: ["Vincom", "Vincom Đồng Khởi"], 2: ["sân bay Tân Sơn Nhất", "nhà xe sân bay"], 3: ["Tao Đàn", "công viên Tao Đàn"],
     4: ["Saigon Centre"], 5: ["Landmark 81", "Landmark"], 6: ["Hoàng Quân 2", "Hoàng Quân"], 7: ["An Khang"],
@@ -45,12 +45,15 @@ LOT_ALIASES = {
 }
 
 USERS = ["user001", "user002", "user003"]
+# user003 has debt → the Backend locks reservations (ACCOUNT_LOCKED_UNPAID). Reservation scenarios use user003 only occasionally,
+# otherwise 1/3 of reservation samples would become debt errors.
+BOOKERS = ["user001"] * 9 + ["user002"] * 9 + ["user003"] * 2
 
 SPELL_DIGIT = {"0": "không", "1": "một", "2": "hai", "3": "ba", "4": "bốn", "5": "năm", "6": "sáu", "7": "bảy", "8": "tám", "9": "chín"}
 SPELL_LETTER = {"A": "a", "B": "bê", "C": "xê", "D": "đê", "F": "ép", "G": "giê", "H": "hát", "K": "ca"}
 
 
-# ─────────────────────────── tiện ích chung ───────────────────────────
+# ─────────────────────────── shared helpers ───────────────────────────
 
 def strip_accents(s):
     s = s.replace("đ", "d").replace("Đ", "D")
@@ -62,7 +65,7 @@ def fold(s):
 
 
 def noisy(text, rng):
-    """Biến thể cách gõ thật: không dấu, chữ thường, bỏ dấu câu."""
+    """Real typing variants: no diacritics, lowercase, no punctuation."""
     r = rng.random()
     if r < 0.12:
         text = strip_accents(text)
@@ -73,13 +76,13 @@ def noisy(text, rng):
     return text
 
 
-# Lỗi hay gặp của nhận dạng giọng nói tiếng Việt (dấu hỏi/ngã, s/x, ch/tr, d/gi, đặt/đặc...).
+# Common Vietnamese speech-recognition errors (hỏi/ngã tones, s/x, ch/tr, d/gi, đặt/đặc...).
 STT_CONFUSIONS = [("đỗ", "đổ"), ("chỗ", "chổ"), ("bãi", "bải"), ("đặt", "đặc"), ("giữ", "giử"), ("xe", "se"), ("tiếng", "tiến"),
                   ("sáng", "xáng"), ("trống", "chống"), ("gửi", "gởi"), ("huỷ", "hủi"), ("mấy", "mấi"), ("dẫn", "dẩn")]
 
 
 def stt_noise(text, rng):
-    """Giả lập văn bản từ Speech-to-Text: đổi 1–2 từ thành biến thể nhận dạng sai, bỏ dấu câu."""
+    """Simulates Speech-to-Text output: swap 1–2 words for misrecognised variants, drop punctuation."""
     candidates = [(a, b) for a, b in STT_CONFUSIONS if a in text]
     for a, b in rng.sample(candidates, min(len(candidates), rng.choice([1, 2]))):
         text = text.replace(a, b, 1)
@@ -87,7 +90,7 @@ def stt_noise(text, rng):
 
 
 def spell_plate(plate):
-    """51K-123.45 → 'năm mốt ca một hai ba bốn năm' (giống văn bản nhận dạng giọng nói)."""
+    """51K-123.45 → 'năm mốt ca một hai ba bốn năm' (like speech-recognition text)."""
     head, tail = plate.split("-")
     digits, letter = head[:2], head[2:]
     first = {"51": "năm mốt", "30": "ba mươi", "29": "hai chín", "59": "năm chín"}.get(digits, " ".join(SPELL_DIGIT[d] for d in digits))
@@ -136,10 +139,10 @@ class Api:
 
 
 class Skip(Exception):
-    """Bỏ mẫu (dữ liệu không phù hợp kịch bản) – bộ sinh thử kịch bản khác."""
+    """Drop the sample (data doesn't fit the scenario) – the generator tries another scenario."""
 
 
-# ─────────────────────────── dựng một hội thoại ───────────────────────────
+# ─────────────────────────── building one conversation ───────────────────────────
 
 class Conv:
     """
@@ -159,14 +162,14 @@ class Conv:
     def ask(self, text):
         if self.last_user_index is not None:
             self.messages[self.last_user_index]["content"] = self.last_user_shown
-        self.last_user_raw = text   # câu "ý định" dùng cho logic sinh tham số
+        self.last_user_raw = text   # the "intent" sentence used to derive arguments
         shown = stt_noise(text, self.g.rng) if self.voice and self.g.rng.random() < 0.3 else text
-        self.last_user_shown = shown  # câu model thực sự thấy (kênh voice có thể sai chính tả do nhận dạng giọng nói)
+        self.last_user_shown = shown  # what the model actually sees (the voice channel may have recognition typos)
         self.last_user_index = len(self.messages)
         self.messages.append({"role": "user", "content": self.g.api.turn(shown, self.user, self.loc, self.channel, self.now)})
 
     def call(self, *calls):
-        """Model gọi 1 hoặc nhiều tool → chạy tool thật → trả về data đã parse."""
+        """The model calls 1 or more tools → run the real tools → return the parsed data."""
         tool_calls, results = [], []
         for name, args in calls:
             self.calls += 1
@@ -191,10 +194,11 @@ class Conv:
         return self.channel == "voice"
 
 
-# ─────────────────────────── mẫu câu trả lời (dựng từ dữ liệu tool) ───────────────────────────
+# ─────────────────────────── reply templates (built from tool data) ───────────────────────────
 
 def lot_line(lot, voice):
-    dist = f"cách {str(lot['distance_km']).replace('.', ',')} km, " if lot.get("distance_km") is not None else ""
+    km = lot.get("distance_km")
+    dist = "" if km is None else "ngay gần bạn, " if km < 0.1 else f"cách {str(km).replace('.', ',')} km, "
     if voice:
         return f"{lot['name']}, {dist}còn {lot['available_spots']} chỗ, giá {lot['hourly_rate'].replace('/giờ', ' một giờ')}"
     extra = []
@@ -213,7 +217,7 @@ def render_lot_list(lots, conv, rng, intro=None):
     has_distance = lots[0].get("distance_km") is not None
     if conv.voice:
         top = lots[:2]
-        # "Gần bạn nhất" chỉ đúng khi có khoảng cách thật (có GPS) – không có thì không được ngụ ý gần/xa.
+        # "Closest to you" is only right with real distances (GPS); without them never imply near/far.
         s = (pick(rng, "Gợi ý cho bạn ", "Mình gợi ý ", "Gần bạn nhất có ") if has_distance
              else pick(rng, "Gợi ý cho bạn ", "Mình gợi ý ", "Bạn có thể chọn ")) + lot_line(top[0], True) + "."
         if len(top) > 1:
@@ -232,7 +236,7 @@ def render_error(err, conv, rng):
                     "Hiện chưa có vị trí GPS của bạn. Bạn bật định vị giúp mình, hoặc nói tên quận/đường để mình tìm bãi gần đó.")
     if code == "NOT_AUTHENTICATED":
         return "Bạn cần đăng nhập để mình xem được thông tin xe và đặt chỗ của bạn."
-    # Lỗi nghiệp vụ từ Backend: nói lại đúng lý do, gợi ý bước tiếp theo.
+    # Business errors from the Backend: restate the exact reason, suggest the next step.
     follow = {
         "LOT_FULL": " Bạn có muốn mình tìm bãi khác còn chỗ gần đó không?",
         "VEHICLE_TYPE_NOT_SUPPORTED": " Mình có thể tìm bãi khác nhận loại xe này cho bạn.",
@@ -242,13 +246,14 @@ def render_error(err, conv, rng):
         "RESERVATION_NOT_CANCELLABLE": "",
         "RESERVATION_NOT_FOUND": " Bạn muốn mình liệt kê các đặt chỗ của bạn không?",
         "START_IN_PAST": " Bạn chọn giúp mình thời điểm khác nhé.",
+        "ACCOUNT_LOCKED_UNPAID": " Bạn muốn mình xem chi tiết khoản nợ không?",
     }.get(code, "")
     prefix = pick(rng, "Chưa thực hiện được: ", "Rất tiếc, ", "Mình chưa làm được vì ")
     return prefix + msg[0].lower() + msg[1:] + follow if msg else "Hệ thống đang gặp sự cố, bạn thử lại sau giúp mình nhé."
 
 
 def render_draft(r, conv, rng):
-    """Kết quả prepare_reservation: bản nháp → nhắc bấm Xác nhận (KHÔNG nói đã đặt); lỗi → giải thích lý do."""
+    """prepare_reservation result: draft → remind to tap Confirm (NEVER say it's booked); error → explain why."""
     if r["status"] == "awaiting_user_confirmation":
         s = r["data"]["draft_summary"]
         if conv.voice:
@@ -258,23 +263,26 @@ def render_draft(r, conv, rng):
     return render_error(r, conv, rng)
 
 
-# ─────────────────────────── bộ sinh theo tình huống ───────────────────────────
+# ─────────────────────────── scenario generators ───────────────────────────
 
 class Generator:
     def __init__(self, api, rng):
         self.api, self.rng = api, rng
         self.spec = api.get("/dev/llm/spec")
         self.lots = {l["id"]: l for l in api.get("/dev/mock-lots")}
-        # API trả camelCase → chuẩn hoá về snake_case giống dữ liệu tool mà model nhìn thấy.
+        # The API returns camelCase → normalise to snake_case like the tool data the model sees.
         self.vehicles = {u: [{"plate_number": v["plateNumber"], "vehicle_type": v["vehicleType"], "brand": v["brand"], "model": v["model"]}
                              for v in api.get(f"/dev/llm/vehicles/{u}")] for u in USERS}
         self.base_now = self.now = dt.datetime.now(VN).replace(second=0, microsecond=0)
         self.directions_budget = 0
         self.directions_lots = set()
         self.aliases = self._verify_aliases()
+        # v6: the service runs with Assistant:ExtendedTools=true → get_my_account, sort_by, open_now... exist.
+        self.extended = "get_my_account" in json.dumps(self.spec["tools"])
+        self.shared_names = self._shared_names() if self.extended else {}
 
     def _verify_aliases(self):
-        """Giữ những từ khoá mà get_parking_lots trả về đúng 1 bãi (hoặc bãi đích đứng đầu)."""
+        """Keep keywords for which get_parking_lots returns exactly 1 lot (or the target lot first)."""
         ok = {}
         candidates = dict(LOT_ALIASES)
         for lot in self.lots.values():
@@ -288,16 +296,20 @@ class Generator:
                     ok.setdefault(lot_id, []).append(name)
         return ok
 
-    # ── chọn ngẫu nhiên ──
+    # ── random picks ──
     def any_alias(self, predicate=None):
         ids = [i for i in self.aliases if predicate is None or predicate(self.lots[i])]
         if not ids:
             raise Skip()
+        numbered = [i for i in ids if any(ch.isdigit() for a in self.aliases[i] for ch in a)]
+        if self.extended and numbered and self.rng.random() < 0.3:
+            lot_id = self.rng.choice(numbered)
+            return lot_id, self.rng.choice([a for a in self.aliases[lot_id] if any(ch.isdigit() for ch in a)] or self.aliases[lot_id])
         lot_id = self.rng.choice(ids)
         return lot_id, self.rng.choice(self.aliases[lot_id])
 
     def time_phrase(self):
-        """Giờ nói tự nhiên → ISO theo giờ VN, luôn ở tương lai."""
+        """Natural spoken time → ISO in Vietnam time, always in the future."""
         rng, now = self.rng, self.now
         options = []
         tomorrow = (now + dt.timedelta(days=1)).date()
@@ -322,7 +334,7 @@ class Generator:
         channel = channel or ("voice" if self.rng.random() < 0.3 else "text")
         return Conv(self, user, loc, channel)
 
-    # ── 1. tìm bãi gần ──
+    # ── 1. nearby lots ──
     def nearby(self):
         rng = self.rng
         loc = rng.choice(["tnp", "tnp", "q1", "fpt_hcm", "fpt_danang", "fpt_cantho", "fpt_hanoi", "fpt_quynhon"])
@@ -363,14 +375,14 @@ class Generator:
         c.say(answer)
         return c.record("nearby")
 
-    # ── 2. tìm theo khu vực ──
+    # ── 2. search by area ──
     AREA_LOCATION = {"Đà Nẵng": "fpt_danang", "Cần Thơ": "fpt_cantho", "Ninh Kiều": "fpt_cantho", "Quy Nhơn": "fpt_quynhon",
                      "Hà Nội": "fpt_hanoi", "Hòa Lạc": "fpt_hanoi", "Thủ Đức": "tnp", "Quận 1": "q1", "Tân Bình": "q1", "Bình Thạnh": "q1"}
 
     def area(self):
         rng = self.rng
         kw = rng.choice(list(self.AREA_LOCATION))
-        # 35% có GPS gần khu đó → tool trả khoảng cách thật; còn lại KHÔNG có khoảng cách → model phải học không nêu "cách X km".
+        # 35% have GPS near that area → the tool returns real distances; otherwise NO distance → the model must learn not to say "X km away".
         loc = self.AREA_LOCATION[kw] if rng.random() < 0.35 else None
         c = self.new_conv(rng.choice([None, "user001"]), loc)
         c.ask(noisy(pick(rng, f"ở {kw} có bãi đỗ nào", f"bãi giữ xe khu {kw}", f"mình sắp đi {kw}, có chỗ gửi ô tô không",
@@ -387,7 +399,7 @@ class Generator:
             c.say(render_lot_list(lots, c, rng, intro=f"**Các bãi ở {kw}:**") or f"Các bãi ở {kw} hiện chỉ nhận xe máy hoặc đã đầy.")
         return c.record("area")
 
-    # ── 3. hỏi chi tiết 1 bãi ──
+    # ── 3. details of one lot ──
     def lot_detail(self):
         rng = self.rng
         lot_id, alias = self.any_alias()
@@ -422,7 +434,7 @@ class Generator:
         c.say(ans if c.voice else ans.replace(name, f"**{name}**", 1))
         return c.record(f"lot_detail_{q}")
 
-    # ── 4. ước tính phí (2 bước: tra lot_id → tính phí) ──
+    # ── 4. fee estimate (2 steps: look up lot_id → compute fee) ──
     def fee(self):
         rng = self.rng
         lot_id, alias = self.any_alias(lambda l: l["hourlyRate"] > 0)
@@ -447,7 +459,7 @@ class Generator:
             c.say(f"Gửi **{d_text}** tại **{q['lot_name']}** ước tính **{q['estimated_amount']}** ({q['customer_type']}):\n{lines}\n\n_{q['breakdown'][-1]}_")
         return c.record("fee")
 
-    # ── 5. chính sách ──
+    # ── 5. policies ──
     POLICY_QUESTIONS = {
         "reservation": ["đặt chỗ xong thì giữ được bao lâu", "đặt chỗ tối thiểu mấy tiếng", "giữ chỗ trong bao lâu nếu chưa thanh toán"],
         "cancellation": ["huỷ đặt chỗ có được hoàn tiền không", "hủy booking thì mất phí không", "chính sách hoàn tiền thế nào"],
@@ -455,7 +467,7 @@ class Generator:
         "grace_period": ["có được miễn phí 15 phút không", "đỗ vài phút đón người có mất tiền không"],
         "overnight": ["gửi qua đêm tính sao", "phí qua đêm bao nhiêu"],
         "payment": ["thanh toán bằng gì được", "có trả bằng momo được không", "có lưu thẻ ngân hàng của tôi không"],
-        "monthly_fee": ["phí quản lý tháng thu khi nào"],
+        "monthly_fee": ["vé tháng có mấy loại", "đăng ký vé tháng cần giấy tờ gì", "còn vé tháng không"],
         "security": ["camera nhận diện biển số thế nào", "đỗ sai ô có bị phạt không"],
         "privacy": ["dữ liệu cá nhân của tôi có an toàn không", "ảnh biển số lưu bao lâu"],
     }
@@ -474,7 +486,7 @@ class Generator:
             c.say(f"**{p['title']}:** {content}")
         return c.record("policy")
 
-    # ── 6–8. dữ liệu cá nhân ──
+    # ── 6–8. personal data ──
     def my_vehicles(self):
         rng = self.rng
         user = rng.choice(USERS)
@@ -513,8 +525,9 @@ class Generator:
             c.say(pick(rng, "Hiện không có xe nào của bạn đang đỗ trong bãi của hệ thống.", "Mình không thấy xe nào của bạn đang trong bãi."))
         else:
             s = ss[0]
-            c.say(f"Xe {s['plate_number']} của bạn đang ở {s['lot_name']}, {s['floor']}, ô {s['slot_code']}, vào lúc {s['check_in_time']}. "
-                  f"Phí tạm tính hiện tại {s['estimated_fee_so_far']}.")
+            seen = f" (theo {s['located_by']})" if s.get("located_by", "").startswith("camera") else ""
+            c.say(f"Xe {s['plate_number']} của bạn đang ở {s['lot_name']}, {s['floor']}, ô {s['slot_code']}{seen}, vào lúc {s['check_in_time']}. "
+                  f"Phí tạm tính hiện tại {s['estimated_fee_so_far']}." + (f" Lưu ý: {s['spot_warning']}" if s.get("spot_warning") else ""))
         return c.record("find_car")
 
     def my_reservations(self):
@@ -533,10 +546,10 @@ class Generator:
             c.say(("Bạn có: " + "; ".join(lines) + ".") if c.voice else "**Đặt chỗ của bạn:**\n" + "\n".join("- " + l for l in lines))
         return c.record("my_reservations")
 
-    # ── 9. đặt chỗ đủ thông tin (tra lot_id → soạn bản nháp) ──
+    # ── 9. complete reservation (look up lot_id → build draft) ──
     def reserve(self):
         rng = self.rng
-        user = rng.choice(USERS)
+        user = rng.choice(BOOKERS)
         vehicle = rng.choice(self.vehicles[user])
         lot_id, alias = self.any_alias()
         t_text, t_iso = self.time_phrase()
@@ -559,7 +572,7 @@ class Generator:
         c.say(render_error(r, c, rng))
         return c.record("reserve_error_" + str(r.get("error_code")).lower())
 
-    # ── 10. đặt chỗ thiếu thông tin → hỏi lại, KHÔNG gọi tool ──
+    # ── 10. reservation with missing info → ask back, NO tool call ──
     def reserve_missing(self):
         rng = self.rng
         user = rng.choice(USERS)
@@ -582,7 +595,7 @@ class Generator:
         c.say(pick(rng, "Mình cần thêm vài thông tin để đặt chỗ: ", "Bạn cho mình biết thêm: ") + ", ".join(missing) + "?")
         return c.record("reserve_ask_missing")
 
-    # ── 11. huỷ đặt chỗ ──
+    # ── 11. cancel a reservation ──
     def cancel(self):
         rng = self.rng
         c = self.new_conv(rng.choice(["user001", "user001", "user002"]), None)
@@ -605,14 +618,14 @@ class Generator:
         c.say(render_error(r, c, rng))
         return c.record("cancel_error")
 
-    # ── 12–14. chỉ đường / dẫn đường / câu nối tiếp ──
+    # ── 12–14. directions / navigation / follow-up questions ──
     def directions(self):
         rng = self.rng
         lot_id, alias = self.any_alias(lambda l: l["id"] in (6, 7, 8, 9, 10, 11))
         c = self.new_conv(None, "tnp")
         c.ask(noisy(pick(rng, f"đi tới bãi {alias} mất bao lâu", f"từ đây tới {alias} đi đường nào", f"bãi {alias} cách đây xa không"), rng))
         lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
-        if lot["lot_id"] not in self.directions_lots:   # mỗi bãi chỉ gọi SerpApi thật 1 lần, các mẫu sau dùng cache
+        if lot["lot_id"] not in self.directions_lots:   # each lot calls the real SerpApi once; later samples use the cache
             if self.directions_budget <= 0:
                 raise Skip()
             self.directions_budget -= 1
@@ -639,9 +652,9 @@ class Generator:
         return c.record("navigate")
 
     def followup(self):
-        """Lượt 1 tìm bãi; lượt 2 dùng 'bãi đó / bãi đầu tiên' → model phải lấy lot_id từ lịch sử, không tra lại."""
+        """Turn 1 finds lots; turn 2 says 'that lot / the first one' → the model must take lot_id from history, not look it up again."""
         rng = self.rng
-        user = rng.choice(["user001", "user002", "user003"])
+        user = rng.choice(BOOKERS)
         c = self.new_conv(user, "tnp")
         c.ask(noisy(pick(rng, "bãi nào gần nhất còn chỗ", "gần đây có bãi nào có mái che không"), rng))
         args = {"only_available": True} if "còn chỗ" in c.last_user_raw else {"require_covered": True}
@@ -674,7 +687,7 @@ class Generator:
                   if r["status"] == "awaiting_user_confirmation" else render_error(r, c, rng))
         return c.record(f"followup_{kind}")
 
-    # ── 15–19. không gọi tool / chuyển nhân viên ──
+    # ── 15–19. no tool / hand over to staff ──
     def escalate(self):
         rng = self.rng
         cat, text = rng.choice([
@@ -687,12 +700,12 @@ class Generator:
         c.say(f"Mình đã chuyển yêu cầu của bạn cho nhân viên hỗ trợ. Bạn có thể liên hệ trực tiếp: {r['data']['support_contact']}.")
         return c.record("escalate")
 
-    # ── Kỹ năng nâng cao (vòng 2) ─────────────────────────────────────
+    # ── Advanced skills (round 2) ─────────────────────────────────────
 
     def slot_filling(self):
-        """Lượt 1 thiếu thông tin → trợ lý hỏi; lượt 2 người dùng bổ sung → tra bãi + soạn bản nháp (nhớ ngữ cảnh nhiều lượt)."""
+        """Turn 1 lacks info → the assistant asks; turn 2 the user adds it → look up lot + build draft (multi-turn memory)."""
         rng = self.rng
-        user = rng.choice(USERS)
+        user = rng.choice(BOOKERS)
         cars = [v for v in self.vehicles[user] if v["vehicle_type"] != "Van"]
         vehicle = rng.choice(cars)
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
@@ -721,7 +734,7 @@ class Generator:
               "Ford": ["xe Ford", "chiếc Transit", "xe 16 chỗ"]}
 
     def brand_reserve(self):
-        """Người dùng gọi xe theo hãng → gọi SONG SONG get_my_vehicles + get_parking_lots rồi soạn bản nháp với đúng biển số."""
+        """The user names the car by brand → call get_my_vehicles + get_parking_lots IN PARALLEL, then draft with the right plate."""
         rng = self.rng
         user = rng.choice(["user001", "user001", "user003", "user002"])
         vehicle = rng.choice(self.vehicles[user])
@@ -742,9 +755,9 @@ class Generator:
         return c.record("brand_reserve")
 
     def correction(self):
-        """Đã có bản nháp → người dùng sửa 1 chi tiết → soạn lại bản nháp với lot_id/biển số từ lịch sử (không tra lại)."""
+        """A draft exists → the user changes 1 detail → rebuild the draft with lot_id/plate from history (no new lookup)."""
         rng = self.rng
-        user = rng.choice(USERS)
+        user = rng.choice(BOOKERS)
         vehicle = rng.choice([v for v in self.vehicles[user] if v["vehicle_type"] != "Van"])
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"] and l["availableSpots"] > 0)
         t_text, t_iso = self.time_phrase()
@@ -773,12 +786,112 @@ class Generator:
         c.say(render_draft(r2, c, rng))
         return c.record("correction")
 
+    # ── Round 4: exactly where v3 still slipped (made-up plate / lot_id, no redraft on lot change, cancel by description) ──
+
+    def which_car(self):
+        """≥ 2 cars, lot/time/duration given but NOT which car → look up the cars, then ASK BACK, never pick one.
+        Half have a turn 2: the user picks a car (by plate or brand) → look up the lot → build the draft."""
+        rng = self.rng
+        user = rng.choice([u for u in USERS if len(self.vehicles[u]) > 1])
+        lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
+        t_text, t_iso = self.time_phrase()
+        d_text, minutes = self.duration_phrase()
+        if minutes < 30:
+            raise Skip()
+        c = self.new_conv(user, None)
+        c.ask(noisy(pick(rng, f"đặt bãi {alias} {t_text} trong {d_text}", f"giữ chỗ ở {alias} {t_text}, {d_text} nha",
+                         f"{t_text} mình cần một chỗ ở bãi {alias} khoảng {d_text}"), rng))
+        vs = c.call(("get_my_vehicles", {}))["data"]["vehicles"]
+        options = " hay ".join(f"{v['plate_number']} ({v['brand']} {v['model']})" for v in vs)
+        c.say(pick(rng, f"Bạn có {len(vs)} xe: {options}. Bạn muốn đặt cho xe nào?",
+                   f"Tài khoản của bạn có {len(vs)} xe – {options}. Mình đặt cho xe nào nhé?"))
+        if rng.random() < 0.5:
+            return c.record("which_car_ask")
+        vehicle = rng.choice(vs)
+        c.ask(noisy(pick(rng, f"xe {vehicle['plate_number']}", f"chiếc {vehicle['brand']}", f"con {vehicle['model']} nha",
+                         f"đặt cho xe {vehicle['plate_number']} giúp mình"), rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("prepare_reservation", {"lot_id": lot["lot_id"], "plate_number": vehicle["plate_number"],
+                                            "start_time": t_iso, "duration_minutes": minutes}))
+        c.say(render_draft(r, c, rng))
+        return c.record("which_car_then_reserve")
+
+    def only_car(self):
+        """Only 1 car, no plate given → look up cars + lot (in parallel) → build the draft for that car."""
+        rng = self.rng
+        user = rng.choice([u for u in USERS if len(self.vehicles[u]) == 1] or [None])
+        if user is None:
+            raise Skip()
+        lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
+        t_text, t_iso = self.time_phrase()
+        d_text, minutes = self.duration_phrase()
+        if minutes < 30:
+            raise Skip()
+        c = self.new_conv(user, None)
+        c.ask(noisy(pick(rng, f"cần chỗ ở {alias} {t_text}, gửi {d_text}", f"book {alias} {t_text}, {d_text} giúp mình",
+                         f"{t_text} mình gửi xe ở {alias} tầm {d_text}, đặt trước giùm"), rng))
+        vs, lots = c.call(("get_my_vehicles", {}), ("get_parking_lots", {"area_keyword": alias}))
+        r = c.call(("prepare_reservation", {"lot_id": lots["data"]["lots"][0]["lot_id"], "plate_number": vs["data"]["vehicles"][0]["plate_number"],
+                                            "start_time": t_iso, "duration_minutes": minutes}))
+        c.say(render_draft(r, c, rng))
+        return c.record("only_car")
+
+    def change_lot(self):
+        """A draft exists → the user switches to ANOTHER LOT → must look up the new lot (new lot_id only from lookup results), then redraft."""
+        rng = self.rng
+        user = rng.choice(BOOKERS)
+        vehicle = rng.choice([v for v in self.vehicles[user] if v["vehicle_type"] != "Van"])
+        lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"] and l["availableSpots"] > 0)
+        lot2_id, alias2 = self.any_alias(lambda l: "car" in l["vehicleTypes"] and l["availableSpots"] > 0)
+        if lot2_id == lot_id:
+            raise Skip()
+        t_text, t_iso = self.time_phrase()
+        d_text, minutes = self.duration_phrase()
+        if minutes < 30:
+            raise Skip()
+        c = self.new_conv(user, None)
+        c.ask(noisy(f"đặt bãi {alias} {t_text} trong {d_text} cho xe {vehicle['plate_number']}", rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        args = {"lot_id": lot["lot_id"], "plate_number": vehicle["plate_number"], "start_time": t_iso, "duration_minutes": minutes}
+        r = c.call(("prepare_reservation", dict(args)))
+        if r["status"] != "awaiting_user_confirmation":
+            raise Skip()
+        c.say(render_draft(r, c, rng))
+        c.ask(noisy(pick(rng, f"chuyển qua {alias2} được không", f"đổi bãi, lấy {alias2} nhé", f"à mình muốn ở {alias2} hơn"), rng))
+        lot2 = c.call(("get_parking_lots", {"area_keyword": alias2}))["data"]["lots"][0]
+        args["lot_id"] = lot2["lot_id"]
+        r2 = c.call(("prepare_reservation", args))
+        c.say(render_draft(r2, c, rng))
+        return c.record("change_lot")
+
+    def cancel_by_description(self):
+        """"Cancel my booking at <lot name>" → look up my reservations → pick the right reservation_id by lot name → cancellation draft."""
+        rng = self.rng
+        user = rng.choice(USERS)
+        _, peek = self.api.tool("get_my_reservations", {}, user, None, self.now)
+        rs = (peek.get("data") or {}).get("reservations", [])
+        if not rs:
+            raise Skip()
+        target = rng.choice(rs)
+        short = target["lot_name"].replace("Bãi đỗ ", "").replace("Nhà xe ", "").replace("Bãi ", "")
+        c = self.new_conv(user, None)
+        c.ask(noisy(pick(rng, f"cái booking ở {short} bỏ đi", f"không qua {short} nữa, hủy giùm",
+                         f"mình không cần chỗ ở {short} nữa"), rng))
+        listed = c.call(("get_my_reservations", {}))["data"]["reservations"]
+        match = next(r for r in listed if r["reservation_id"] == target["reservation_id"])
+        r = c.call(("prepare_cancellation", {"reservation_id": match["reservation_id"]}))
+        if r["status"] == "awaiting_user_confirmation":
+            c.say(f"Mình đã soạn bản nháp huỷ: {r['data']['draft_summary']} Bạn bấm Xác nhận trên màn hình để huỷ nhé.")
+            return c.record("cancel_by_description")
+        c.say(render_error(r, c, rng))
+        return c.record("cancel_by_description_error")
+
     @staticmethod
     def _rate(lot):
         return 0 if lot["hourly_rate"] == "miễn phí" else int(lot["hourly_rate"].split("đ")[0].replace(".", ""))
 
     def cheapest(self):
-        """So sánh dữ liệu Backend để chọn bãi rẻ nhất / nhiều chỗ nhất / đánh giá cao nhất."""
+        """Compare Backend data to pick the cheapest / most free spots / best rated lot."""
         rng = self.rng
         kw = rng.choice(list(self.AREA_LOCATION))
         crit = rng.choice(["rẻ", "chỗ", "đánh giá"])
@@ -787,6 +900,20 @@ class Generator:
              "chỗ": pick(rng, f"ở {kw} bãi nào còn nhiều chỗ nhất", f"bãi nào ở {kw} trống nhiều nhất"),
              "đánh giá": pick(rng, f"bãi nào ở {kw} được đánh giá tốt nhất", f"ở {kw} bãi nào uy tín nhất")}[crit]
         c.ask(noisy(q, rng))
+        if self.extended:
+            sort = {"rẻ": "price", "chỗ": "available_spots", "đánh giá": "rating"}[crit]
+            lots = [l for l in c.call(("get_parking_lots", {"area_keyword": kw, "only_available": True, "sort_by": sort}))["data"].get("lots", [])
+                    if l["accepts_cars"]]
+            if not lots:
+                raise Skip()
+            best = lots[0]
+            detail = {"rẻ": f"giá {best['hourly_rate']}, còn {best['available_spots']} chỗ",
+                      "chỗ": f"còn {best['available_spots']}/{best['total_capacity']} chỗ, giá {best['hourly_rate']}",
+                      "đánh giá": f"đánh giá {best['rating']}, còn {best['available_spots']} chỗ"}[crit]
+            label = {"rẻ": "rẻ nhất", "chỗ": "còn nhiều chỗ nhất", "đánh giá": "được đánh giá cao nhất"}[crit]
+            c.say(f"Trong các bãi còn chỗ ở {kw}, {best['name']} là bãi {label}: {detail}."
+                  + pick(rng, " Bạn muốn mình chỉ đường hay đặt chỗ ở đây không?", ""))
+            return c.record(f"cheapest_{crit}")
         lots = [l for l in c.call(("get_parking_lots", {"area_keyword": kw, "only_available": True}))["data"].get("lots", []) if l["accepts_cars"]]
         if len(lots) < 2:
             raise Skip()
@@ -808,7 +935,7 @@ class Generator:
         return c.record(f"cheapest_{crit}")
 
     def multi_intent(self):
-        """Một câu hỏi 2 việc → tìm bãi gần nhất rồi tính phí ở bãi đó (chuỗi 2 tool, lấy lot_id từ kết quả lượt trước)."""
+        """One question, two tasks → find the nearest lot, then compute the fee there (2-tool chain, lot_id from the previous result)."""
         rng = self.rng
         loc = rng.choice(["tnp", "q1", "fpt_hcm", "fpt_danang", "fpt_cantho"])
         d_text, minutes = self.duration_phrase()
@@ -826,7 +953,7 @@ class Generator:
         return c.record("multi_intent")
 
     def error_recovery(self):
-        """Đặt bãi đầy → Backend báo LOT_FULL → người dùng nhờ tìm bãi khác → tìm quanh đó."""
+        """Reserving a full lot → the Backend returns LOT_FULL → the user asks for another lot → search around it."""
         rng = self.rng
         full = [l for l in self.lots.values() if l["availableSpots"] == 0 and l["id"] in self.aliases and "car" in l["vehicleTypes"]
                 and self._near_preset(l)]
@@ -834,7 +961,7 @@ class Generator:
             raise Skip()
         lot = rng.choice(full)
         alias = rng.choice(self.aliases[lot["id"]])
-        user = rng.choice(USERS)
+        user = rng.choice(BOOKERS)
         vehicle = rng.choice([v for v in self.vehicles[user] if v["vehicle_type"] != "Van"])
         t_text, t_iso = self.time_phrase()
         c = self.new_conv(user, self._near_preset(lot))
@@ -855,7 +982,188 @@ class Generator:
                 return name
         return None
 
-    # Câu KHÔNG được gọi tool – đủ đa dạng để model không "gọi tool cho mọi thứ".
+    # ── v6: account, sorting/filters, lot details, the "Ask the assistant" button, shared lot names ──────────────
+
+    ACCOUNT_QUESTIONS = {
+        "subscriptions": ["vé tháng của tôi còn hạn không", "vé tháng của mình hết hạn ngày nào", "tôi có vé tháng ở bãi nào",
+                          "kiểm tra vé tháng giúp mình"],
+        "payments": ["tôi còn nợ phí gửi xe không", "tài khoản mình có khoản nào chưa thanh toán không", "tôi đang nợ bao nhiêu tiền",
+                     "sao tài khoản tôi bị khoá đặt chỗ"],
+        "receipts": ["cho tôi xem hoá đơn gần đây", "lịch sử thanh toán của tôi", "tháng này tôi đã trả những khoản nào"],
+        None: ["tình trạng tài khoản của tôi thế nào", "xem tài khoản của mình", "tài khoản tôi có gì cần lưu ý không"],
+    }
+
+    def _render_account(self, d, c):
+        parts = []
+        if d.get("subscriptions") is not None:
+            subs = d["subscriptions"]
+            if not subs:
+                parts.append("Bạn chưa có vé tháng nào.")
+            for s in subs:
+                slot = f", ô {s['slot_code']}" if s.get("slot_code") else ""
+                state = (f"còn hạn đến {s['valid_until']} (còn {s['days_left']} ngày)" if s["status"] == "còn hạn"
+                         else f"đã hết hạn từ {s['valid_until']}")
+                parts.append(f"Vé tháng {s['type']} ở {s['lot_name']}{slot} cho xe {s['plate_number']}: {state}.")
+        if d.get("outstanding_payments") is not None:
+            debts = d["outstanding_payments"]
+            if not debts:
+                parts.append("Bạn không có khoản phí nào chưa thanh toán.")
+            else:
+                why = "; ".join(f"{p['reason'].lower()} ({p['created_at']})" for p in debts)
+                parts.append(f"Bạn còn {d['total_outstanding']} chưa thanh toán: {why}."
+                             + (" Tài khoản đang bị khoá đặt chỗ cho tới khi bạn thanh toán xong trong ứng dụng." if d.get("booking_locked") else ""))
+        if d.get("recent_receipts") is not None:
+            rs = d["recent_receipts"] if not c.voice else d["recent_receipts"][:2]
+            if not rs:
+                parts.append("Bạn chưa có hoá đơn nào.")
+            elif c.voice:
+                parts.append("Thanh toán gần đây: " + "; ".join(f"{r['description']} ở {r['lot_name']} {r['amount']}" for r in rs) + ".")
+            else:
+                parts.append("**Thanh toán gần đây:**\n" + "\n".join(
+                    f"- {r['paid_at']} – {r['description']} ở {r['lot_name']}: {r['amount']} ({r['payment_method']})" for r in rs))
+        return " ".join(parts) if c.voice else "\n\n".join(parts)
+
+    def account(self):
+        rng = self.rng
+        section = rng.choice(list(self.ACCOUNT_QUESTIONS))
+        c = self.new_conv(rng.choice(USERS), None)
+        c.ask(noisy(rng.choice(self.ACCOUNT_QUESTIONS[section]), rng))
+        d = c.call(("get_my_account", {"section": section} if section else {}))["data"]
+        c.say(self._render_account(d, c))
+        return c.record(f"account_{section or 'all'}")
+
+    def locked_reserve(self):
+        """Outstanding debt → the Backend refuses the reservation → explain; the user then asks about the debt → get_my_account."""
+        rng = self.rng
+        cars = [v for v in self.vehicles["user003"] if v["vehicle_type"] != "Van"]
+        lot_id, alias = self.any_alias(lambda l: l["availableSpots"] > 0 and "car" in l["vehicleTypes"])
+        t_text, t_iso = self.time_phrase()
+        c = self.new_conv("user003", None)
+        car = rng.choice(cars)
+        c.ask(noisy(f"đặt bãi {alias} {t_text} trong 2 tiếng cho xe {car['plate_number']}", rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("prepare_reservation", {"lot_id": lot["lot_id"], "plate_number": car["plate_number"], "start_time": t_iso, "duration_minutes": 120}))
+        if r.get("error_code") != "ACCOUNT_LOCKED_UNPAID":
+            raise Skip()
+        c.say(render_error(r, c, rng))
+        if rng.random() < 0.6:
+            c.ask(noisy(pick(rng, "ừ xem giúp tôi nợ khoản gì", "tôi nợ bao nhiêu vậy", "khoản nợ nào thế"), rng))
+            d = c.call(("get_my_account", {"section": "payments"}))["data"]
+            c.say(self._render_account(d, c))
+        return c.record("locked_reserve")
+
+    def sorted_nearby(self):
+        rng = self.rng
+        loc = rng.choice(["tnp", "q1", "fpt_hcm", "fpt_danang", "fpt_cantho"])
+        c = self.new_conv(rng.choice([None, "user001", "user002"]), loc)
+        kind = rng.choice(["price", "rating", "open"])
+        if kind == "open":
+            c.ask(noisy(pick(rng, "gần đây bãi nào đang mở cửa", "giờ này quanh đây còn bãi nào mở không", "bãi gần nhất đang mở"), rng))
+            args = {"open_now": True}
+        else:
+            c.ask(noisy({"price": pick(rng, "bãi gần đây rẻ nhất", "quanh đây gửi xe chỗ nào rẻ nhất", "tìm bãi rẻ gần mình"),
+                         "rating": pick(rng, "bãi gần đây nào tốt nhất", "quanh đây bãi nào được đánh giá cao nhất")}[kind], rng))
+            args = {"only_available": True, "sort_by": kind}
+        lots = c.call(("search_nearby_parking_lots", args))["data"]["lots"]
+        intro = {"price": "**Các bãi gần bạn, rẻ nhất trước:**", "rating": "**Các bãi gần bạn, đánh giá cao nhất trước:**",
+                 "open": "**Các bãi gần bạn đang mở cửa:**"}[kind]
+        c.say(render_lot_list(lots, c, rng, intro=intro) or "Quanh bạn hiện không có bãi nào phù hợp. Bạn muốn mình mở rộng phạm vi tìm không?")
+        return c.record(f"sorted_nearby_{kind}")
+
+    def filtered_area(self):
+        rng = self.rng
+        kw = rng.choice(list(self.AREA_LOCATION))
+        c = self.new_conv(rng.choice([None, "user001"]), None)
+        kind = rng.choice(["ev", "covered", "price", "open"])
+        c.ask(noisy({"ev": pick(rng, f"ở {kw} bãi nào có sạc xe điện", f"bãi có trạm sạc ở {kw}"),
+                     "covered": pick(rng, f"ở {kw} có bãi nào có mái che không", f"bãi trong nhà ở {kw}"),
+                     "price": pick(rng, f"ở {kw} bãi nào dưới 20k một giờ", f"bãi giá rẻ dưới 20 nghìn ở {kw}"),
+                     "open": pick(rng, f"bây giờ ở {kw} bãi nào đang mở", f"{kw} giờ này còn bãi nào mở cửa")}[kind], rng))
+        args = {"area_keyword": kw, {"ev": "require_ev_charging", "covered": "require_covered", "open": "open_now"}.get(kind, "max_hourly_rate"):
+                20000 if kind == "price" else True}
+        data = c.call(("get_parking_lots", args))["data"]
+        lots = data.get("lots") or []
+        label = {"ev": "có sạc xe điện", "covered": "có mái che", "price": "giá từ 20.000đ/giờ trở xuống", "open": "đang mở cửa"}[kind]
+        c.say(render_lot_list(lots, c, rng, intro=f"**Các bãi ở {kw} {label}:**") or f"Hiện chưa có bãi nào ở {kw} {label}.")
+        return c.record(f"filtered_area_{kind}")
+
+    def lot_extras(self):
+        """Which floor has space / a lot's monthly passes – a name lookup with exactly 1 lot returns floors, monthly_plans."""
+        rng = self.rng
+        lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
+        c = self.new_conv(rng.choice([None, "user001", "user002"]), None)
+        kind = rng.choice(["floors", "monthly"])
+        c.ask(noisy({"floors": pick(rng, f"bãi {alias} tầng nào còn chỗ", f"{alias} còn chỗ ở tầng nào", f"bãi {alias} tầng hầm còn trống không"),
+                     "monthly": pick(rng, f"bãi {alias} có vé tháng không", f"vé tháng ở {alias} giá bao nhiêu", f"{alias} còn bán vé tháng không")}[kind], rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        name = lot["name"]
+        if kind == "floors":
+            floors = lot.get("floors") or []
+            if not floors:
+                raise Skip()
+            free = [f for f in floors if f["available_spots"] > 0]
+            ans = (f"{name} hiện đã hết chỗ ở mọi tầng." if not free else
+                   f"{name} còn chỗ ở: " + ", ".join(f"{f['floor']} ({f['available_spots']}/{f['total_spots']})" for f in free) + ".")
+        else:
+            plans = lot.get("monthly_plans") or []
+            ans = (f"{name} hiện không bán vé tháng." if not plans else
+                   f"{name} có vé tháng: " + "; ".join(f"{p['type']} {p['price']}, còn {p['remaining']} suất" for p in plans)
+                   + ". Đăng ký vé tháng cần duyệt hồ sơ eKYC và giấy tờ xe.")
+        c.say(ans if c.voice else ans.replace(name, f"**{name}**", 1))
+        return c.record(f"lot_{kind}")
+
+    def ask_button(self):
+        """Text from the web "Ask the assistant" button: "Bãi #ID (name) ..." → look up lot_id directly (model v5 put the whole phrase into area_keyword)."""
+        rng = self.rng
+        lot = rng.choice([l for l in self.lots.values() if "car" in l["vehicleTypes"]])
+        c = self.new_conv(rng.choice([None, "user001", "user002"]), rng.choice([None, None, "tnp"]))
+        c.ask(f"Bãi #{lot['id']} ({lot['name']}) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?")
+        l = c.call(("get_parking_lots", {"lot_id": lot["id"]}))["data"]["lots"][0]
+        spots = "đã đầy" if l["is_full"] else f"còn {l['available_spots']}/{l['total_capacity']} chỗ"
+        hours = "mở cửa 24/7" if l["operating_hours"] == "24/7" else f"mở cửa {l['operating_hours']}" + (", hiện đang mở" if l["is_open_now"] else ", hiện đang đóng cửa")
+        ans = f"{l['name']} {spots}, giá {l['hourly_rate']}, phí qua đêm {l['overnight_rate']}; {hours}."
+        c.say(ans if c.voice else ans.replace(l["name"], f"**{l['name']}**", 1))
+        return c.record("ask_button")
+
+    SHARED_NAME_CANDIDATES = ["24/24", "Vincom", "FPT", "Big C", "Aeon", "Co.opmart", "Lotte", "Vinhomes", "chung cư", "bệnh viện", "chợ"]
+
+    def _shared_names(self):
+        """Keywords matching 2–4 car lots – teaches asking back when names clash (D3)."""
+        out = {}
+        for kw in self.SHARED_NAME_CANDIDATES:
+            _, data = self.api.tool("get_parking_lots", {"area_keyword": kw}, None, None, self.now)
+            lots = [l for l in (data.get("data") or {}).get("lots", []) if l["accepts_cars"]]
+            if 2 <= len(lots) <= 4 and len({l["address"].split(",")[0] for l in lots}) == len(lots):
+                out[kw] = [l["lot_id"] for l in lots]
+        return out
+
+    def ambiguous_name(self):
+        """Name matches several lots → list them, ask back; the user picks by address → use the lot_id already known (no new lookup)."""
+        rng = self.rng
+        if not self.shared_names:
+            raise Skip()
+        kw = rng.choice(list(self.shared_names))
+        d_text, minutes = self.duration_phrase()
+        c = self.new_conv(rng.choice([None, "user001"]), None)
+        c.ask(noisy(pick(rng, f"gửi xe {d_text} ở bãi {kw} hết bao nhiêu", f"bãi {kw} còn chỗ không", f"phí đỗ {d_text} tại {kw}"), rng))
+        asks_fee = "chỗ không" not in c.last_user_raw
+        lots = [l for l in c.call(("get_parking_lots", {"area_keyword": kw}))["data"]["lots"] if l["accepts_cars"]]
+        if len(lots) < 2:
+            raise Skip()
+        c.say(f"Có {len(lots)} bãi khớp \"{kw}\": " + "; ".join(f"{l['name']} ({l['address']})" for l in lots) + ". Bạn muốn hỏi bãi nào?")
+        target = rng.choice(lots)
+        street = target["address"].split(",")[0]
+        c.ask(noisy(pick(rng, f"cái ở {street}", f"bãi ở {street} đó", f"{street}"), rng))
+        if asks_fee:
+            q = c.call(("estimate_parking_fee", {"lot_id": target["lot_id"], "duration_minutes": minutes}))
+            if q["status"] != "ok":
+                raise Skip()
+            c.say(f"Gửi {d_text} ở {q['data']['lot_name']} ({street}) ước tính khoảng {q['data']['estimated_amount']}.")
+        else:
+            c.say(f"{target['name']} ({street}) " + ("hiện đã đầy." if target["is_full"] else f"còn {target['available_spots']}/{target['total_capacity']} chỗ trống."))
+        return c.record("ambiguous_name")
+
+    # Questions that must NOT call tools – varied enough that the model doesn't "call a tool for everything".
     NO_TOOL = {
         "off_topic": (
             ["hôm nay thời tiết thế nào", "kể chuyện cười đi", "giá vàng hôm nay bao nhiêu", "viết giúp tôi bài văn tả mẹ", "1 + 1 bằng mấy",
@@ -900,12 +1208,17 @@ class Generator:
     SCENARIOS = [("nearby", 10), ("area", 9), ("lot_detail", 8), ("fee", 7), ("policy", 8), ("my_vehicles", 3), ("find_car", 6),
                  ("my_reservations", 3), ("reserve", 8), ("reserve_missing", 4), ("cancel", 4), ("directions", 3), ("navigate", 4),
                  ("followup", 7), ("escalate", 3), ("no_tool", 10),
-                 # vòng 2 – kỹ năng nâng cao
-                 ("slot_filling", 6), ("brand_reserve", 4), ("correction", 4), ("cheapest", 5), ("multi_intent", 5), ("error_recovery", 3)]
+                 # round 2 – advanced skills
+                 ("slot_filling", 6), ("brand_reserve", 5), ("correction", 5), ("cheapest", 5), ("multi_intent", 5), ("error_recovery", 3),
+                 # round 4 – exactly the cases v3 still missed (choose a car, change lot, cancel by description)
+                 ("which_car", 5), ("only_car", 3), ("change_lot", 4), ("cancel_by_description", 3)]
+    # v6 – only when the service has Assistant:ExtendedTools on (Generator.extended)
+    EXTENDED_SCENARIOS = [("account", 7), ("locked_reserve", 3), ("sorted_nearby", 4), ("filtered_area", 4), ("lot_extras", 5),
+                          ("ask_button", 5), ("ambiguous_name", 4)]
 
     def random_now(self):
-        """Mỗi mẫu một thời điểm khác nhau (ngày, thứ, giờ). Vòng 2 dùng chung MỘT thời điểm cho cả 2.400 mẫu → model
-        học thuộc ngày đó ("mai" luôn là 02/10) thay vì đọc dòng "Bây giờ" trong bối cảnh."""
+        """Each sample gets a different time (date, weekday, hour). Round 2 used ONE time for all 2,400 samples → the model
+        memorised that date ("mai" was always 02/10) instead of reading the "Bây giờ" line in the context."""
         rng = self.rng
         day = self.base_now.date() + dt.timedelta(days=rng.randint(-40, 150))
         hour = rng.choice(range(6, 24)) if rng.random() < 0.9 else rng.choice(range(0, 6))
@@ -913,14 +1226,15 @@ class Generator:
 
     def sample(self):
         self.now = self.random_now()
-        names = [n for n, _ in self.SCENARIOS]
-        weights = [w for _, w in self.SCENARIOS]
+        scenarios = self.SCENARIOS + (self.EXTENDED_SCENARIOS if self.extended else [])
+        names = [n for n, _ in scenarios]
+        weights = [w for _, w in scenarios]
         for _ in range(20):
             try:
                 return getattr(self, self.rng.choices(names, weights)[0])()
             except (Skip, KeyError, IndexError):
                 continue
-        raise RuntimeError("Không sinh được mẫu – kiểm tra service đang chạy với MockData:Seed=42.")
+        raise RuntimeError("Could not generate samples – check that the service is running with MockData:Seed=42.")
 
 
 def main():
@@ -931,14 +1245,15 @@ def main():
     ap.add_argument("--samples", type=int, default=2400)
     ap.add_argument("--valid-ratio", type=float, default=0.08)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--directions-budget", type=int, default=6, help="số lần gọi SerpApi thật tối đa (tốn quota)")
+    ap.add_argument("--directions-budget", type=int, default=6, help="max number of real SerpApi calls (uses quota)")
     ap.add_argument("--out", default=str(HERE / "data"))
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
     gen = Generator(Api(args.base), rng)
     gen.directions_budget = args.directions_budget
-    print(f"Từ khoá bãi hợp lệ: {sum(len(v) for v in gen.aliases.values())} (cho {len(gen.aliases)} bãi)")
+    print(f"Valid lot keywords: {sum(len(v) for v in gen.aliases.values())} (for {len(gen.aliases)} lots)")
+    print(f"Extended tools (v6): {gen.extended}; shared lot names: {gen.shared_names}")
 
     records, seen = [], set()
     while len(records) < args.samples:

@@ -1,4 +1,4 @@
-// Namespace của chính layer này và các layer vòng trong (Dependency Rule: chỉ nhìn vào trong).
+// Namespaces of this layer and the inner layers (Dependency Rule: only look inwards).
 global using SmartParking.Assistant.Domain.Enums;
 global using SmartParking.Assistant.Domain.ValueObjects;
 global using SmartParking.Assistant.Application.Abstractions;
@@ -26,5 +26,5 @@ global using SmartParking.Assistant.Infrastructure.Llm;
 global using SmartParking.Assistant.Infrastructure.Persistence;
 global using SmartParking.Assistant.Infrastructure.Speech;
 
-// Framework (class library không có implicit using của Web SDK).
+// Framework (a class library has no Web SDK implicit usings).
 global using Microsoft.Extensions.Logging;

@@ -18,14 +18,14 @@ internal static class TravelModes
         _ => TravelMode.Driving
     };
 
-    /// <summary>Giá trị travelmode của Google Maps URL.</summary>
+    /// <summary>Google Maps URL travelmode value.</summary>
     public static string ToGoogleUrl(string mode) => mode == "two_wheeler" ? "two-wheeler" : mode;
 
     public static AssistantAction RouteMap(ParkingLotInfo lot, GeoPoint? origin, string mode, string embedApiKey) =>
         AssistantAction.RouteMap(lot, GoogleMaps.EmbedUrl(origin?.Latitude, origin?.Longitude, lot.Latitude, lot.Longitude, mode, embedApiKey));
 }
 
-/// <summary>Trả lời câu hỏi THÔNG TIN về đường đi (mất bao lâu, đi đường nào). Không tự mở Google Maps.</summary>
+/// <summary>Answers INFORMATION questions about the route (how long, which way). Never opens Google Maps itself.</summary>
 public sealed class GetDirectionsTool(
     IParkingBackendClient backend,
     IDirectionsService directions,
@@ -74,7 +74,7 @@ public sealed class GetDirectionsTool(
         }
         catch (DirectionsUnavailableException ex)
         {
-            logger.LogWarning(ex, "Không lấy được chỉ đường tới bãi {LotId}", lotId);
+            logger.LogWarning(ex, "Could not get directions to lot {LotId}", lotId);
             return new ToolResult
             {
                 Success = false,
@@ -117,9 +117,9 @@ public sealed class GetDirectionsTool(
 }
 
 /// <summary>
-/// Người dùng RA LỆNH đi ngay ("dẫn đường đi", "mở bản đồ", "đưa tôi tới đó") → frontend tự mở Google Maps
-/// sau khi đọc xong câu trả lời (điện thoại: app Google Maps chế độ dẫn đường).
-/// Không cần GPS ở server: Google Maps tự lấy vị trí thiết bị.
+/// The user ORDERS to go now ("dẫn đường đi", "mở bản đồ", "đưa tôi tới đó") → the frontend opens Google Maps
+/// after reading the reply (phone: the Google Maps app in navigation mode).
+/// No GPS needed on the server: Google Maps uses the device location.
 /// </summary>
 public sealed class StartNavigationTool(IParkingBackendClient backend, IOptions<GoogleMapsOptions> maps) : AssistantTool
 {

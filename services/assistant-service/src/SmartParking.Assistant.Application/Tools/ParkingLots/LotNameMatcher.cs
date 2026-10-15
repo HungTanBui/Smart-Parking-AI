@@ -1,0 +1,80 @@
+using System.Text.RegularExpressions;
+
+namespace SmartParking.Assistant.Application.Tools.ParkingLots;
+
+/// <summary>
+/// Matches lot names by DISTINCTIVE WORDS rather than the whole phrase: users say "bãi ô tô 24/24", "Tao Đàn", "Landmark 81"
+/// and rarely the full "Bãi giữ xe ô tô 24/24", "Bãi đỗ Công viên Tao Đàn". Diacritics and generic words (bãi, giữ, xe...) are dropped;
+/// a number is its own word so "1" doesn't match "10", and "24/24" stays one word.
+/// </summary>
+public static partial class LotNameMatcher
+{
+    // Generic lot-name words + time/action/question words that come along ("sáng mai", "giữ giúp mình", "bao xa" –
+    // without dropping "bao", "đi tới bãi 24/24 bao xa" wrongly matches "Bãi xe 24/24 Khang Gia Bảo").
+    private static readonly HashSet<string> Generic =
+    [
+        "bai", "giu", "gui", "xe", "do", "dau", "o", "to", "oto", "nha", "cho", "dich", "vu", "khu", "tram", "va",
+        "parking", "car", "lot", "may", "gan", "duong",
+        "mai", "sang", "chieu", "toi", "trua", "nay", "gio", "tieng", "phut", "ruoi", "luc", "trong", "dat", "book",
+        "giup", "minh", "ban", "con", "khong", "the", "nao", "cua", "di", "den", "tu", "day", "voi", "la", "co",
+        "bien", "so", "bao", "xa", "lau", "nhieu", "tien", "het", "mat", "gia", "mo", "cua"
+    ];
+
+    [GeneratedRegex(@"[a-z0-9]+(?:/[a-z0-9]+)*")]
+    private static partial Regex TokenRegex();
+
+    public static IReadOnlyList<string> Tokens(string? text) =>
+        TokenRegex().Matches(TextSearch.Fold(text)).Select(m => m.Value).ToList();
+
+    public static IReadOnlyList<string> Distinctive(string? text) =>
+        Tokens(text).Where(t => !Generic.Contains(t)).Distinct().ToList();
+
+    /// <summary>
+    /// Every distinctive word of the keyword lies in the SAME field (name, address or area) – mixing them lets "Quận 1" wrongly
+    /// match a District 10 lot whose address is "1 Cư Xá Đồng Tiến".
+    /// </summary>
+    public static bool MatchesKeyword(ParkingLotInfo lot, string keyword)
+    {
+        var wanted = Distinctive(keyword);
+        return wanted.Count > 0
+               && new[] { lot.Name, lot.Address, lot.Area }.Any(field => Tokens(field).ToHashSet() is var tokens && wanted.All(tokens.Contains));
+    }
+
+    /// <summary>
+    /// Lots the user's sentence names. A lot counts when the sentence holds ≥ 2 distinctive words of the name ("Tao Đàn" for
+    /// "Công viên Tao Đàn"), or 1 special word: letters with digits / a "/" ("24/24", "20k/chiec"), or the whole name
+    /// in letters ("KTX"). A bare number ("81", "45" in a plate) alone is not enough.
+    /// Picks the lot matching the most words; several tied lots → return them all so the caller asks back, never pick one.
+    /// </summary>
+    public static IReadOnlyList<ParkingLotInfo> FindMentioned(string? message, IEnumerable<ParkingLotInfo> lots)
+    {
+        var said = Tokens(message).ToHashSet();
+        if (said.Count == 0) return [];
+
+        var scored = lots
+            .Select(lot =>
+            {
+                var name = Distinctive(lot.Name);
+                var hit = name.Where(said.Contains).ToList();
+                var accepted = hit.Count >= 2 || (hit.Count == 1 && IsDistinctiveAlone(hit[0], name.Count));
+                return (lot, hits: accepted ? hit.Count : 0, coverage: name.Count == 0 ? 0 : (double)hit.Count / name.Count);
+            })
+            .Where(x => x.hits > 0)
+            .ToList();
+        if (scored.Count == 0) return [];
+
+        var best = scored.Max(x => (x.hits, x.coverage));
+        return scored.Where(x => (x.hits, x.coverage) == best).Select(x => x.lot).ToList();
+    }
+
+    // Numbers spelled in words count like bare numbers: "hai tiếng" doesn't name "Bãi Giữ Xe Hai Lục" (eval 11/10/2026, r083).
+    private static readonly HashSet<string> NumberWords = ["mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin", "muoi"];
+
+    private static bool IsDistinctiveAlone(string token, int nameTokenCount)
+    {
+        if (token.Length < 3 || NumberWords.Contains(token)) return false;
+        var hasDigit = token.Any(char.IsDigit);
+        var hasLetterOrSlash = token.Any(c => char.IsLetter(c) || c == '/');
+        return hasDigit ? hasLetterOrSlash : nameTokenCount == 1;
+    }
+}

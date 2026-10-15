@@ -2,10 +2,10 @@ using System.Text.Json.Nodes;
 
 namespace SmartParking.Assistant.Application.Abstractions;
 
-/// <summary>Một nhà cung cấp LLM (Gemini, Ollama/vLLM tự host...).</summary>
+/// <summary>An LLM provider (self-hosted Ollama/vLLM...).</summary>
 public interface ILlmClient
 {
-    /// <summary>Tên dùng trong cấu hình Llm:Providers (vd "Gemini", "Local").</summary>
+    /// <summary>Name used in the Llm:Providers setting (e.g. "Local").</summary>
     string Name { get; }
 
     bool IsConfigured { get; }

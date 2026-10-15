@@ -14,14 +14,14 @@ public static class AssistantEndpoints
 
         group.MapPost("/chat", ChatAsync)
             .WithName("AssistantChat")
-            .WithSummary("Gửi tin nhắn (text hoặc transcript giọng nói) cho trợ lý AI")
+            .WithSummary("Send a message (text or voice transcript) to the AI assistant")
             .Produces<ApiResponse<ChatResponseData>>()
             .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status400BadRequest)
             .Produces<ApiResponse<object>>(StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/conversations/{conversationId}/actions/{actionId}/confirm", ResolveActionAsync)
             .WithName("ResolvePendingAction")
-            .WithSummary("Người dùng bấm Xác nhận (confirm=true) hoặc Huỷ (confirm=false) một bản nháp đặt/huỷ chỗ")
+            .WithSummary("User taps Confirm (confirm=true) or Cancel (confirm=false) on a reservation/cancellation draft")
             .Produces<ApiResponse<ChatResponseData>>()
             .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status401Unauthorized)
             .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status404NotFound)
@@ -30,14 +30,14 @@ public static class AssistantEndpoints
 
         group.MapDelete("/conversations/{conversationId}", EndConversation)
             .WithName("EndConversation")
-            .WithSummary("Kết thúc và xoá hội thoại")
+            .WithSummary("End and delete the conversation")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound);
 
-        // Không tính rate limit: chỉ phát được speechId do /chat cấp (đã bị rate limit) và âm thanh được cache.
+        // Not rate limited: it only plays a speechId issued by /chat (already rate limited) and the audio is cached.
         group.MapGet("/speech/{speechId}", StreamSpeechAsync)
             .WithName("AssistantSpeech")
-            .WithSummary("Stream giọng đọc câu trả lời (PCM 16-bit, 24 kHz, mono) – dùng speechId trong response của /chat")
+            .WithSummary("Stream the spoken reply (16-bit PCM, 24 kHz, mono) – use the speechId from the /chat response")
             .DisableRateLimiting()
             .Produces(StatusCodes.Status200OK, contentType: SpeechAudioFormat.ContentType)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
@@ -109,12 +109,12 @@ public static class AssistantEndpoints
             }
             catch (OperationCanceledException)
             {
-                // Người dùng ngắt lời (client huỷ request) hoặc quá thời gian: dừng stream, không cache bản thiếu.
+                // The user interrupted (client cancelled the request) or it timed out: stop streaming, don't cache a partial clip.
             }
             catch (Exception ex)
             {
-                // Header đã gửi → không đổi được status code; chỉ log và kết thúc stream.
-                loggerFactory.CreateLogger("AssistantSpeech").LogWarning(ex, "Stream TTS bị gián đoạn (model {Model})", stream.Model);
+                // Headers already sent → the status code can't change; just log and end the stream.
+                loggerFactory.CreateLogger("AssistantSpeech").LogWarning(ex, "TTS stream interrupted (model {Model})", stream.Model);
             }
         }
     }
@@ -132,7 +132,7 @@ public static class AssistantEndpoints
         IHostEnvironment environment,
         CancellationToken ct)
     {
-        // Chỉ Development: ép 1 provider ("Local" / "Gemini") để so sánh chất lượng – xem llm/eval (services/assistant-service/llm).
+        // Development only: force one provider (e.g. "Local") to compare quality – see llm/eval (services/assistant-service/llm).
         var providerOverride = environment.IsDevelopment() && http.Request.Headers.TryGetValue("X-Dev-Llm-Provider", out var forced)
             ? forced.ToString().Trim() is { Length: > 0 } name ? name : null
             : null;

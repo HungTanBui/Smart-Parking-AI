@@ -4,8 +4,8 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Application.Abstractions;
 
 /// <summary>
-/// Danh tính người dùng của request hiện tại. Đây là nguồn DUY NHẤT cho userId:
-/// model không bao giờ được tự điền userId vào tool.
+/// Identity of the current request's user. This is the ONLY source of userId:
+/// the model is never allowed to fill a userId into a tool.
 /// </summary>
 public interface ICurrentUser
 {

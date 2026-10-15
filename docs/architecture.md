@@ -1,29 +1,30 @@
-# Kiến trúc – Nhóm AI · Smart Parking System
+# Architecture – AI group · Smart Parking System
 
-**Microservice** ở cấp hệ thống, **Clean Architecture** bên trong từng service.
+**Microservices** at system level, **Clean Architecture** inside each service.
 
-## 1. Các service và hợp đồng giao tiếp
+## 1. Services and communication contracts
 
 ```mermaid
 flowchart LR
     FE[Frontend React] -- REST + JWT --> AS[assistant-service<br/>.NET 10]
-    AS -- gRPC + JWT người dùng --> BE[Backend Service<br/>nhóm Backend]
-    AS -- OpenAI-compatible API --> OL[Ollama / vLLM<br/>LLM tự host]
-    AS -. dự phòng .-> GM[Gemini API]
+    AS -- gRPC + user JWT --> BE[Backend Service<br/>Backend team]
+    AS -- OpenAI-compatible API --> OL[Ollama / vLLM<br/>self-hosted LLM]
+    AS -- speech --> AZ[Azure AI Speech]
+    AS -. self-hosted speech .-> PI[Piper TTS]
     AS -- SerpApi --> MAP[Google Maps]
     CAM[Camera] --> VS[vision-service<br/>Python]
     VS -- event PlateRecognized... --> BE
 ```
 
-| Hợp đồng | File | Trạng thái |
+| Contract | File | Status |
 |---|---|---|
-| REST của assistant (cho Frontend) | `contracts/assistant-api.json` (OpenAPI, xuất từ Swagger) | ✅ khớp code |
-| gRPC Assistant → Backend | `contracts/protos/parking-backend.proto` | 📝 bản nháp đề xuất, chờ Backend chốt |
-| REST của vision-service | `contracts/vision-api.json` (OpenAPI, xuất từ FastAPI) | ✅ khớp code |
-| Event (PlateRecognized...) | `contracts/events.md` | ⏳ khi nối với Backend |
+| Assistant REST (for the Frontend) | `contracts/assistant-api.json` (OpenAPI, exported from Swagger) | ✅ matches the code |
+| gRPC Assistant → Backend | `contracts/protos/backend/*.proto` – the Backend's real protos (5 services) + the `[AI]` parts the assistant needs; reasons: `docs/integration/ai-backend-api.md` | 📝 proposed, waiting for the Backend; only Identity runs so far |
+| vision-service REST | `contracts/vision-api.json` (OpenAPI, exported from FastAPI) | ✅ matches the code |
+| Events (PlateRecognized...) | `contracts/events.md` | ⏳ once connected to the Backend |
 
-Mỗi service: thư mục riêng trong `services/`, build/chạy độc lập (`Dockerfile`), không đọc database của service khác –
-dữ liệu bãi đỗ / xe / đặt chỗ thuộc **Backend**, assistant chỉ đọc qua cổng `IParkingBackendClient`.
+Each service: its own folder in `services/`, builds/runs on its own (`Dockerfile`), never reads another service's database –
+lot / vehicle / reservation data belongs to the **Backend**; the assistant only reads it through the `IParkingBackendClient` port.
 
 ## 2. assistant-service – Clean Architecture
 
@@ -32,110 +33,110 @@ services/assistant-service/
 ├── SmartParking.Assistant.slnx
 ├── Dockerfile
 ├── src/
-│   ├── SmartParking.Assistant.Domain/          # Không phụ thuộc gì (kể cả NuGet)
+│   ├── SmartParking.Assistant.Domain/          # Depends on nothing (not even NuGet)
 │   │   ├── ValueObjects/                       # GeoPoint, GeoMath, PlateNumber, Money
 │   │   └── Enums/                              # VehicleCategories, ReservationStatus
-│   ├── SmartParking.Assistant.Application/     # → Domain (+ abstraction của Microsoft.Extensions)
-│   │   ├── Abstractions/                       # CỔNG ra ngoài – Infrastructure cài đặt
+│   ├── SmartParking.Assistant.Application/     # → Domain (+ Microsoft.Extensions abstractions)
+│   │   ├── Abstractions/                       # Outbound PORTS – implemented by Infrastructure
 │   │   │   ├── ILlmClient, ICurrentUser, IConversationStore
-│   │   │   ├── Backend/                        # IParkingBackendClient + model dữ liệu Backend trả về
+│   │   │   ├── Backend/                        # IParkingBackendClient + the Backend data models
 │   │   │   ├── Directions/                     # IDirectionsService + RouteInfo...
 │   │   │   └── Speech/                         # ITextToSpeech, ISpeechStream, ISpeechStore
 │   │   ├── Assistant/                          # AssistantOrchestrator, PendingActionExecutor, FallbackResponder, Conversation
 │   │   ├── DTOs/                               # ChatTurnInput, AssistantTurnResult, ToolCallTrace...
-│   │   ├── Llm/                                # LlmRouter (chuỗi provider), LlmMessage/Request/Response
-│   │   ├── Prompts/                            # SystemPromptBuilder (luật SRS §6.7)
+│   │   ├── Llm/                                # LlmRouter (provider chain), LlmMessage/Request/Response
+│   │   ├── Prompts/                            # SystemPromptBuilder (SRS §6.7 rules)
 │   │   ├── Tools/                              # function calling: ParkingLots, Account, Reservations, Directions, Support
 │   │   ├── Speech/                             # SpeechText, SpeechAudioFormat
 │   │   ├── Common/                             # VietnamTime, TextSearch, TravelFormat, GoogleMaps (deep link)
 │   │   ├── Configuration/                      # Assistant, Llm, GoogleMaps, Tts options
 │   │   └── DependencyInjection.cs              # AddApplication()
 │   ├── SmartParking.Assistant.Infrastructure/  # → Application
-│   │   ├── Llm/                                # GeminiLlmClient, OpenAiCompatibleLlmClient (Ollama/vLLM)
-│   │   ├── Speech/                             # GeminiTtsClient, MemorySpeechStore
+│   │   ├── Llm/                                # OpenAiCompatibleLlmClient (Ollama/vLLM)
+│   │   ├── Speech/                             # Azure/PiperTtsClient, WavPcm, MemorySpeechStore
 │   │   ├── Directions/                         # SerpApiDirectionsClient
 │   │   ├── Backend/Mock/                       # MockParkingBackendClient, Generator, Seed, FeeCalculator, Data/*.json
-│   │   ├── Backend/Grpc/                       # (chờ .proto) GrpcParkingBackendClient
-│   │   ├── Persistence/                        # MemoryConversationStore (→ Redis khi chạy nhiều instance)
-│   │   ├── Configuration/                      # Gemini, LocalLlm, SerpApi, MockData options
+│   │   ├── Backend/Grpc/                       # (waiting for the .proto) GrpcParkingBackendClient
+│   │   ├── Persistence/                        # MemoryConversationStore (→ Redis with several instances)
+│   │   ├── Configuration/                      # LocalLlm, AzureSpeech, Piper, SerpApi, MockData options
 │   │   └── DependencyInjection.cs              # AddInfrastructure()
-│   └── SmartParking.Assistant.Api/             # → Application, Infrastructure (chỉ Program.cs dùng tới)
-│       ├── Endpoints/                          # AssistantEndpoints, DevLlmEndpoints (chỉ Development)
+│   └── SmartParking.Assistant.Api/             # → Application, Infrastructure (only Program.cs uses it)
+│       ├── Endpoints/                          # AssistantEndpoints, DemoEndpoints (Development/Demo), DevLlmEndpoints (Development only)
 │       ├── Contracts/                          # ApiResponse<T>, ErrorCodes, ChatRequest...
-│       ├── Auth/                               # HttpCurrentUser (JWT RS256 do Backend cấp)
+│       ├── Auth/                               # HttpCurrentUser (Backend-issued JWT, RS256 or HS256)
 │       ├── Middlewares/                        # ApiExceptionHandler
 │       ├── Configuration/                      # Auth, Jwt, RateLimit options
-│       ├── wwwroot/dev/voice-test.html         # trang test STT/TTS (chỉ Development)
+│       ├── wwwroot/demo/index.html             # /demo test page: chat + voice + map (Development/Demo)
 │       └── Program.cs                          # composition root
 ├── tests/
 │   ├── SmartParking.Assistant.UnitTests/       # ArchitectureTests, LlmRouter, value object
-│   └── SmartParking.Assistant.IntegrationTests/# toàn pipeline HTTP với Backend mock
-└── llm/                                        # Python – KHÔNG thuộc solution .NET
+│   └── SmartParking.Assistant.IntegrationTests/# the whole HTTP pipeline with the mock Backend
+└── llm/                                        # Python – NOT part of the .NET solution
     ├── eval/                                   # eval_cases.json (held-out), run_eval.py, results/
     ├── finetune/                               # generate_dataset.py, train_qlora.ipynb, import_to_ollama.ps1
     └── Modelfile
 ```
 
-### Dependency Rule – được kiểm tra tự động
+### Dependency Rule – checked automatically
 
-| Quy tắc | Cách chặn |
+| Rule | Enforced by |
 |---|---|
-| Domain không phụ thuộc layer nào, không NuGet | ProjectReference + `ArchitectureTests` |
-| Application không biết Infrastructure, ASP.NET Core, `HttpClient`, `MemoryCache` | ProjectReference + `ArchitectureTests` |
-| Infrastructure không biết Api / ASP.NET Core | ProjectReference + `ArchitectureTests` |
-| Endpoint chỉ dùng cổng của Application (ngoại lệ có chủ đích: `DevLlmEndpoints` xuất dữ liệu fine-tune theo định dạng OpenAI) | `ArchitectureTests` |
+| Domain depends on no layer, no NuGet | ProjectReference + `ArchitectureTests` |
+| Application knows nothing of Infrastructure, ASP.NET Core, `HttpClient`, `MemoryCache` | ProjectReference + `ArchitectureTests` |
+| Infrastructure knows nothing of Api / ASP.NET Core | ProjectReference + `ArchitectureTests` |
+| Endpoints only use Application ports (deliberate exception: `DevLlmEndpoints` exports fine-tune data in the OpenAI format) | `ArchitectureTests` |
 
-Lỡ thêm một class Application dùng `HttpClient` → `dotnet test` báo
-`Vi phạm Dependency Rule: SmartParking.Assistant.Application.<Tên class>`.
+Accidentally add an Application class using `HttpClient` → `dotnet test` reports
+`Dependency Rule violation: SmartParking.Assistant.Application.<ClassName>`.
 
-### Thêm tính năng mới – code đặt ở đâu?
+### Adding a feature – where does the code go?
 
-| Câu hỏi | Layer |
+| Question | Layer |
 |---|---|
-| Luật vẫn đúng dù không có app (biển số, tiền, khoảng cách)? | Domain |
-| Điều phối một use case / một tool của trợ lý? | Application |
-| Gọi thứ bên ngoài process (HTTP, gRPC, cache, file)? | Infrastructure (+ interface ở `Application/Abstractions`) |
-| Tồn tại chỉ vì client nói HTTP (route, status code, DTO request)? | Api |
+| Is the rule true even without an app (plates, money, distance)? | Domain |
+| Does it orchestrate a use case / an assistant tool? | Application |
+| Does it call something outside the process (HTTP, gRPC, cache, file)? | Infrastructure (+ interface in `Application/Abstractions`) |
+| Does it exist only because the client speaks HTTP (route, status code, request DTO)? | Api |
 
-## 3. Điều chỉnh so với bản thiết kế ban đầu (`Clean Architecture AI.txt`)
+## 3. Changes from the original design (`Clean Architecture AI.txt`)
 
-- **Model dữ liệu Backend** (`ParkingLotInfo`, `ReservationInfo`...) đặt ở `Application/Abstractions/Backend`, không ở
-  `Domain/Entities`: dữ liệu này do Backend sở hữu, với assistant nó chỉ là dữ liệu đọc qua cổng. Domain chỉ giữ thứ
-  assistant thật sự sở hữu (value object, enum dùng chung).
-- **`Conversation` ở Application**, không ở Domain: nó chứa `LlmMessage` (định dạng hội thoại với LLM) – khái niệm
-  của tầng use case, không phải luật nghiệp vụ.
-- **Options chia theo layer** thay vì dồn vào `Infrastructure/Configuration`: options use case dùng (`Assistant`, `Llm`,
-  `Tts`, `GoogleMaps`) ở Application; options của adapter (`Gemini`, `LocalLlm`, `SerpApi`, `MockData`) ở Infrastructure;
-  `Auth`, `Jwt`, `RateLimiting` ở Api.
-- **`GoogleMaps` (deep link) ở `Application/Common`**: chỉ ghép chuỗi URL công khai của Google Maps, không gọi mạng;
-  tool dẫn đường cần nó để trả link cho frontend.
+- **Backend data models** (`ParkingLotInfo`, `ReservationInfo`...) live in `Application/Abstractions/Backend`, not
+  `Domain/Entities`: the Backend owns this data; to the assistant it is read-only data behind a port. Domain only holds what
+  the assistant truly owns (value objects, shared enums).
+- **`Conversation` lives in Application**, not Domain: it holds `LlmMessage` (the conversation format for the LLM) – a use-case
+  concept, not a business rule.
+- **Options split by layer** instead of all in `Infrastructure/Configuration`: use-case options (`Assistant`, `Llm`,
+  `Tts`, `GoogleMaps`) in Application; adapter options (`LocalLlm`, `AzureSpeech`, `Piper`, `SerpApi`, `MockData`) in Infrastructure;
+  `Auth`, `Jwt`, `RateLimiting` in Api.
+- **`GoogleMaps` (deep links) in `Application/Common`**: it only builds public Google Maps URL strings, no network calls;
+  the navigation tool needs it to return links to the frontend.
 
 ## 4. vision-service – Clean Architecture (Python)
 
 ```
 services/vision-service/app/
-├── domain/          # luật biển số VN (mẫu, mã tỉnh, seri, mức tin cậy), ô đỗ (có xe / đỗ sai chỗ, hình học),
-│                    # bỏ phiếu nhiều khung hình – chỉ thư viện chuẩn
-├── application/     # RecognizePlate, RecognizeBurst, AnalyzeSpots + cổng VehicleDetector, PlateDetector, TextReader,
+├── domain/          # VN plate rules (patterns, province codes, series, confidence), parking spots (occupied / wrong spot,
+│                    # geometry), multi-frame voting – standard library only
+├── application/     # RecognizePlate, RecognizeBurst, AnalyzeSpots + ports VehicleDetector, PlateDetector, TextReader,
 │                    # ImageProcessor (Protocol)
-├── infrastructure/  # detection/ (YOLOv8 qua ONNX Runtime | Ultralytics), ocr/ (model đọc chữ biển VN qua ONNX |
-│                    # EasyOCR), imaging/ (OpenCV)
-├── api/             # FastAPI: route, schema, X-Api-Key, giới hạn kích thước, lỗi không lộ chi tiết
-├── core/            # Settings từ biến môi trường
-└── main.py          # composition root – nơi duy nhất nạp model, chọn runtime ONNX / PyTorch
+├── infrastructure/  # detection/ (YOLOv8 via ONNX Runtime | Ultralytics), ocr/ (own VN plate reader via ONNX | EasyOCR),
+│                    # imaging/ (OpenCV)
+├── api/             # FastAPI: routes, schemas, X-Api-Key, size limits, errors without internals
+├── core/            # Settings from environment variables
+└── main.py          # composition root – the only place models are loaded, picks the ONNX / PyTorch runtime
 ```
 
 ```mermaid
 flowchart LR
-    G[Camera cổng<br/>3–5 khung] -->|recognize-burst| R[RecognizeBurst] --> P[RecognizePlate ×N]
-    P --> V[YOLO xe] & D[YOLO biển] --> O[đọc chữ CRNN] --> L[luật biển VN<br/>+ ngưỡng 90 %] --> B[bỏ phiếu]
-    B -->|plate / plateCandidate| BE[Backend: kiểm tra đặt chỗ<br/>rồi mới mở barrier]
-    S[Camera khu đỗ] -->|spots/analyze| A[AnalyzeSpots] --> V2[YOLO xe 1280 px] --> J[luật ô đỗ] -->|Ok / WrongVehicle ...| BE
+    G[Gate camera<br/>3–5 frames] -->|recognize-burst| R[RecognizeBurst] --> P[RecognizePlate ×N]
+    P --> V[YOLO vehicle] & D[YOLO plate] --> O[CRNN reader] --> L[VN plate rules<br/>+ 90 % threshold] --> B[vote]
+    B -->|plate / plateCandidate| BE[Backend: checks the reservation<br/>before opening the barrier]
+    S[Spot camera] -->|spots/analyze| A[AnalyzeSpots] --> V2[YOLO vehicle 1280 px] --> J[spot rules] -->|Ok / WrongVehicle ...| BE
 ```
 
-AI chỉ đề xuất: không tự mở barrier, không thu tiền – Backend quyết định (SRS). Model dùng chung giữa các use case qua
-một khoá (YOLO / ONNX session không an toàn khi gọi song song).
+AI only suggests: it never opens the barrier or takes payment – the Backend decides (SRS). Models are shared between use cases
+behind a lock (YOLO / ONNX sessions are not safe to call in parallel).
 
-`tests/test_architecture.py` quét import (AST): domain chỉ dùng thư viện chuẩn; application không import cv2, numpy,
-torch, ultralytics, easyocr, onnxruntime, FastAPI/pydantic hay infrastructure; infrastructure không biết FastAPI.
-Chi tiết, kết quả đánh giá và hướng tăng độ chính xác: `services/vision-service/README.md`.
+`tests/test_architecture.py` scans imports (AST): domain uses only the standard library; application doesn't import cv2, numpy,
+torch, ultralytics, easyocr, onnxruntime, FastAPI/pydantic or infrastructure; infrastructure knows nothing of FastAPI.
+Details, evaluation results and accuracy plans: `services/vision-service/README.md`.

@@ -7,21 +7,21 @@ using System.Text.Json;
 namespace SmartParking.Assistant.Application.Tools;
 
 /// <summary>
-/// Một "function" mà Gemini có thể gọi. Khai báo (tên, mô tả, schema) và xử lý nằm cùng một class
-/// để không bao giờ lệch nhau.
+/// A "function" the LLM can call. Declaration (name, description, schema) and handling live in one class
+/// so they can never drift apart.
 /// </summary>
 public abstract class AssistantTool
 {
     public abstract string Name { get; }
     public abstract string Description { get; }
 
-    /// <summary>JSON schema tham số; null nếu tool không có tham số.</summary>
+    /// <summary>JSON schema of the parameters; null if the tool takes none.</summary>
     public virtual JsonObject? Parameters => null;
 
-    /// <summary>Tool truy cập dữ liệu cá nhân → chỉ khai báo cho model khi người dùng đã đăng nhập.</summary>
+    /// <summary>The tool reads personal data → declared to the model only for signed-in users.</summary>
     public virtual bool RequiresAuthentication => false;
 
-    /// <summary>false khi tool phụ thuộc dịch vụ chưa cấu hình (vd. chưa có SerpApi key) → không khai báo cho model.</summary>
+    /// <summary>false when the tool depends on an unconfigured service (e.g. no SerpApi key) → not declared to the model.</summary>
     public virtual bool IsEnabled => true;
 
     public abstract Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct);
@@ -33,22 +33,26 @@ public sealed class ToolContext
 {
     public required string ConversationId { get; init; }
 
-    /// <summary>Lấy từ JWT. Tool KHÔNG BAO GIỜ nhận userId từ tham số của model.</summary>
+    /// <summary>Taken from the JWT. A tool NEVER takes userId from the model's arguments.</summary>
     public string? UserId { get; init; }
     public bool IsAuthenticated => UserId is not null;
 
-    /// <summary>Vị trí do thiết bị gửi lên (GPS/địa chỉ nhập tay). Model không được tự tạo toạ độ.</summary>
+    /// <summary>Position sent by the device (GPS/typed address). The model must not make up coordinates.</summary>
     public GeoPoint? Location { get; init; }
 
     public AssistantChannel Channel { get; init; }
+
+    /// <summary>The user's message of this turn – lets tools check when the model drifts (e.g. names an area but searches around GPS).</summary>
+    public string? UserMessage { get; init; }
+
     public required DateTimeOffset Now { get; init; }
     public required TimeSpan PendingActionTtl { get; init; }
 
     public string RequireUserId() =>
-        UserId ?? throw new InvalidOperationException("Tool yêu cầu đăng nhập nhưng không có UserId.");
+        UserId ?? throw new InvalidOperationException("The tool requires sign-in but there is no UserId.");
 }
 
-/// <summary>Đọc tham số model trả về một cách "khoan dung" (số có thể đến dạng 1.0 hoặc "1").</summary>
+/// <summary>Reads the model's arguments "leniently" (numbers may come as 1.0 or "1").</summary>
 public sealed class ToolArguments(JsonObject? raw)
 {
     public JsonObject Raw { get; } = raw ?? new JsonObject();
@@ -63,6 +67,8 @@ public sealed class ToolArguments(JsonObject? raw)
     public double? GetDouble(string name) => Raw[name] switch
     {
         JsonValue v when v.TryGetValue<double>(out var d) => d,
+        JsonValue v when v.TryGetValue<long>(out var l) => l,   // value set by the server (e.g. ToolCallRepair fixing lot_id)
+        JsonValue v when v.TryGetValue<int>(out var i) => i,
         JsonValue v when v.TryGetValue<string>(out var s)
                          && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) => parsed,
         _ => null
@@ -81,17 +87,17 @@ public sealed class ToolArguments(JsonObject? raw)
         VietnamTime.TryParse(GetString(name), out var value) ? value : null;
 }
 
-/// <summary>Nút/hành động để frontend render (chỉ đường, gặp nhân viên...). URL do server sinh, không do model.</summary>
+/// <summary>Button/action for the frontend to render (directions, contact staff...). URLs come from the server, never the model.</summary>
 public sealed record AssistantAction(string Type, string Label, string? Url = null, int? LotId = null)
 {
     public static AssistantAction Navigate(ParkingLotInfo lot) =>
         new("navigate", $"Chỉ đường đến {lot.Name}", GoogleMaps.DirectionsUrl(lot.Latitude, lot.Longitude), lot.Id);
 
-    /// <summary>Frontend TỰ MỞ Google Maps (sau khi đọc xong câu trả lời). Chỉ sinh ra khi người dùng ra lệnh dẫn đường.</summary>
+    /// <summary>The frontend OPENS Google Maps itself (after reading the reply). Produced only when the user orders navigation.</summary>
     public static AssistantAction StartNavigation(ParkingLotInfo lot, string travelMode) =>
         new("start_navigation", $"Dẫn đường đến {lot.Name}", GoogleMaps.NavigateUrl(lot.Latitude, lot.Longitude, travelMode), lot.Id);
 
-    /// <summary>Frontend nhúng iframe bản đồ tuyến đường ngay trong khung chat.</summary>
+    /// <summary>The frontend embeds a route map iframe right in the chat.</summary>
     public static AssistantAction RouteMap(ParkingLotInfo lot, string embedUrl) =>
         new("route_map", $"Bản đồ đường đến {lot.Name}", embedUrl, lot.Id);
 
@@ -104,8 +110,8 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
 public enum PendingActionKind { CreateReservation, CancelReservation }
 
 /// <summary>
-/// Bản nháp thao tác ghi dữ liệu. SRS 6.4: "assistant prepares a draft that the user confirms" –
-/// chỉ được thực thi khi người dùng bấm xác nhận trên màn hình (endpoint confirm), không bao giờ do model tự thực thi.
+/// A draft of a write operation. SRS 6.4: "assistant prepares a draft that the user confirms" –
+/// executed only when the user taps confirm on screen (confirm endpoint), never by the model itself.
 /// </summary>
 public sealed record PendingAction(
     string Id,
@@ -131,22 +137,33 @@ public sealed class ToolResult
     public PendingAction? PendingAction { get; init; }
     public EscalationInfo? Escalation { get; init; }
 
+    /// <summary>
+    /// Hint for the model (which tool to call next). Kept apart from <see cref="ErrorMessage"/> because the self-hosted model is fine-tuned
+    /// to read the message verbatim to the user – the message must always be a sentence users can read.
+    /// </summary>
+    public string? NextStep { get; init; }
+
     public string Status => !Success ? "error" : PendingAction is not null ? "awaiting_user_confirmation" : "ok";
 
     public static ToolResult Ok(object data, IReadOnlyList<AssistantAction>? actions = null) =>
         new() { Success = true, Data = data, Actions = actions ?? [] };
 
-    public static ToolResult Error(string code, string message) =>
-        new() { Success = false, ErrorCode = code, ErrorMessage = message };
+    public static ToolResult Error(string code, string message, string? nextStep = null) =>
+        new() { Success = false, ErrorCode = code, ErrorMessage = message, NextStep = nextStep };
 
     public static ToolResult AwaitingConfirmation(PendingAction pending, object data) =>
         new() { Success = true, Data = data, PendingAction = pending };
 
-    /// <summary>Payload gửi lại cho Gemini trong functionResponse (phải là JSON object).</summary>
+    /// <summary>Payload sent back to the LLM as the tool result (must be a JSON object).</summary>
     public JsonObject ToModelPayload()
     {
         if (!Success)
-            return new JsonObject { ["status"] = Status, ["error_code"] = ErrorCode, ["message"] = ErrorMessage };
+        {
+            var error = new JsonObject { ["status"] = Status, ["error_code"] = ErrorCode, ["message"] = ErrorMessage };
+            if (NextStep is not null) error["next_step"] = NextStep;
+            if (Data is not null) error["data"] = JsonSerializer.SerializeToNode(Data, ToolJson.Options);
+            return error;
+        }
 
         return new JsonObject
         {
@@ -168,7 +185,7 @@ public static class ToolJson
 
 public readonly record struct SchemaProperty(string Name, JsonObject Schema, bool IsRequired);
 
-/// <summary>Builder gọn cho OpenAPI-subset schema mà Gemini function calling chấp nhận.</summary>
+/// <summary>Compact builder for JSON Schema (an OpenAPI subset) for function calling.</summary>
 public static class JsonSchema
 {
     public static JsonObject ObjectOf(params SchemaProperty[] properties)

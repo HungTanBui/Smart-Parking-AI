@@ -7,24 +7,24 @@ namespace SmartParking.Assistant.Application.Common;
 public static class GoogleMaps
 {
     /// <summary>
-    /// Link chỉ đường. Không gắn toạ độ người dùng vào URL: Google Maps tự lấy vị trí hiện tại của thiết bị.
+    /// Directions link. The user's coordinates are not put in the URL: Google Maps uses the device's current location.
     /// </summary>
     public static string DirectionsUrl(double latitude, double longitude) =>
         string.Create(CultureInfo.InvariantCulture,
             $"https://www.google.com/maps/dir/?api=1&destination={latitude:0.######},{longitude:0.######}&travelmode=driving");
 
     /// <summary>
-    /// Link bắt đầu DẪN ĐƯỜNG ngay: trên điện thoại mở app Google Maps ở chế độ turn-by-turn (dir_action=navigate),
-    /// trên máy tính mở trang chỉ đường. travelmode: driving | two-wheeler | transit | walking.
+    /// Link that starts NAVIGATION right away: on phones it opens the Google Maps app turn-by-turn (dir_action=navigate),
+    /// on desktop the directions page. travelmode: driving | two-wheeler | transit | walking.
     /// </summary>
     public static string NavigateUrl(double latitude, double longitude, string travelMode = "driving") =>
         string.Create(CultureInfo.InvariantCulture,
             $"https://www.google.com/maps/dir/?api=1&destination={latitude:0.######},{longitude:0.######}&travelmode={Uri.EscapeDataString(travelMode)}&dir_action=navigate");
 
     /// <summary>
-    /// URL cho iframe bản đồ tuyến đường trong khung chat.
-    /// - Có <paramref name="embedApiKey"/>: Google Maps Embed API chính thức (miễn phí, key public giới hạn theo HTTP referrer).
-    /// - Không có key: dạng nhúng cũ không cần key (output=embed) – đủ cho dev/demo, Google không cam kết duy trì.
+    /// URL for the route map iframe inside the chat.
+    /// - With <paramref name="embedApiKey"/>: the official Google Maps Embed API (free, public key restricted by HTTP referrer).
+    /// - Without a key: the legacy keyless embed (output=embed) – fine for dev/demo, Google doesn't guarantee it.
     /// </summary>
     public static string EmbedUrl(double? originLat, double? originLng, double destLat, double destLng, string travelMode, string? embedApiKey)
     {
@@ -38,7 +38,7 @@ public static class GoogleMaps
             if (origin is null)
                 return $"https://www.google.com/maps/embed/v1/place?key={key}&q={dest}&language=vi&region=VN";
 
-            // Embed API không có chế độ xe máy → dùng driving.
+            // The Embed API has no motorbike mode → use driving.
             var mode = travelMode is "walking" or "transit" ? travelMode : "driving";
             return $"https://www.google.com/maps/embed/v1/directions?key={key}&origin={origin}&destination={dest}&mode={mode}&language=vi&region=VN";
         }

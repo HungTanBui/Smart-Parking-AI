@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Use case trợ lý + cổng (interface) ra ngoài. Chỉ phụ thuộc Domain và các abstraction của Microsoft.Extensions,
-       KHÔNG biết ASP.NET Core, HttpClient, Gemini, Ollama hay Backend thật. -->
+  <!-- Assistant use cases + outbound ports (interfaces). Depends only on Domain and Microsoft.Extensions abstractions,
+       and knows NOTHING about ASP.NET Core, HttpClient, Ollama or the real Backend. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

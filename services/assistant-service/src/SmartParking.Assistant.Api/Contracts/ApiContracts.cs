@@ -42,10 +42,10 @@ public static class ErrorCodes
     public const string TtsUnavailable = "TTS_UNAVAILABLE";
 }
 
-/// <param name="Message">Tin nhắn người dùng (hoặc transcript từ Speech-to-Text).</param>
-/// <param name="ConversationId">Bỏ trống ở lượt đầu; các lượt sau gửi lại giá trị server trả về.</param>
-/// <param name="Channel">"text" (mặc định) hoặc "voice" – voice trả lời ngắn, không markdown để đọc TTS.</param>
-/// <param name="Location">Vị trí GPS của thiết bị (tuỳ chọn) để tìm bãi gần.</param>
+/// <param name="Message">User message (or the Speech-to-Text transcript).</param>
+/// <param name="ConversationId">Empty on the first turn; later turns send back the value the server returned.</param>
+/// <param name="Channel">"text" (default) or "voice" – voice replies are short and markdown-free for TTS.</param>
+/// <param name="Location">Device GPS position (optional) for finding nearby lots.</param>
 public sealed record ChatRequest(string? Message, string? ConversationId = null, string? Channel = null, LocationDto? Location = null);
 
 public sealed record LocationDto(double Latitude, double Longitude);
@@ -57,22 +57,22 @@ public sealed class ChatResponseData
     public string ConversationId { get; init; } = "";
     public string Reply { get; init; } = "";
 
-    /// <summary>SRS 6.7: chatbot phải cho biết đây là câu trả lời của AI.</summary>
+    /// <summary>SRS 6.7: the chatbot must disclose that the reply comes from AI.</summary>
     public bool IsAiGenerated { get; init; }
 
-    /// <summary>true = LLM không khả dụng, câu trả lời từ chế độ dự phòng (xếp theo khoảng cách / FAQ).</summary>
+    /// <summary>true = LLM unavailable, the reply comes from fallback mode (sorted by distance / FAQ).</summary>
     public bool Degraded { get; init; }
 
     public IReadOnlyList<AssistantAction> Actions { get; init; } = [];
 
-    /// <summary>Bản nháp chờ người dùng bấm xác nhận → gọi POST .../actions/{id}/confirm.</summary>
+    /// <summary>Draft waiting for the user to confirm → call POST .../actions/{id}/confirm.</summary>
     public IReadOnlyList<PendingActionDto> PendingActions { get; init; } = [];
 
     public EscalationInfo? Escalation { get; init; }
 
     /// <summary>
-    /// Có khi server bật giọng đọc: GET /api/assistant/speech/{speechId} để stream âm thanh câu trả lời
-    /// (người dùng không cần cài giọng tiếng Việt trên máy).
+    /// Present when server-side speech is on: GET /api/assistant/speech/{speechId} streams the reply audio
+    /// (users don't need a Vietnamese voice installed on their device).
     /// </summary>
     public string? SpeechId { get; init; }
 

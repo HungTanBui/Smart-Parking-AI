@@ -4,11 +4,11 @@ namespace SmartParking.Assistant.Api.Middlewares;
 
 public static class ApiExceptionHandler
 {
-    /// <summary>Lỗi không lường trước → ApiResponse thống nhất, không lộ stack trace cho client.</summary>
+    /// <summary>Unexpected error → uniform ApiResponse, no stack trace leaked to the client.</summary>
     public static IApplicationBuilder UseApiExceptionHandler(this IApplicationBuilder app) =>
         app.UseExceptionHandler(error => error.Run(async ctx =>
         {
-            // Body JSON sai định dạng → 400, không phải 500.
+            // Malformed JSON body → 400, not 500.
             if (ctx.Features.Get<IExceptionHandlerFeature>()?.Error is BadHttpRequestException badRequest)
             {
                 ctx.Response.StatusCode = badRequest.StatusCode;

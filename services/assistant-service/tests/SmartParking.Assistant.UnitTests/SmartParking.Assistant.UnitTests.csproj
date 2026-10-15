@@ -16,7 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Tham chiếu Api để kéo theo cả 4 layer: architecture test cần nạp assembly của từng layer. -->
+    <!-- References Api to pull in all 4 layers: architecture tests load each layer's assembly. -->
     <ProjectReference Include="..\..\src\SmartParking.Assistant.Api\SmartParking.Assistant.Api.csproj" />
   </ItemGroup>
 

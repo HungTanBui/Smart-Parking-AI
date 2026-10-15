@@ -1,8 +1,8 @@
 namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 /// <summary>
-/// Mô phỏng luật tính phí của Backend (SRS 3.5): block 15 phút làm tròn lên, miễn phí 15 phút/ngày,
-/// phí qua đêm cố định 22:00–06:00 cho khách vãng lai. Backend thật sẽ là nơi tính phí chính thức.
+/// Simulates the Backend fee rules (SRS 3.5): 15-minute blocks rounded up, first 15 minutes free once a day,
+/// fixed overnight fee 22:00–06:00 for walk-in customers. The real Backend is the official fee calculator.
 /// </summary>
 internal static class MockFeeCalculator
 {
@@ -29,7 +29,7 @@ internal static class MockFeeCalculator
             var isOvernight = t.Hour >= 22 || t.Hour < 6;
             if (isGuest && isOvernight && lot.OvernightRate > 0)
             {
-                // Đêm được định danh theo ngày bắt đầu lúc 22:00.
+                // A night is identified by the date it starts at 22:00.
                 var nightOf = DateOnly.FromDateTime(t.Hour >= 22 ? t.DateTime : t.DateTime.AddDays(-1));
                 nights.Add(nightOf);
                 continue;

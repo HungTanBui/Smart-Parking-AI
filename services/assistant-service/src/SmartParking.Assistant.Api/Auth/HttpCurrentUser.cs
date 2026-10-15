@@ -28,8 +28,8 @@ public sealed class HttpCurrentUser : ICurrentUser
             }
         }
 
-        // Chỉ để test local khi chưa có Backend cấp JWT. Không bao giờ có hiệu lực ngoài Development.
-        if (environment.IsDevelopment() && options.AllowDevUserHeader
+        // Test-only, until the Backend issues JWTs (dev machine or the Demo deployment on the mock Backend). Never active in Production.
+        if (environment.AllowsTestTools() && options.AllowDevUserHeader
             && http.Request.Headers.TryGetValue(options.DevUserHeaderName, out var header))
         {
             var devUser = header.ToString().Trim();

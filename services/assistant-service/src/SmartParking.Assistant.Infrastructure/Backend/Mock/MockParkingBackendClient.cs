@@ -3,10 +3,10 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 /// <summary>
-/// Backend giả lập in-memory để phát triển Assistant khi Backend thật (gRPC) chưa sẵn sàng.
-/// Mô phỏng đúng các luật nghiệp vụ mà Backend thật phải đảm bảo: kiểm tra quyền sở hữu xe/đặt chỗ,
-/// ràng buộc thời lượng, giờ mở cửa, bãi đầy, trùng lịch, hết hạn giữ chỗ 15 phút.
-/// Mọi thao tác đọc/ghi đi qua một lock nên an toàn khi nhiều request đồng thời.
+/// In-memory mock Backend for developing the assistant while the real Backend (gRPC) isn't ready.
+/// Simulates the business rules the real Backend must enforce: vehicle/reservation ownership,
+/// duration limits, opening hours, full lots, overlaps, the 15-minute hold expiry.
+/// Every read/write goes through one lock, so concurrent requests are safe.
 /// </summary>
 public sealed class MockParkingBackendClient : IParkingBackendClient
 {
@@ -31,15 +31,15 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         var now = VietnamTime.Now;
         var config = options.Value;
 
-        // 12 bãi cố định (id 1–12) giữ nguyên để các kịch bản test lặp lại được;
-        // phần còn lại sinh ngẫu nhiên từ địa điểm thật. Seed ghi ra log để tái hiện khi cần.
+        // The 12 fixed lots (ids 1–12) stay the same so test scenarios are repeatable;
+        // the rest are generated from real places. The seed is logged so a run can be reproduced.
         _lots = MockParkingSeed.Lots();
         var seed = config.Seed ?? Random.Shared.Next();
         var catalogPath = Path.Combine(AppContext.BaseDirectory, config.CatalogPath);
         var catalog = PlaceCatalog.Load(catalogPath);
         if (catalog is null)
         {
-            logger.LogWarning("Không thấy catalog địa điểm thật ({Path}) → chỉ dùng 12 bãi cố định.", catalogPath);
+            logger.LogWarning("Real-place catalogue not found ({Path}) → using the 12 fixed lots only.", catalogPath);
         }
         else
         {
@@ -47,7 +47,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
                 config.IncludeRealPlaces, config.IncludeCampusLots);
             _lots.AddRange(generated);
             logger.LogInformation(
-                "Mock data: {Total} bãi ({Fixed} cố định + {Generated} sinh ngẫu nhiên) – seed={Seed}. Đặt MockData:Seed={Seed} để tái hiện.",
+                "Mock data: {Total} lots ({Fixed} fixed + {Generated} generated) – seed={Seed}. Set MockData:Seed={Seed} to reproduce.",
                 _lots.Count, _lots.Count - generated.Count, generated.Count, seed, seed);
         }
 
@@ -60,8 +60,8 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
     }
 
     /// <summary>
-    /// Phiên đỗ/đặt chỗ mẫu được tính tương đối so với "bây giờ". Khi bộ sinh dữ liệu (chỉ Development) giả lập thời điểm khác
-    /// bằng <see cref="VietnamTime.TravelTo"/>, dựng lại chúng theo thời điểm đó. Chạy thường thì độ lệch luôn 0 → không làm gì.
+    /// Sample sessions/reservations are relative to "now". When the data generator (Development only) simulates another time
+    /// via <see cref="VietnamTime.TravelTo"/>, rebuild them for that time. In normal runs the offset is always 0 → nothing happens.
     /// </summary>
     private void SyncClock()
     {
@@ -74,7 +74,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         _seedSkew = skew;
     }
 
-    // ── Bãi đỗ ──────────────────────────────────────────────────
+    // ── Parking lots ────────────────────────────────────────────
 
     public Task<IReadOnlyList<NearbyLot>> SearchNearbyLotsAsync(GeoPoint origin, double radiusKm, CancellationToken ct)
     {
@@ -127,7 +127,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         }
     }
 
-    // ── Dữ liệu cá nhân ─────────────────────────────────────────
+    // ── Personal data ───────────────────────────────────────────
 
     public Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct)
     {
@@ -156,7 +156,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
                     var lot = _lots.First(l => l.Id == s.LotId);
                     var minutes = Math.Max(1, (int)Math.Ceiling((now - s.CheckInTime).TotalMinutes));
                     var fee = MockFeeCalculator.Calculate(lot, s.CheckInTime, minutes, isGuest: false, applyGracePeriod: true);
-                    return new ParkingSessionInfo(s.Id, s.PlateNumber, lot.Id, lot.Name, s.Floor, s.SlotCode, s.CheckInTime, fee.Amount);
+                    return new ParkingSessionInfo(s.Id, s.PlateNumber, lot.Id, lot.Name, s.Floor, s.SlotCode, s.CheckInTime, fee.Amount, s.Camera);
                 })
                 .ToList();
             return Task.FromResult(result);
@@ -178,7 +178,17 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         }
     }
 
-    // ── Đặt / huỷ chỗ ───────────────────────────────────────────
+    // ── Reserve / cancel ────────────────────────────────────────
+
+    public Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            SyncClock();
+            string LotName(int id) => _lots.First(l => l.Id == id).Name;
+            return Task.FromResult(MockParkingSeed.Account(userId, VietnamTime.Now, LotName));
+        }
+    }
 
     public Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {
@@ -199,7 +209,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
             var now = VietnamTime.Now;
             ExpireStaleHolds(now);
 
-            // Validate lại ngay trong lock: dữ liệu có thể đã đổi từ lúc tạo bản nháp (bãi vừa đầy...).
+            // Re-validate inside the lock: data may have changed since the draft was made (lot just filled up...).
             var validation = Validate(userId, request, now);
             if (!validation.Success)
                 return Task.FromResult(BackendResult<ReservationInfo>.Fail(validation.ErrorCode!, validation.ErrorMessage!));
@@ -259,7 +269,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         }
     }
 
-    // ── Luật nghiệp vụ (phải gọi trong lock) ────────────────────
+    // ── Business rules (must be called inside the lock) ─────────
 
     private BackendResult<ReservationDraft> Validate(string userId, ReservationRequest request, DateTimeOffset now)
     {
@@ -307,13 +317,18 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         if (overlapping)
             return BackendResult<ReservationDraft>.Fail("OVERLAPPING_RESERVATION", $"Xe {vehicle.PlateNumber} đã có đặt chỗ trùng khung giờ này.");
 
+        // [B5] Outstanding debt (US-6.3) – checked last so lot/vehicle errors are reported first.
+        if (MockParkingSeed.UnpaidDebts.TryGetValue(userId, out var debt))
+            return BackendResult<ReservationDraft>.Fail("ACCOUNT_LOCKED_UNPAID",
+                $"Tài khoản còn khoản phí chưa thanh toán {Money.Format(debt)}, nên tạm thời chưa đặt chỗ được. Bạn thanh toán xong là đặt được ngay.");
+
         var fee = MockFeeCalculator.Calculate(lot, start, request.DurationMinutes, isGuest: false, applyGracePeriod: false);
         return BackendResult<ReservationDraft>.Ok(new ReservationDraft(ToInfo(lot, now), vehicle.PlateNumber, start, end, fee));
     }
 
     private BackendResult<CancellationQuote> QuoteCancellation(string userId, int reservationId, DateTimeOffset now, out MockReservation? reservation)
     {
-        // Không phân biệt "không tồn tại" và "của người khác" để tránh dò ID.
+        // "Doesn't exist" and "belongs to someone else" look the same, to prevent ID probing.
         reservation = _reservations.FirstOrDefault(r => r.Id == reservationId && r.UserId == userId);
         if (reservation is null)
             return BackendResult<CancellationQuote>.Fail("RESERVATION_NOT_FOUND", $"Không tìm thấy đặt chỗ #{reservationId} trong tài khoản của bạn.");
@@ -372,7 +387,9 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
             Area = lot.Area,
             Phone = lot.Phone,
             Rating = lot.Rating,
-            ReviewCount = lot.ReviewCount
+            ReviewCount = lot.ReviewCount,
+            Floors = MockParkingSeed.Floors(lot),
+            MonthlyPlans = MockParkingSeed.MonthlyPlans(lot)
         };
     }
 

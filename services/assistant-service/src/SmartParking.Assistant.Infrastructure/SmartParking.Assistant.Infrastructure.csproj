@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Cài đặt các interface của Application: LLM (Gemini, Ollama/vLLM), TTS, chỉ đường, Backend (mock → gRPC), lưu hội thoại. -->
+  <!-- Implements the Application interfaces: LLM (Ollama/vLLM), TTS (Azure, Piper), directions, Backend (mock → gRPC), conversation store. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Catalog địa điểm thật cho mock data; được chép sang thư mục chạy của Api (đọc qua MockData:CatalogPath). -->
+    <!-- Real-place catalogue for mock data; copied to the Api output folder (read via MockData:CatalogPath). -->
     <None Update="Backend\Mock\Data\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
