@@ -9,8 +9,11 @@ from app.application.ports import Box, Detection, ImageProcessor, PlateDetector,
 from app.domain.plate import ConfidenceStatus, PlateReading, parse_plate, same_plate
 from app.domain.vehicle import VehicleType
 
-# Biển số nằm trong khung xe (cho lệch mép vài pixel) → loại chữ trên biển quảng cáo, áo người đi đường...
+# Biển số thuộc về xe khi ít nhất nửa diện tích biển nằm trong khung xe (cho lệch mép vài pixel) → loại chữ trên biển
+# quảng cáo, áo người đi đường... Không đòi nằm trọn: biển xe máy nhìn chéo từ phía sau thò ra ngoài khung xe (8 % ảnh
+# xe máy của test set).
 EDGE_TOLERANCE_PX = 10
+PLATE_ON_VEHICLE_MIN_OVERLAP = 0.5
 # Không tìm được vùng biển: đoán theo hình học (biển thường ở ~28% dưới thân xe / nửa dưới ảnh cận cảnh).
 VEHICLE_LOWER_RATIO = 0.28
 CLOSEUP_LOWER_START = 0.45
@@ -110,7 +113,7 @@ class RecognizePlate:
         plates = sorted(self._plates.detect(image), key=lambda d: d.score, reverse=True) if self._plates else []
         for plate in plates:   # biển rõ nhất trước: xe ở xa phía sau cũng có biển, nhưng nhỏ và mờ hơn xe đang ở cổng
             for vehicle in vehicles:
-                if _inside(plate.box, vehicle.box):
+                if _on_vehicle(plate.box, vehicle.box):
                     return _padded(plate.box, *size), False, vehicle, False
         if plates:   # không thấy xe nào (chụp sát biển) hoặc biển không nằm trong xe nào
             return _padded(plates[0].box, *size), False, None, bool(vehicles)
@@ -128,9 +131,12 @@ def _padded(box: Box, width: int, height: int) -> Box:
     return max(0, x1 - dx), max(0, y1 - dy), min(width, x2 + dx), min(height, y2 + dy)
 
 
-def _inside(inner: Box, outer: Box) -> bool:
+def _on_vehicle(plate: Box, vehicle: Box) -> bool:
     t = EDGE_TOLERANCE_PX
-    return inner[0] >= outer[0] - t and inner[1] >= outer[1] - t and inner[2] <= outer[2] + t and inner[3] <= outer[3] + t
+    width = min(plate[2], vehicle[2] + t) - max(plate[0], vehicle[0] - t)
+    height = min(plate[3], vehicle[3] + t) - max(plate[1], vehicle[1] - t)
+    area = (plate[2] - plate[0]) * (plate[3] - plate[1])
+    return width > 0 and height > 0 and width * height >= PLATE_ON_VEHICLE_MIN_OVERLAP * area > 0
 
 
 def _type_of(vehicle: Detection | None) -> VehicleType:
