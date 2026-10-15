@@ -19,6 +19,8 @@ SmartParkingSystem/
 └── docs/                         # architecture.md, research/ (LLM & STT comparison), samples/ (sample TTS audio)
 ```
 
+> **Team guide (Vietnamese):** install the v6 model, run the assistant with the Backend/Frontend and use Navi – [docs/HUONG_DAN_AI.md](docs/HUONG_DAN_AI.md).
+
 ## First run (after cloning)
 
 The repo **contains no API keys**. It runs right after cloning; a missing key just turns the matching feature off, no errors:
