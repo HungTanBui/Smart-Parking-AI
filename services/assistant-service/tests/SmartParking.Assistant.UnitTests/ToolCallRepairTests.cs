@@ -103,6 +103,37 @@ public class ToolCallRepairTests
         Assert.True(outcome.Call.Arguments["only_available"]?.GetValue<bool>());
     }
 
+    [Theory]
+    [InlineData("Bãi nào gần F-Town 1 còn chỗ?", "FPT Software F-Town 1")]
+    [InlineData("gửi xe gần hồ Hoàn Kiếm", "Hồ Hoàn Kiếm")]
+    public async Task Turns_nearby_search_into_landmark_lookup_when_user_names_a_landmark(string message, string landmark)
+    {
+        // Arrange
+        var call = Call("search_nearby_parking_lots", """{"only_available":true}""");
+
+        // Act
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, null), CancellationToken.None);
+
+        // Assert
+        Assert.Equal("get_parking_lots", outcome.Call.Name);
+        Assert.Equal(landmark, outcome.Call.Arguments["area_keyword"]?.GetValue<string>());
+        Assert.True(outcome.Call.Arguments["only_available"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Keeps_nearby_search_when_the_user_means_near_themselves()
+    {
+        // Arrange
+        const string message = "Bãi nào gần đây còn chỗ trống?";
+        var call = Call("search_nearby_parking_lots", "{}");
+
+        // Act
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, new GeoPoint(10.8411, 106.8099)), CancellationToken.None);
+
+        // Assert
+        Assert.Same(call, outcome.Call);
+    }
+
     [Fact]
     public async Task Keyword_search_matches_partial_lot_names()
     {

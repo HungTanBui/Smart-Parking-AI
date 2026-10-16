@@ -37,6 +37,16 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
                 Note: $"search_nearby_parking_lots → get_parking_lots(area_keyword='{area}')");
         }
 
+        // 1a. "Bãi gần F-Town 1" but the model searches around the user's GPS → search around that landmark instead.
+        //     Model v6 was trained before the landmark directory existed, so it reads "gần <place>" as "near me".
+        if (call.Name == "search_nearby_parking_lots" && ParkingLots.Landmarks.Find(context.UserMessage) is { } landmark)
+        {
+            var args = new JsonObject { ["area_keyword"] = landmark.Name };
+            if (call.Arguments["only_available"] is { } onlyAvailable) args["only_available"] = onlyAvailable.DeepClone();
+            return new(call with { Name = "get_parking_lots", Arguments = args }, NoLots,
+                Note: $"search_nearby_parking_lots → get_parking_lots(area_keyword='{landmark.Name}') (landmark)");
+        }
+
         // 1b. "Xe mình gửi ở bãi nào" but the model lists registered vehicles → locate the car (eval v6: 5/8 cases called get_my_vehicles).
         if (call.Name == "get_my_vehicles" && AsksWhereCarIs(context.UserMessage))
             return new(call with { Name = "find_my_car", Arguments = [] }, NoLots,
