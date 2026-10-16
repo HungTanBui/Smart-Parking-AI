@@ -37,6 +37,9 @@ public sealed class ToolContext
     public string? UserId { get; init; }
     public bool IsAuthenticated => UserId is not null;
 
+    /// <summary>Signed-in user's profile from Identity; null for guests, demo users or when Identity is down.</summary>
+    public UserProfile? Profile { get; init; }
+
     /// <summary>Position sent by the device (GPS/typed address). The model must not make up coordinates.</summary>
     public GeoPoint? Location { get; init; }
 

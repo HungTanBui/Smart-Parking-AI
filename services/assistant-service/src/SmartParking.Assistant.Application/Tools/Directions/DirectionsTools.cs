@@ -87,7 +87,7 @@ public sealed class GetDirectionsTool(
         var best = result.Routes[0];
         return ToolResult.Ok(new
         {
-            destination = new { lot_id = lot.Id, lot.Name, lot.Address, lot.AvailableSpots, lot.IsFull },
+            destination = new { lot_id = lot.Id, lot.Name, lot.Address, AvailableSpots = lot.SpotsUnknown ? (int?)null : lot.AvailableSpots, lot.IsFull },
             travel_mode = mode,
             source = "Google Maps (qua SerpApi), tính theo giao thông hiện tại",
             best_route = new
@@ -147,7 +147,7 @@ public sealed class StartNavigationTool(IParkingBackendClient backend, IOptions<
         return ToolResult.Ok(new
         {
             opening_google_maps = true,
-            destination = new { lot_id = lot.Id, lot.Name, lot.AvailableSpots, lot.IsFull, lot.IsOpenNow },
+            destination = new { lot_id = lot.Id, lot.Name, AvailableSpots = lot.SpotsUnknown ? (int?)null : lot.AvailableSpots, lot.IsFull, lot.IsOpenNow },
             travel_mode = mode,
             instruction = "Nói MỘT câu ngắn rằng đang mở Google Maps dẫn đường tới bãi này (nếu bãi đầy hoặc đang đóng cửa thì cảnh báo trong cùng câu). " +
                           "Không đọc chi tiết tuyến đường."

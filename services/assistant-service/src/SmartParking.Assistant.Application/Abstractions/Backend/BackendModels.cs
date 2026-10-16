@@ -17,7 +17,15 @@ public sealed record ParkingLotInfo(
     bool HasCoveredRoof,
     bool HasElevator)
 {
-    public bool IsFull => AvailableSpots <= 0;
+    /// <summary>The live count could not be fetched: AvailableSpots is stale and must not be shown.</summary>
+    public bool SpotsUnknown { get; init; }
+    public bool IsFull => !SpotsUnknown && AvailableSpots <= 0;
+
+    /// <summary>Tariffs that don't fit "rate per hour" (e.g. "30.000đ / 90 phút đầu, sau đó 10.000đ/giờ"); null = HourlyRate/OvernightRate say it all.</summary>
+    public string? PriceNote { get; init; }
+    public string? OvernightNote { get; init; }
+    /// <summary>Lot-specific house rules and hotline.</summary>
+    public string? Rules { get; init; }
 
     /// <summary>Vehicle types the lot accepts – values from <see cref="VehicleCategories"/>.</summary>
     public IReadOnlyList<string> VehicleTypes { get; init; } = [VehicleCategories.Car];
@@ -39,6 +47,8 @@ public sealed record ParkingLotInfo(
     /// <summary>[B3] Monthly passes the lot sells (capped at 30% of all spots – US-4.5).</summary>
     public IReadOnlyList<MonthlyPlan> MonthlyPlans { get; init; } = [];
 }
+
+public sealed record UserProfile(string FullName, string? PhoneNumber, string MaskedEmail);
 
 public sealed record AccountSummary(
     IReadOnlyList<SubscriptionInfo> Subscriptions,

@@ -10,7 +10,7 @@ internal sealed record LotView(
     string Name,
     string Address,
     double? DistanceKm,
-    int AvailableSpots,
+    int? AvailableSpots,
     int TotalCapacity,
     bool IsFull,
     bool IsOpenNow,
@@ -27,9 +27,12 @@ internal sealed record LotView(
     /// <summary>Only when viewing one lot in detail (lot_id) – multi-lot lists leave it out to keep the prompt short.</summary>
     public object? Floors { get; init; }
     public object? MonthlyPlans { get; init; }
+    public string? Rules { get; init; }
+    public string? SpotsNote { get; init; }
 
     public LotView WithDetails(ParkingLotInfo lot) => this with
     {
+        Rules = lot.Rules,
         Floors = lot.Floors.Count == 0 ? null
             : lot.Floors.Select(f => new { floor = f.Floor, available_spots = f.AvailableSpots, total_spots = f.TotalSpots }).ToList(),
         MonthlyPlans = lot.MonthlyPlans.Count == 0 ? null
@@ -51,16 +54,19 @@ internal sealed record LotView(
         return new LotView(
             lot.Id, lot.Name, lot.Address,
             distanceKm is null ? null : Math.Round(distanceKm.Value, 1),
-            lot.AvailableSpots, lot.TotalCapacity, lot.IsFull, lot.IsOpenNow, lot.OperatingHours,
-            lot.HourlyRate == 0 ? "miễn phí" : Money.Format(lot.HourlyRate) + "/giờ",
-            lot.HourlyRate == 0 ? "miễn phí"
-                : lot.OvernightRate > 0 ? Money.Format(lot.OvernightRate) + " (22:00–06:00, khách vãng lai)" : "không mở qua đêm",
+            lot.SpotsUnknown ? null : lot.AvailableSpots, lot.TotalCapacity, lot.IsFull, lot.IsOpenNow, lot.OperatingHours,
+            lot.PriceNote ?? (lot.HourlyRate == 0 ? "miễn phí" : Money.Format(lot.HourlyRate) + "/giờ"),
+            lot.OvernightNote ?? (lot.HourlyRate == 0 ? "miễn phí"
+                : lot.OvernightRate > 0 ? Money.Format(lot.OvernightRate) + " (22:00–06:00, khách vãng lai)" : "không mở qua đêm"),
             amenities,
             lot.VehicleTypes.Select(VehicleCategories.Label).ToList(),
             lot.AcceptsCars,
             lot.Area,
             lot.Phone,
-            lot.Rating is { } r ? $"{r:0.0}/5 ({lot.ReviewCount} đánh giá trên Google Maps)" : "chưa có đánh giá");
+            lot.Rating is { } r ? $"{r:0.0}/5 ({lot.ReviewCount} đánh giá trên Google Maps)" : "chưa có đánh giá")
+        {
+            SpotsNote = lot.SpotsUnknown ? "Chưa lấy được số chỗ trống từ hệ thống – nói rõ với người dùng, KHÔNG nêu số chỗ." : null
+        };
     }
 }
 

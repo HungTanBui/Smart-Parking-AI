@@ -20,6 +20,8 @@ public interface IParkingBackendClient
     Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct);
 
     // ── Personal data (userId from the JWT required) ────────────
+    /// <summary>Identity profile (name, phone) – null when the Backend has none for this user (e.g. demo users).</summary>
+    Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct);
     Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct);
     Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct);
     Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct);

@@ -28,6 +28,15 @@ internal sealed class MockLot
     public double? Rating { get; init; }
     public int ReviewCount { get; init; }
     public required Queue<string> FreeSlotCodes { get; init; }
+
+    public string? PriceNote { get; init; }
+    public string? OvernightNote { get; init; }
+    public string? Rules { get; init; }
+    public bool UsesNguyenHueTariff { get; init; }
+
+    /// <summary>Live state from the real Backend (hybrid mode): per-floor counts, or "couldn't fetch" so the count isn't shown.</summary>
+    public IReadOnlyList<FloorAvailability>? LiveFloors { get; set; }
+    public bool SpotsUnknown { get; set; }
 }
 
 internal sealed record MockVehicle(string UserId, string PlateNumber, string VehicleType, string Brand, string Model, string Color, bool IsElectric);
@@ -306,6 +315,7 @@ internal static class MockParkingSeed
     /// <summary>[B2] Splits a lot's spots across floors – derived from lot data so reruns give the same result.</summary>
     public static IReadOnlyList<FloorAvailability> Floors(MockLot lot)
     {
+        if (lot.LiveFloors is not null || lot.SpotsUnknown) return lot.LiveFloors ?? [];
         string[] names = lot.TotalCapacity >= 200 ? ["Tầng hầm B1", "Tầng hầm B2", "Tầng trệt"]
             : lot.TotalCapacity >= 60 ? ["Tầng hầm B1", "Tầng trệt"]
             : ["Tầng trệt"];
@@ -318,6 +328,7 @@ internal static class MockParkingSeed
     /// <summary>[B3] Monthly passes: paid lots that take cars only; total quota ≤ 30% of spots (US-4.5).</summary>
     public static IReadOnlyList<MonthlyPlan> MonthlyPlans(MockLot lot)
     {
+        if (lot.UsesNguyenHueTariff) return NguyenHueLot.MonthlyPlans(lot);
         var quota = lot.TotalCapacity * 30 / 100;
         if (lot.HourlyRate <= 0 || quota < 2 || !lot.VehicleTypes.Contains(VehicleCategories.Car)) return [];
         var remaining = quota / 3 + lot.Id % 3;

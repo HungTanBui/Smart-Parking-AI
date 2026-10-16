@@ -23,6 +23,7 @@ public sealed class AssistantOrchestrator
     private readonly PendingActionExecutor _executor;
     private readonly FallbackResponder _fallback;
     private readonly ICurrentUser _currentUser;
+    private readonly IParkingBackendClient _backend;
     private readonly AssistantOptions _options;
     private readonly ILogger<AssistantOrchestrator> _logger;
 
@@ -34,6 +35,7 @@ public sealed class AssistantOrchestrator
         PendingActionExecutor executor,
         FallbackResponder fallback,
         ICurrentUser currentUser,
+        IParkingBackendClient backend,
         IOptions<AssistantOptions> options,
         ILogger<AssistantOrchestrator> logger)
     {
@@ -44,6 +46,7 @@ public sealed class AssistantOrchestrator
         _executor = executor;
         _fallback = fallback;
         _currentUser = currentUser;
+        _backend = backend;
         _options = options.Value;
         _logger = logger;
     }
@@ -60,6 +63,21 @@ public sealed class AssistantOrchestrator
             .ToList(),
         SystemPromptBuilder.BuildContext(context));
 
+    /// <summary>Profile is extra context, not an answer: an Identity failure must not break the turn, so it is logged and skipped.</summary>
+    internal static async Task<UserProfile?> LoadProfileAsync(IParkingBackendClient backend, string? userId, ILogger logger, CancellationToken ct)
+    {
+        if (userId is null) return null;
+        try
+        {
+            return await backend.GetProfileAsync(userId, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not load the profile of user {UserId}; answering without it", userId);
+            return null;
+        }
+    }
+
     public async Task<AssistantTurnResult> ChatAsync(ChatTurnInput input, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -71,6 +89,7 @@ public sealed class AssistantOrchestrator
             {
                 ConversationId = conversation.Id,
                 UserId = _currentUser.UserId,
+                Profile = await LoadProfileAsync(_backend, _currentUser.UserId, _logger, ct),
                 Location = input.Location,
                 Channel = input.Channel,
                 UserMessage = input.Message,

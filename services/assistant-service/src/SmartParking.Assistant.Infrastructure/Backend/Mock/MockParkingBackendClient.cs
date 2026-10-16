@@ -51,6 +51,10 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
                 _lots.Count, _lots.Count - generated.Count, generated.Count, seed, seed);
         }
 
+        // The system's own lot replaces a same-named mock place (a "Bãi Xe Nguyễn Huệ" in Nội Bài) so asking for it by name finds one lot.
+        var backendLot = NguyenHueLot.Create();
+        _lots.RemoveAll(l => TextSearch.Fold(l.Name) == TextSearch.Fold(backendLot.Name));
+        _lots.Add(backendLot);
         _vehicles = MockParkingSeed.Vehicles();
         _sessions = MockParkingSeed.Sessions(now);
         _reservations = MockParkingSeed.Reservations(now);
@@ -122,12 +126,28 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
             if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
                 return Task.FromResult(BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ."));
 
-            var quote = MockFeeCalculator.Calculate(lot, start, durationMinutes, isGuest, applyGracePeriod: true);
+            var quote = lot.UsesNguyenHueTariff
+                ? NguyenHueLot.Calculate(lot, start, durationMinutes)
+                : MockFeeCalculator.Calculate(lot, start, durationMinutes, isGuest, applyGracePeriod: true);
             return Task.FromResult(BackendResult<FeeQuote>.Ok(quote));
         }
     }
 
     // ── Personal data ───────────────────────────────────────────
+
+    /// <summary>Hybrid mode: the real Backend's spot counts for a lot it owns; null = couldn't fetch them (count is hidden, not invented).</summary>
+    internal void ApplyLiveSpots(int lotId, int? available, IReadOnlyList<FloorAvailability>? floors)
+    {
+        lock (_sync)
+        {
+            var lot = _lots.First(l => l.Id == lotId);
+            lot.SpotsUnknown = available is null;
+            if (available is { } a) lot.AvailableSpots = a;
+            lot.LiveFloors = floors;
+        }
+    }
+
+    public Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct) => Task.FromResult<UserProfile?>(null);
 
     public Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct)
     {
@@ -389,7 +409,11 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
             Rating = lot.Rating,
             ReviewCount = lot.ReviewCount,
             Floors = MockParkingSeed.Floors(lot),
-            MonthlyPlans = MockParkingSeed.MonthlyPlans(lot)
+            MonthlyPlans = MockParkingSeed.MonthlyPlans(lot),
+            SpotsUnknown = lot.SpotsUnknown,
+            PriceNote = lot.PriceNote,
+            OvernightNote = lot.OvernightNote,
+            Rules = lot.Rules
         };
     }
 
