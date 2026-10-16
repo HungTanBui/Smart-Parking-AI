@@ -111,7 +111,7 @@ dotnet run --launch-profile http        # → http://localhost:5006
 
 - Không đặt `Jwt__SigningKey` vẫn chạy được, nhưng ai cũng bị coi là khách: vẫn tìm bãi, hỏi giá, chỉ đường; không xem được xe hay đặt chỗ của mình.
 - Muốn trang thử nghiệm `/demo` (chat + micro ngay trên assistant, không cần FE): dùng `dotnet run --launch-profile demo`.
-- Backend mà assistant gọi hiện là **dữ liệu giả (mock)**: khoảng 440 bãi thật lấy từ Google Maps quanh 5 cơ sở ĐH FPT. Chưa nối gRPC với BE thật.
+- Dữ liệu BE (`Backend:Mode`, mặc định **`Hybrid`**): **"xe của tôi" lấy thật** từ Vehicle service qua Gateway (`Backend:BaseUrl`, mặc định `http://localhost:5169`, chuyển tiếp JWT của người dùng). Phần BE **chưa có API** thì vẫn là **dữ liệu giả (mock)**: các bãi (khoảng 440 bãi thật lấy từ Google Maps quanh 5 cơ sở ĐH FPT), phí, chính sách, đặt/huỷ chỗ, phiên gửi xe, tài khoản. BE tắt mà người dùng đã đăng nhập hỏi "xe của tôi" → AI báo hệ thống đang gặp sự cố (không bịa xe giả). Không chạy BE thì đặt `Backend__Mode=Mock`.
 
 ## 6. Nối với Backend và Frontend
 
@@ -196,7 +196,8 @@ FE và Gateway chờ tối đa **5 phút**. Mỗi lần gọi model chờ tối 
 | Báo lỗi trên sau **đúng khoảng 5 phút** | Model quá chậm (thường là lần đầu nạp) | Hỏi lại. Lâu dài: chạy trên GPU |
 | Câu trả lời có nhãn "chế độ dự phòng" | Ollama tắt, chưa import model, hoặc model chạy quá 270 giây | `ollama list`; mở lại Ollama |
 | Đã đăng nhập mà Navi vẫn coi là khách | Thiếu `Jwt__SigningKey` hoặc khác `JwtSettings:Secret` của Identity | Đặt lại biến ở mục 5 rồi chạy lại assistant |
-| "Xe của tôi đâu" không thấy xe | Assistant đang dùng BE giả, tài khoản thật không có trong dữ liệu giả | Bình thường ở giai đoạn này |
+| "Xe của tôi đâu" không thấy xe | Phiên gửi xe / vị trí xe vẫn là dữ liệu giả, tài khoản thật không có trong đó | Bình thường ở giai đoạn này |
+| Hỏi "xe của tôi" thì AI báo hệ thống gặp sự cố | `Backend:Mode=Hybrid` nhưng Gateway hoặc Vehicle service không chạy, hoặc JWT hết hạn | Bật Gateway + Vehicle (`dotnet run`), đăng nhập lại; hoặc đặt `Backend__Mode=Mock` |
 | Bấm 🎤 không có gì / báo lỗi micro | Trình duyệt không hỗ trợ, chưa cho quyền micro, hoặc không có internet (STT của Chrome cần mạng) | Dùng Chrome/Edge, cho phép micro |
 | Navi đọc bằng giọng tiếng Anh lạ | Server chưa có giọng đọc, máy không có giọng tiếng Việt | Đặt `AzureSpeech__Key` (Azure Speech gói F0 miễn phí), hoặc cài giọng tiếng Việt cho Windows |
 | `dotnet run` báo file DLL bị khoá | Một bản assistant khác đang chạy | Tắt bản cũ (Ctrl+C) rồi chạy lại |

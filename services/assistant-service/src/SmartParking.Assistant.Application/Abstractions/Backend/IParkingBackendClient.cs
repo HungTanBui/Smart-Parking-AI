@@ -5,8 +5,9 @@ namespace SmartParking.Assistant.Application.Abstractions.Backend;
 /// Per SRS 2.2 / 6.1: the Backend is the ONLY place that makes business decisions (fees, spot checks,
 /// vehicle ownership, creating/cancelling reservations). The assistant only reads data and forwards user-confirmed requests.
 ///
-/// Today: <see cref="Mock.MockParkingBackendClient"/>. Once the Backend publishes its .proto, add a GrpcParkingBackendClient
-/// implementing this interface and switch the DI registration — no tool/orchestrator changes.
+/// Implementations (picked by Backend:Mode in Infrastructure/DependencyInjection.cs – no tool/orchestrator changes):
+/// HybridParkingBackendClient (default: real Backend through the API Gateway where an API exists, mock for the rest) and
+/// MockParkingBackendClient (simulated data only).
 /// Every method taking a userId must be authorised by the Backend (userId comes from the JWT, never from the model).
 /// </summary>
 public interface IParkingBackendClient

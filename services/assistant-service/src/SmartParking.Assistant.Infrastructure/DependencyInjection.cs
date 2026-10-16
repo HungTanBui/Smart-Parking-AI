@@ -1,3 +1,4 @@
+using SmartParking.Assistant.Infrastructure.Backend.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -12,6 +13,7 @@ public static class DependencyInjection
         services.Configure<LocalLlmOptions>(config.GetSection(LocalLlmOptions.SectionName));
         services.Configure<SerpApiOptions>(config.GetSection(SerpApiOptions.SectionName));
         services.Configure<MockDataOptions>(config.GetSection(MockDataOptions.SectionName));
+        services.Configure<BackendOptions>(config.GetSection(BackendOptions.SectionName));
         services.AddMemoryCache();
 
         // ── LLM: OpenAI API (self-hosted Ollama / vLLM / LM Studio) – conversation data never leaves the server ──
@@ -60,8 +62,17 @@ public static class DependencyInjection
         // ── Conversations: in memory (single instance). Several instances → swap in Redis. ──
         services.AddSingleton<IConversationStore, MemoryConversationStore>();
 
-        // ── Backend: mock (simulated data from real places). Once the Backend publishes its .proto → GrpcParkingBackendClient. ──
-        services.AddSingleton<IParkingBackendClient, MockParkingBackendClient>();
+        // ── Backend: Backend:Mode = Hybrid (real API Gateway where the Backend has the API, mock for the rest) | Mock. ──
+        services.AddSingleton<MockParkingBackendClient>();
+        services.AddHttpClient(HybridParkingBackendClient.HttpClientName, (sp, http) =>
+        {
+            var backend = sp.GetRequiredService<IOptions<BackendOptions>>().Value;
+            http.BaseAddress = BaseUri(backend.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(backend.TimeoutSeconds);
+        });
+        services.AddSingleton<IParkingBackendClient>(sp => sp.GetRequiredService<IOptions<BackendOptions>>().Value.IsMock
+            ? sp.GetRequiredService<MockParkingBackendClient>()
+            : ActivatorUtilities.CreateInstance<HybridParkingBackendClient>(sp));
         return services;
     }
 

@@ -44,6 +44,22 @@ public sealed class SerpApiOptions
     public string Country { get; set; } = "vn";
 }
 
+/// <summary>Which Backend the assistant talks to.</summary>
+public sealed class BackendOptions
+{
+    public const string SectionName = "Backend";
+
+    /// <summary>"Hybrid" (default): real Backend through the API Gateway for what it already serves, mock for the rest.
+    /// "Mock": simulated data only (no Backend needed).</summary>
+    public string Mode { get; set; } = "Hybrid";
+
+    /// <summary>API Gateway: http://localhost:5169 (dotnet run) · http://localhost:8080 (Docker).</summary>
+    public string BaseUrl { get; set; } = "http://localhost:5169/";
+    public int TimeoutSeconds { get; set; } = 5;
+
+    public bool IsMock => Mode.Equals("Mock", StringComparison.OrdinalIgnoreCase);
+}
+
 /// <summary>Mock data of MockParkingBackendClient.</summary>
 public sealed class MockDataOptions
 {
