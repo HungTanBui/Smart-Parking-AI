@@ -74,6 +74,21 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             note = Join(note, $"duration_minutes {given} → {said} (from the user's message)");
         }
 
+        // 3b. Day differs from the one the user named ("8 giờ sáng thứ hai tới" → the next day) → that day, keeping the model's time.
+        if (call.Arguments["start_time"] is not null && DayMention.Find(context.UserMessage, context.Now) is { } day
+            && new ToolArguments(call.Arguments).GetDateTime("start_time") is { } start)
+        {
+            var wanted = new DateTimeOffset(day.Date.ToDateTime(TimeOnly.FromTimeSpan(start.TimeOfDay)), start.Offset);
+            if (day.TodayIfNotPast && wanted <= context.Now) wanted = wanted.AddDays(7);
+            if (wanted.Date != start.Date)
+            {
+                var args = call.Arguments.DeepClone().AsObject();
+                args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
+                call = call with { Arguments = args };
+                note = Join(note, $"start_time {start:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (from the user's message)");
+            }
+        }
+
         // 4. lot_id never looked up → the lot the user named. Including get_parking_lots: "bãi 24/24" → lot_id 2424 (eval v5, r072).
         if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && ToolGrounding.LotId(call.Arguments) is { } guessed
             && !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed))

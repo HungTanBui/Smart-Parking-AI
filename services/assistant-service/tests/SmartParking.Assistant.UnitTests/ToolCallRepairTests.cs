@@ -192,6 +192,23 @@ public class ToolCallRepairTests
     }
 
     [Theory]
+    [InlineData("gửi 3 tiếng từ 8 giờ sáng thứ hai tới ở bãi Hoàng Quân 2 hết bao nhiêu", "2026-10-17T08:00", "2026-10-19T08:00")]   // live run 16/10
+    [InlineData("8h sáng thứ hai tới", "2026-10-19T08:00", "2026-10-19T08:00")]   // already right → unchanged
+    [InlineData("thứ sáu 8h", "2026-10-16T08:00", "2026-10-23T08:00")]           // today, but 08:00 has passed → next week
+    [InlineData("thứ sáu 18h", "2026-10-23T18:00", "2026-10-16T18:00")]          // today, still ahead → today
+    [InlineData("ngày 20/10 lúc 8h", "2026-10-20T08:00", "2026-10-20T08:00")]    // numeric date → left to the model
+    public async Task Fixes_the_day_the_model_misread_keeping_its_time(string message, string given, string expected)
+    {
+        var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));   // Friday
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 180, ["start_time"] = given };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            [LlmMessage.User(message)], Context(message, now: now), CancellationToken.None);
+
+        Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+    }
+
+    [Theory]
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, false, 9)]          // eval r098: answered "6 minutes" without calling get_directions
     [InlineData("đi tới bãi 20k/Chiếc bao xa", false, false, null)]      // no GPS → no route possible
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, true, null)]        // the model already called get_directions
@@ -260,13 +277,13 @@ public class ToolCallRepairTests
 
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);
 
-    private static ToolContext Context(string message, GeoPoint? location = null) => new()
+    private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null) => new()
     {
         ConversationId = "test",
         UserId = "user001",
         UserMessage = message,
         Location = location,
-        Now = DateTimeOffset.Now,
+        Now = now ?? DateTimeOffset.Now,
         PendingActionTtl = TimeSpan.FromMinutes(15)
     };
 }
