@@ -23,4 +23,9 @@
     <InternalsVisibleTo Include="SmartParking.Assistant.UnitTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Landmark directory generated from OpenStreetMap by tools/landmarks/build_landmarks.py -->
+    <EmbeddedResource Include="Tools\ParkingLots\Data\Landmarks.json" LogicalName="Landmarks.json" />
+  </ItemGroup>
+
 </Project>

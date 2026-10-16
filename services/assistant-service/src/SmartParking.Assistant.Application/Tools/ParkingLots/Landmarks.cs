@@ -1,9 +1,12 @@
+using System.Text.Json;
+
 namespace SmartParking.Assistant.Application.Tools.ParkingLots;
 
 /// <summary>
 /// Well-known places users name instead of a district ("gần KTX khu B", "gần chợ Bến Thành") → coordinates, so
 /// get_parking_lots can search around them. Offline on purpose: the demo never depends on a geocoding API.
-/// shortcut: hand-made list (coordinates to ~200 m, around the mock-data areas); add a geocoding fallback once the deploy has an API key.
+/// Two sources: the hand-checked list below (wins on a name clash) and Data/Landmarks.json – the 5,000 best-known
+/// places of the 5 cities, generated from OpenStreetMap by tools/landmarks/build_landmarks.py (© OpenStreetMap contributors, ODbL).
 /// </summary>
 public static class Landmarks
 {
@@ -11,7 +14,7 @@ public static class Landmarks
 
     private static Landmark L(string name, double lat, double lng, params string[] aliases) => new(name, new GeoPoint(lat, lng), [name, .. aliases]);
 
-    private static readonly Landmark[] All =
+    private static readonly Landmark[] HandPicked =
     [
         // TP.HCM
         L("KTX khu A ĐHQG-HCM", 10.8782, 106.8062, "ký túc xá khu A", "KTX khu A"),
@@ -19,6 +22,11 @@ public static class Landmarks
         L("Làng Đại học Quốc gia TP.HCM", 10.8700, 106.8030, "làng đại học", "ĐHQG-HCM", "ĐHQG TP.HCM", "đại học quốc gia TP.HCM"),
         L("Trường Đại học FPT TP.HCM", 10.8411, 106.8099, "ĐH FPT TP.HCM", "FPT University HCM"),
         L("Khu Công nghệ cao TP.HCM", 10.8450, 106.7950, "khu công nghệ cao", "khu CNC", "SHTP"),
+        // FPT Software campuses – coordinates from OpenStreetMap (plain buildings there, so the generator ranks them out)
+        L("FPT Software F-Town 1", 10.8510, 106.7980, "F-Town 1", "FTown 1", "F Town 1"),
+        L("FPT Software F-Town 2", 10.8505, 106.7984, "F-Town 2", "FTown 2", "F Town 2"),
+        L("FPT Software F-Town 3", 10.8357, 106.8074, "F-Town 3", "FTown 3", "F Town 3"),
+        L("Khu FPT Software F-Town", 10.8508, 106.7982, "F-Town", "FTown", "FPT Software HCM", "FPT Software Hồ Chí Minh", "FSoft HCM"),
         L("Chợ Bến Thành", 10.7725, 106.6980, "Bến Thành"),
         L("Nhà thờ Đức Bà", 10.7798, 106.6990, "nhà thờ Đức Bà", "Bưu điện Thành phố"),
         L("Phố đi bộ Nguyễn Huệ", 10.7740, 106.7038, "phố đi bộ", "phố đi bộ Nguyễn Huệ"),
@@ -52,8 +60,27 @@ public static class Landmarks
         L("Đại học FPT Quy Nhơn", 13.8039, 109.2191, "ĐH FPT Quy Nhơn"),
     ];
 
+    private sealed record GeneratedFile(GeneratedPlace[] Places);
+    private sealed record GeneratedPlace(string Name, double Lat, double Lng, string[]? Aliases);
+
+    private static IEnumerable<Landmark> LoadGenerated()
+    {
+        using var stream = typeof(Landmarks).Assembly.GetManifestResourceStream("Landmarks.json")
+                           ?? throw new InvalidOperationException("Embedded resource Landmarks.json is missing.");
+        var file = JsonSerializer.Deserialize<GeneratedFile>(stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        return file.Places.Select(p => new Landmark(p.Name, new GeoPoint(p.Lat, p.Lng), [p.Name, .. p.Aliases ?? []]));
+    }
+
+    /// <summary>Every searchable name once: hand-picked first, then the generated places in fame order (ties keep this order).</summary>
     private static readonly (string Alias, Landmark Place)[] Index =
-        All.SelectMany(p => p.Aliases.Select(a => (TextSearch.Abbreviate(TextSearch.Fold(a)), p))).ToArray();
+        HandPicked.Concat(LoadGenerated())
+            .SelectMany(p => p.Aliases.Select(a => (Alias: TextSearch.Abbreviate(TextSearch.Fold(a)), Place: p)))
+            .Where(x => x.Alias.Length > 0)
+            .DistinctBy(x => x.Alias)
+            .ToArray();
+
+    /// <summary>Every place that kept at least one searchable name (hand-picked + generated).</summary>
+    internal static IReadOnlyList<Landmark> All { get; } = Index.Select(x => x.Place).Distinct().ToList();
 
     /// <summary>The landmark the keyword names (longest alias wins: "KTX khu B" over a shorter alias), or null.</summary>
     public static Landmark? Find(string? keyword)

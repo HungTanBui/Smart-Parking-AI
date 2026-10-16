@@ -88,6 +88,23 @@ public class ExtendedToolsTests
     }
 
     [Theory]
+    [InlineData("gần F-Town 1", "FPT Software F-Town 1")]   // hand-picked
+    [InlineData("hồ Hoàn Kiếm", "Hồ Hoàn Kiếm")]              // generated from OpenStreetMap
+    public async Task A_place_from_the_landmark_directory_returns_lots_around_it(string keyword, string landmark)
+    {
+        // Arrange
+        var args = Args($$"""{"area_keyword":"{{keyword}}"}""");
+
+        // Act
+        var data = (await new GetParkingLotsTool(Backend, Opt(true)).InvokeAsync(args, Context(null), CancellationToken.None))
+            .ToModelPayload()["data"]!;
+
+        // Assert
+        Assert.Equal(landmark, data["landmark"]!.GetValue<string>());
+        Assert.All(data["lots"]!.AsArray(), l => Assert.True(l!["distance_km"]!.GetValue<double>() <= 5));
+    }
+
+    [Theory]
     [InlineData("ký túc xá", 12)]   // "Nhà Xe KTX"
     [InlineData("ktx", 12)]
     public async Task Abbreviations_match_the_long_form(string keyword, int lotId)

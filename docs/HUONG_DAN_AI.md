@@ -171,6 +171,7 @@ Lần đầu mở chat, trình duyệt xin quyền **vị trí** (để trả l�
 **Câu hỏi mẫu:**
 - "Bãi nào gần đây còn chỗ trống?"
 - "Bãi gần chợ Bến Thành, rẻ nhất?"
+- "Bãi nào gần F-Town 1 còn chỗ?" (danh bạ khoảng 5.000 địa điểm nổi tiếng, trường học, bệnh viện, TTTM, công ty… ở 5 thành phố; chuỗi cửa hàng phải kèm tên đường, ví dụ "Highlands Coffee Đường Ngô Quyền")
 - "Gửi xe ô tô 3 tiếng ở bãi đó hết bao nhiêu?"
 - "Chỉ đường tới bãi đó"
 - "Xe của tôi đang đỗ ở đâu?" (cần đăng nhập)
