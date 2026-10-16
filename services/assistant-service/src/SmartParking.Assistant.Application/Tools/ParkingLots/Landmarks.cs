@@ -39,6 +39,10 @@ public static class Landmarks
         L("Chợ Bình Tây", 10.7497, 106.6510, "chợ Lớn"),
         L("Sân vận động Thống Nhất", 10.7605, 106.6633, "SVĐ Thống Nhất"),
         L("Công viên Đầm Sen", 10.7676, 106.6375, "Đầm Sen"),
+        // AEON Mall – OSM has them only as bus stops / plain buildings, so the generator misses them. "EON": common typo.
+        L("AEON Mall Tân Phú Celadon", 10.8016, 106.6173, "AEON Mall Tân Phú", "AEON Tân Phú", "AEON Celadon", "EON Mall Tân Phú", "EON Tân Phú"),
+        L("AEON Mall Bình Tân", 10.7437, 106.6130, "AEON Bình Tân", "EON Mall Bình Tân", "EON Bình Tân"),
+        L("AEON Mall Bình Dương", 10.9325, 106.7114, "AEON Bình Dương", "AEON Canary", "EON Mall Bình Dương"),
         // Hà Nội
         L("Hồ Hoàn Kiếm", 21.0288, 105.8525, "Hồ Gươm", "hồ Hoàn Kiếm"),
         L("Lăng Chủ tịch Hồ Chí Minh", 21.0368, 105.8346, "Lăng Bác", "quảng trường Ba Đình"),
@@ -46,11 +50,14 @@ public static class Landmarks
         L("Bệnh viện Bạch Mai", 21.0013, 105.8410, "Bạch Mai", "BV Bạch Mai"),
         L("Sân bay Nội Bài", 21.2187, 105.8042, "Nội Bài"),
         L("Trường Đại học FPT Hà Nội", 21.0124, 105.5253, "ĐH FPT Hòa Lạc", "ĐH FPT Hà Nội"),
+        L("AEON Mall Long Biên", 21.0272, 105.8995, "AEON Long Biên", "EON Mall Long Biên", "EON Long Biên"),
+        L("AEON Mall Hà Đông", 20.9895, 105.7506, "AEON Hà Đông", "EON Mall Hà Đông", "EON Hà Đông"),
         // Đà Nẵng
         L("Cầu Rồng", 16.0612, 108.2272),
         L("Chợ Hàn", 16.0681, 108.2244),
         L("Biển Mỹ Khê", 16.0610, 108.2470, "Mỹ Khê"),
         L("Sân bay Đà Nẵng", 16.0439, 108.1994),
+        L("AEON Mall Đà Nẵng", 16.0666, 108.2042, "AEON Đà Nẵng", "EON Mall Đà Nẵng"),
         L("Đại học FPT Đà Nẵng", 15.9689, 108.2609, "ĐH FPT Đà Nẵng", "FPT City"),
         // Cần Thơ
         L("Bến Ninh Kiều", 10.0337, 105.7878),

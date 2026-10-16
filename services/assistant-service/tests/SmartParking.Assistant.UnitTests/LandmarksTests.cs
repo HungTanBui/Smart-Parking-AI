@@ -47,6 +47,8 @@ public class LandmarksTests
     [InlineData("Landmark 81", "Landmark 81")]
     [InlineData("bệnh viện Chợ Rẫy", "Bệnh viện Chợ Rẫy")]
     [InlineData("BV Chợ Rẫy", "Bệnh viện Chợ Rẫy")]
+    [InlineData("bãi gửi xe gần EON Mall Tân Phú", "AEON Mall Tân Phú Celadon")]
+    [InlineData("aeon bình tân", "AEON Mall Bình Tân")]
     public void Hand_picked_places_resolve_and_win_over_generated_ones(string keyword, string expected)
     {
         // Arrange

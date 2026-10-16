@@ -90,8 +90,10 @@ public sealed class ToolArguments(JsonObject? raw)
 /// <summary>Button/action for the frontend to render (directions, contact staff...). URLs come from the server, never the model.</summary>
 public sealed record AssistantAction(string Type, string Label, string? Url = null, int? LotId = null)
 {
+    public const string NavigateLabelPrefix = "Chỉ đường đến ";
+
     public static AssistantAction Navigate(ParkingLotInfo lot) =>
-        new("navigate", $"Chỉ đường đến {lot.Name}", GoogleMaps.DirectionsUrl(lot.Latitude, lot.Longitude), lot.Id);
+        new("navigate", NavigateLabelPrefix + lot.Name, GoogleMaps.DirectionsUrl(lot.Latitude, lot.Longitude), lot.Id);
 
     /// <summary>The frontend OPENS Google Maps itself (after reading the reply). Produced only when the user orders navigation.</summary>
     public static AssistantAction StartNavigation(ParkingLotInfo lot, string travelMode) =>

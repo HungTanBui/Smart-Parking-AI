@@ -104,6 +104,34 @@ public class ExtendedToolsTests
         Assert.All(data["lots"]!.AsArray(), l => Assert.True(l!["distance_km"]!.GetValue<double>() <= 5));
     }
 
+    [Fact]
+    public async Task A_place_a_lot_is_named_after_still_searches_around_the_place_not_the_users_gps()
+    {
+        // Arrange: "Bãi giữ xe gần BV Chợ Rẫy" exists, and the user is in Hà Nội
+        var args = Args("""{"area_keyword":"bệnh viện Chợ Rẫy"}""");
+
+        // Act
+        var result = await new GetParkingLotsTool(Backend, Opt(true)).InvokeAsync(args, Context(new GeoPoint(21.0288, 105.8525)), CancellationToken.None);
+        var data = result.ToModelPayload()["data"]!;
+
+        // Assert
+        Assert.Equal("Bệnh viện Chợ Rẫy", data["landmark"]!.GetValue<string>());
+        var lots = data["lots"]!.AsArray();
+        Assert.True(lots.Count > 1);
+        Assert.All(lots, l => Assert.True(l!["distance_km"]!.GetValue<double>() <= 5));
+        Assert.Equal(lots.Count, result.Actions.Count);   // one "Chỉ đường" button per lot listed, motorbike-only lots included
+    }
+
+    [Fact]
+    public async Task A_district_that_is_also_a_landmark_stays_an_area_search()
+    {
+        var data = (await new GetParkingLotsTool(Backend, Opt(true)).InvokeAsync(
+            Args("""{"area_keyword":"Thủ Đức"}"""), Context(null), CancellationToken.None)).ToModelPayload()["data"]!;
+
+        Assert.Null(data["landmark"]);
+        Assert.All(data["lots"]!.AsArray(), l => Assert.Contains("Thủ Đức", l!["area"]!.GetValue<string>()));
+    }
+
     [Theory]
     [InlineData("ký túc xá", 12)]   // "Nhà Xe KTX"
     [InlineData("ktx", 12)]

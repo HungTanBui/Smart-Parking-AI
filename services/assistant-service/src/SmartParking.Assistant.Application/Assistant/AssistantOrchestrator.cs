@@ -177,6 +177,7 @@ public sealed class AssistantOrchestrator
                 conversation.AddPendingAction(pending, context.Now);
 
             result.Reply = reply;
+            if (!replyIsSynthetic) result.KeepNavigateButtonsNamedIn(reply);
             result.ElapsedMs = stopwatch.ElapsedMilliseconds;
 
             _logger.LogInformation(

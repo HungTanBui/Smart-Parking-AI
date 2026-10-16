@@ -113,7 +113,7 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
                 : null
         };
 
-        var actions = matches.Where(n => n.Lot.IsBookableForCars).Select(n => AssistantAction.Navigate(n.Lot)).ToList();
+        var actions = matches.Select(n => AssistantAction.Navigate(n.Lot)).ToList();
         return ToolResult.Ok(data, actions);
     }
 }
@@ -147,10 +147,15 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
-        // With GPS → REAL distances; without → leave them out and tell the model so (stops it inventing "X km away").
+        var keyword = args.GetString("area_keyword");
+        // Users ask about places they are not at: distances run from the place they named, GPS only when they named none.
+        var place = keyword is null ? null : Landmarks.Find(keyword);
+        var origin = place?.Point ?? context.Location;
         double? Distance(ParkingLotInfo l) =>
-            context.Location is { } me ? GeoMath.DistanceKm(me.Latitude, me.Longitude, l.Latitude, l.Longitude) : null;
-        var distanceNote = context.Location is null ? "Không có vị trí người dùng nên KHÔNG có khoảng cách – không được nêu khoảng cách." : null;
+            origin is { } o ? GeoMath.DistanceKm(o.Latitude, o.Longitude, l.Latitude, l.Longitude) : null;
+        var distanceNote = place is not null
+            ? $"distance_km tính từ {place.Name}, KHÔNG phải từ vị trí người dùng – nói rõ \"cách {place.Name} … km\"."
+            : context.Location is null ? "Không có vị trí người dùng nên KHÔNG có khoảng cách – không được nêu khoảng cách." : null;
 
         if (args.GetInt("lot_id") is { } lotId)
         {
@@ -158,21 +163,29 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
             return lot is null
                 ? ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.")
                 : ToolResult.Ok(new { lots = new[] { LotView.From(lot, Distance(lot)).WithDetails(lot) }, distance_note = distanceNote },
-                    lot.IsBookableForCars ? [AssistantAction.Navigate(lot)] : []);
+                    [AssistantAction.Navigate(lot)]);
         }
 
         var lots = await backend.GetParkingLotsAsync(ct);
-        var keyword = args.GetString("area_keyword");
         IEnumerable<ParkingLotInfo> query = lots;
 
         if (keyword is not null)
         {
             // "ký túc xá" ↔ "KTX": compare both sides in abbreviated form.
             var folded = TextSearch.Abbreviate(TextSearch.Fold(keyword));
+            string Key(string? text) => TextSearch.Abbreviate(TextSearch.Fold(text));
+
+            // "gần bệnh viện Chợ Rẫy" = lots around that place, not just the one lot whose name says so.
+            // Kept as a lot/area search when it names a district/city ("Thủ Đức" is also a landmark) or a whole lot name.
+            if (place is not null
+                && !lots.Any(l => TextSearch.ContainsTerm(Key(l.Area), folded))
+                && !lots.Any(l => TextSearch.ContainsTerm(folded, Key(l.Name))))
+                return await NearLandmarkAsync(place, args, ct);
+
             var matched = lots.Where(l => TextSearch.ContainsTerm(TextSearch.Abbreviate(TextSearch.Fold($"{l.Name} {l.Address} {l.Area}")), folded)).ToList();
             if (matched.Count == 0)   // "bãi ô tô 24/24" → "Bãi giữ xe ô tô 24/24": match by distinctive words
                 matched = lots.Where(l => LotNameMatcher.MatchesKeyword(l, keyword)).ToList();
-            if (matched.Count == 0 && Landmarks.Find(keyword) is { } place)   // "gần KTX khu B": a place, not a lot → lots around it
+            if (matched.Count == 0 && place is not null)   // a district/city-named landmark no lot area mentions
                 return await NearLandmarkAsync(place, args, ct);
             if (matched.Count == 0)
             {
@@ -206,7 +219,7 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
                 distance_note = distanceNote,
                 note = result.Count > MaxResults ? "Danh sách dài – nếu cần, hỏi người dùng khu vực cụ thể hơn." : null
             },
-            shown.Where(l => l.IsBookableForCars).Take(5).Select(AssistantAction.Navigate).ToList());
+            shown.Select(AssistantAction.Navigate).ToList());
     }
 
     private async Task<ToolResult> NearLandmarkAsync(Landmarks.Landmark place, ToolArguments args, CancellationToken ct)
@@ -225,7 +238,7 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
                 distance_note = $"distance_km tính từ {place.Name}, KHÔNG phải từ vị trí người dùng – nói rõ \"cách {place.Name} … km\".",
                 note = nearby.Count == 0 ? $"Không có bãi nào trong bán kính {radius} km quanh {place.Name}." : null
             },
-            shown.Where(n => n.Lot.IsBookableForCars).Take(5).Select(n => AssistantAction.Navigate(n.Lot)).ToList());
+            shown.Select(n => AssistantAction.Navigate(n.Lot)).ToList());
     }
 }
 

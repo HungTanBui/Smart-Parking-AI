@@ -37,6 +37,18 @@ public sealed class AssistantTurnResult
         if (result.PendingAction is not null) PendingActions.Add(result.PendingAction);
         if (result.Escalation is not null) Escalation = result.Escalation;
     }
+
+    /// <summary>
+    /// The model often lists fewer lots than the tool returned: keep only the "navigate" buttons of lots the reply names,
+    /// so buttons match the text. A reply that names none (e.g. a short voice reply) keeps them all.
+    /// </summary>
+    internal void KeepNavigateButtonsNamedIn(string reply)
+    {
+        var text = TextSearch.Fold(reply);
+        bool Unnamed(AssistantAction a) => a.Type == "navigate" &&
+            !TextSearch.ContainsTerm(text, TextSearch.Fold(a.Label[AssistantAction.NavigateLabelPrefix.Length..]));
+        if (Actions.Any(a => a.Type == "navigate" && !Unnamed(a))) Actions.RemoveAll(Unnamed);
+    }
 }
 
 public enum ActionResolutionStatus { Completed, Rejected, Failed, NotFound, Expired, Unauthorized }
