@@ -40,7 +40,8 @@ public sealed class ToolRegistry
         catch (Exception ex)
         {
             _logger.LogError(ex, "Tool {Tool} failed (conversation {ConversationId})", call.Name, context.ConversationId);
-            return ToolResult.Error("BACKEND_ERROR", "Hệ thống đang gặp sự cố khi lấy dữ liệu. Hãy xin lỗi người dùng và đề nghị thử lại sau.");
+            // Worded for the user: the fine-tuned model repeats tool error messages verbatim
+            return ToolResult.Error("BACKEND_ERROR", "Hệ thống đang gặp sự cố khi lấy dữ liệu, bạn vui lòng thử lại sau ít phút nhé.");
         }
     }
 
