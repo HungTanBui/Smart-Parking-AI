@@ -6,7 +6,7 @@ namespace SmartParking.Assistant.Domain.ValueObjects;
 
 public static class GeoMath
 {
-    /// <summary>Khoảng cách đường chim bay (Haversine), km.</summary>
+    /// <summary>Great-circle (Haversine) distance, km.</summary>
     public static double DistanceKm(double lat1, double lon1, double lat2, double lon2)
     {
         static double Rad(double deg) => deg * Math.PI / 180.0;

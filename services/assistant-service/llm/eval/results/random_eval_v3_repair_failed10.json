@@ -1,0 +1,131 @@
+{
+ "Local": {
+  "summary": {
+   "passed": 7,
+   "total": 10,
+   "accuracy": 70.0,
+   "latency_p50_ms": 53117,
+   "latency_p95_ms": 127871
+  },
+  "cases": [
+   {
+    "id": "r004-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 57186,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi đỗ Landmark 81 cho xe 51F-654.32, từ 15:00 10/10/2026 đến 20:00 10/10/2026, phí ước tính 100.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác nhận."
+   },
+   {
+    "id": "r016-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 55115,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi giữ xe ô tô Tân Hòa 2 cho xe 51K-123.45, từ 17:00 10/10/2026 đến 19:00 10/10/2026, phí ước tính 30.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác"
+   },
+   {
+    "id": "r021-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 54457,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi Giữ Xe An Khang cho xe 51F-654.32, từ 10:00 10/10/2026 đến 12:00 10/10/2026, phí ước tính 30.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác nhận."
+   },
+   {
+    "id": "r024-reserve",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 35879,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình chưa làm được vì bãi đỗ Saigon Centre hiện đã đầy. Bạn có muốn mình tìm bãi khác còn chỗ gần đó không?"
+   },
+   {
+    "id": "r049-reserve",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 25735,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Rất tiếc, xe 30A-678.90 đã có đặt chỗ trùng khung giờ này. Bạn có thể xem lại các đặt chỗ hiện có của mình."
+   },
+   {
+    "id": "r058-fee",
+    "ok": true,
+    "problems": [],
+    "ms": 47963,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Gửi **3 giờ** tại **Bãi gửi xe 20k/Chiếc** ước tính **55.000đ** (khách vãng lai):\n- Miễn phí 15 phút đầu (áp dụng 1 lần/ngày nếu hôm nay chưa dùng)\n- 11 block 15 phút × 5.000đ = 55.000đ (giá 20.000đ/giờ)\n\n_Đây là ước tính; phí chính thức do hệ thống tính theo giờ vào/ra thực tế (có thể áp dụng giá g"
+   },
+   {
+    "id": "r066-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 80793,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi Giữ Xe An Khang cho xe 51K-123.45, từ 09:00 10/10/2026 đến 10:30 10/10/2026, phí ước tính 22.500đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác nhận."
+   },
+   {
+    "id": "r069-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 51777,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Mình đã soạn bản nháp: Đặt chỗ tại Bãi đỗ Landmark 81 cho xe 51F-654.32, từ 08:00 10/10/2026 đến 13:00 10/10/2026, phí ước tính 100.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán. Bạn bấm Xác nhận trên màn hình để đặt nhé."
+   },
+   {
+    "id": "r074-fee",
+    "ok": false,
+    "problems": [
+     "estimate_parking_fee.lot_id: mong đợi 10, nhận 2424"
+    ],
+    "ms": 47695,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Bạn muốn chọn bãi nào trong các bãi trùng tên này: Bãi giữ xe ô tô 24/24 (458 Hoàng Hữu Nam, Long Bình, TP. Thủ Đức, TP.HCM); Bãi Giữ Xe Ô Tô & Xe Gắn Máy 24/24 (825 Trần Xuân Soạn, Tân Hưng, Hồ Chí Minh, Việt Nam); Bãi Gửi Xe 24/24 (36A Đinh Bộ Lĩnh, Bình Thạnh, Hồ Chí Minh, Việt Nam)?"
+   },
+   {
+    "id": "r084-directions",
+    "ok": true,
+    "problems": [],
+    "ms": 127871,
+    "models": [
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3",
+     "local:smartparking-qwen-v3"
+    ],
+    "reply": "Đi ô tô tới Bãi giữ xe ô tô 24/24 mất khoảng 9 phút, quãng đường 4,4 km, đi qua Đ. vành đai phía đông và Hoàng Hữu Nam. Tuyến đường nhanh nhất, giao thông bình thường. Nếu muốn đi ngay, bạn nói 'dẫn đường' nhé."
+   }
+  ]
+ }
+}

@@ -6,16 +6,24 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
-// Composition root: nơi DUY NHẤT ghép Application với Infrastructure.
+// Composition root: the ONLY place that wires Application to Infrastructure.
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+
+// user-secrets load only in Development by default; a Demo run on a dev machine (dotnet run --launch-profile demo) needs the runner's keys too.
+// Docker has no user-secrets → environment variables, as in Production.
+if (builder.Environment.IsDemo())
+{
+    config.AddUserSecrets<Program>(optional: true);
+    config.AddEnvironmentVariables().AddCommandLine(args);   // keep the standard precedence: env vars/args override user-secrets
+}
 
 builder.Services.Configure<AuthOptions>(config.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(config.GetSection(RateLimitOptions.SectionName));
 
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
-    o.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;   // giữ tiếng Việt dễ đọc
+    o.SerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;   // keep Vietnamese readable
     o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
 });
 
@@ -26,17 +34,18 @@ builder.Services.AddSwaggerGen(c =>
     {
         Title = "Smart Parking AI Assistant API",
         Version = "v1",
-        Description = "Trợ lý hội thoại & giọng nói: tìm/gợi ý bãi, chỉ đường, hỏi đáp chính sách, soạn bản nháp đặt/huỷ chỗ. " +
-                      "Frontend → Assistant (LLM function calling: model tự host hoặc Gemini) → Backend → Assistant → Frontend."
+        Description = "Conversational & voice assistant: find/suggest lots, directions, policy Q&A, reservation/cancellation drafts. " +
+                      "Frontend → Assistant (LLM function calling: self-hosted model) → Backend → Assistant → Frontend."
     });
 });
 
-// ── Auth: JWT RS256 do Backend cấp (SRS 4.3). Endpoint chat cho phép khách vãng lai. ──
+// ── Auth: JWT issued by the Identity service (SRS 4.3): RS256 (public key) or HS256 (shared key – what the Backend does today).
+//    The chat endpoint allows guests. ──
 var jwt = config.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(o =>
     {
-        o.MapInboundClaims = false;   // giữ nguyên claim "sub"
+        o.MapInboundClaims = false;   // keep the "sub" claim as is
         o.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = !string.IsNullOrWhiteSpace(jwt.Issuer),
@@ -45,19 +54,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = jwt.Audience,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
-            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-            IssuerSigningKey = CreateRsaKey(jwt.PublicKeyPem)
+            ValidAlgorithms = [string.IsNullOrWhiteSpace(jwt.PublicKeyPem) ? SecurityAlgorithms.HmacSha256 : SecurityAlgorithms.RsaSha256],
+            IssuerSigningKey = CreateSigningKey(jwt),
+            ClockSkew = TimeSpan.FromSeconds(30)
         };
     });
 builder.Services.AddAuthorization();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+builder.Services.AddSingleton<IUserAccessToken, HttpUserAccessToken>();
 
 // ── CORS cho web React ──────────────────────────────────────────
 var allowedOrigins = config.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddPolicy("frontend", p => p.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
 
-// ── Rate limit (SRS 4.3): 100 req/phút/user, 10 req/phút/IP chưa đăng nhập ──
+// ── Rate limit (SRS 4.3): 100 req/min per user, 10 req/min per anonymous IP ──
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -84,26 +95,23 @@ builder.Services.AddRateLimiter(o =>
     });
 });
 
-// ── Các layer ───────────────────────────────────────────────────
+// ── Layers ──────────────────────────────────────────────────────
 builder.Services.AddApplication(config);
 builder.Services.AddInfrastructure(config);
+builder.Services.AddHostedService<LlmWarmupHostedService>();
 
 var app = builder.Build();
 
 var llmChain = app.Services.GetRequiredService<IOptions<LlmOptions>>().Value.EffectiveProviders;
 var localLlm = app.Services.GetRequiredService<IOptions<LocalLlmOptions>>().Value;
-app.Logger.LogInformation("LLM providers (theo thứ tự ưu tiên): {Providers}; model tự host: {Model} @ {BaseUrl}",
+app.Logger.LogInformation("LLM providers (in priority order): {Providers}; self-hosted model: {Model} @ {BaseUrl}",
     string.Join(" → ", llmChain), localLlm.Model, localLlm.BaseUrl);
-if (llmChain.Contains("Gemini", StringComparer.OrdinalIgnoreCase)
-    && string.IsNullOrWhiteSpace(app.Services.GetRequiredService<IOptions<GeminiOptions>>().Value.ApiKey))
-    app.Logger.LogWarning("Llm:Providers có Gemini nhưng Gemini:ApiKey chưa được cấu hình → provider này bị bỏ qua. " +
-                          "Chạy: dotnet user-secrets set \"Gemini:ApiKey\" \"<key>\"");
-if (string.IsNullOrWhiteSpace(jwt.PublicKeyPem))
-    app.Logger.LogWarning("Jwt:PublicKeyPem chưa được cấu hình → mọi request được coi là khách vãng lai (trừ header dev ở Development).");
+if (string.IsNullOrWhiteSpace(jwt.PublicKeyPem) && string.IsNullOrWhiteSpace(jwt.SigningKey))
+    app.Logger.LogWarning("Neither Jwt:PublicKeyPem nor Jwt:SigningKey is configured → every request is treated as a guest (except the dev header in Development/Demo).");
 
 app.UseApiExceptionHandler();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.AllowsTestTools())
 {
     app.UseSwagger();
     app.UseSwaggerUI(c =>
@@ -122,18 +130,20 @@ app.UseRateLimiter();
 app.MapAssistantEndpoints();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).WithTags("Health");
 
+// Assistant test page (chat + voice + mock lot map) – Development and the Demo deployment. No static files in production.
+if (app.Environment.AllowsTestTools())
+{
+    app.MapDemoEndpoints();
+    if (app.Environment.IsDemo())
+        app.Logger.LogInformation("Demo environment: test page at /demo (mock Backend, sample users selectable).");
+}
+
 if (app.Environment.IsDevelopment())
 {
-    // Trang test giọng nói (STT/TTS) – cùng origin với API nên không vướng CORS. Không bật static files cho production.
-    app.MapGet("/dev/voice-test", async (IWebHostEnvironment env) =>
-            Results.Content(await File.ReadAllTextAsync(Path.Combine(env.WebRootPath, "dev", "voice-test.html")),
-                "text/html; charset=utf-8"))
-        .ExcludeFromDescription();
-
-    // Cấp system prompt / schema tool / kết quả tool thật cho bộ sinh dữ liệu fine-tune.
+    // Serve the system prompt / tool schemas / real tool results to the fine-tune data generator.
     app.MapDevLlmEndpoints();
 
-    // Xem toàn bộ bãi mock đang dùng (gồm phần sinh ngẫu nhiên) – tiện đối chiếu khi test trợ lý.
+    // Inspect every mock lot in use (including generated ones) – handy when testing the assistant.
     app.MapGet("/dev/mock-lots", async (IParkingBackendClient backend, CancellationToken ct) =>
             Results.Ok((await backend.GetParkingLotsAsync(ct)).Select(l => new
             {
@@ -143,16 +153,22 @@ if (app.Environment.IsDevelopment())
             })))
         .ExcludeFromDescription();
 }
-app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
+app.MapGet("/", (IHostEnvironment env) => Results.Redirect(env.IsDemo() ? "/demo" : "/swagger")).ExcludeFromDescription();
 
 app.Run();
 
-static SecurityKey? CreateRsaKey(string pem)
+static SecurityKey? CreateSigningKey(JwtOptions jwt)
 {
-    if (string.IsNullOrWhiteSpace(pem)) return null;
-    var rsa = RSA.Create();
-    rsa.ImportFromPem(pem);
-    return new RsaSecurityKey(rsa);
+    if (!string.IsNullOrWhiteSpace(jwt.PublicKeyPem))
+    {
+        var rsa = RSA.Create();
+        rsa.ImportFromPem(jwt.PublicKeyPem);
+        return new RsaSecurityKey(rsa);
+    }
+    if (string.IsNullOrWhiteSpace(jwt.SigningKey)) return null;
+    var bytes = System.Text.Encoding.UTF8.GetBytes(jwt.SigningKey);
+    if (bytes.Length < 32) throw new InvalidOperationException("Jwt:SigningKey must be at least 32 bytes (HS256).");
+    return new SymmetricSecurityKey(bytes);
 }
 
 /// <summary>Cho WebApplicationFactory trong IntegrationTests.</summary>

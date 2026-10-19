@@ -1,4 +1,4 @@
-// Composition root: Api được nhìn mọi layer, nhưng endpoint chỉ dùng interface của Application.
+// Composition root: the Api sees every layer, but endpoints only use Application interfaces.
 global using SmartParking.Assistant.Domain.Enums;
 global using SmartParking.Assistant.Domain.ValueObjects;
 global using SmartParking.Assistant.Application.Abstractions;
@@ -29,5 +29,6 @@ global using SmartParking.Assistant.Api.Auth;
 global using SmartParking.Assistant.Api.Configuration;
 global using SmartParking.Assistant.Api.Contracts;
 global using SmartParking.Assistant.Api.Endpoints;
+global using SmartParking.Assistant.Api.Hosting;
 global using SmartParking.Assistant.Api.Middlewares;
 global using SmartParking.Assistant.Application;

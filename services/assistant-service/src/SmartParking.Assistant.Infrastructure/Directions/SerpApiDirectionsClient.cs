@@ -7,10 +7,10 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Infrastructure.Directions;
 
 /// <summary>
-/// Chỉ đường thời gian thực qua SerpApi (engine google_maps_directions).
-/// SerpApi chỉ nhận api_key qua query string → client này đã tắt log URL của HttpClient (xem Program.cs)
-/// và không bao giờ đưa URL vào log/exception.
-/// Riêng tư: toạ độ người dùng chỉ gửi ra bên thứ ba khi người dùng thực sự hỏi đường.
+/// Real-time directions via SerpApi (google_maps_directions engine).
+/// SerpApi only takes api_key in the query string → this client has HttpClient URL logging turned off (see Program.cs)
+/// and never puts the URL in a log/exception.
+/// Privacy: the user's coordinates go to a third party only when the user actually asks for directions.
 /// </summary>
 public sealed partial class SerpApiDirectionsClient(
     HttpClient http,
@@ -26,9 +26,9 @@ public sealed partial class SerpApiDirectionsClient(
 
     public async Task<DirectionsResult> GetDirectionsAsync(GeoPoint origin, GeoPoint destination, TravelMode mode, CancellationToken ct)
     {
-        if (!IsConfigured) throw new DirectionsUnavailableException("SerpApi:ApiKey chưa được cấu hình.");
+        if (!IsConfigured) throw new DirectionsUnavailableException("SerpApi:ApiKey is not configured.");
 
-        // Làm tròn ~100m cho khoá cache: người dùng đứng yên/di chuyển ít vẫn dùng lại kết quả.
+        // Round to ~100m for the cache key: a user standing still/moving a little reuses the result.
         var cacheKey = string.Create(CultureInfo.InvariantCulture,
             $"dir:{origin.Latitude:0.000},{origin.Longitude:0.000}:{destination.Latitude:0.00000},{destination.Longitude:0.00000}:{mode}");
         if (cache.TryGetValue(cacheKey, out DirectionsResult? cached) && cached is not null)
@@ -58,31 +58,31 @@ public sealed partial class SerpApiDirectionsClient(
         {
             using var response = await http.GetAsync(url, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
-            root = JsonNode.Parse(body) as JsonObject ?? throw new DirectionsUnavailableException("Response SerpApi không hợp lệ.");
+            root = JsonNode.Parse(body) as JsonObject ?? throw new DirectionsUnavailableException("Invalid SerpApi response.");
 
             if (!response.IsSuccessStatusCode || root["error"] is not null)
             {
                 var error = root["error"]?.GetValue<string>() ?? $"HTTP {(int)response.StatusCode}";
-                logger.LogWarning("SerpApi directions lỗi: {Error}", error);
-                throw new DirectionsUnavailableException($"Dịch vụ chỉ đường báo lỗi: {error}");
+                logger.LogWarning("SerpApi directions error: {Error}", error);
+                throw new DirectionsUnavailableException($"The directions service returned an error: {error}");
             }
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new DirectionsUnavailableException("Dịch vụ chỉ đường phản hồi quá chậm.", ex);
+            throw new DirectionsUnavailableException("The directions service responded too slowly.", ex);
         }
         catch (HttpRequestException ex)
         {
-            throw new DirectionsUnavailableException("Không kết nối được dịch vụ chỉ đường.", ex);
+            throw new DirectionsUnavailableException("Could not reach the directions service.", ex);
         }
         catch (System.Text.Json.JsonException ex)
         {
-            throw new DirectionsUnavailableException("Response SerpApi không đọc được.", ex);
+            throw new DirectionsUnavailableException("Could not read the SerpApi response.", ex);
         }
 
         var result = Parse(root);
         if (result.Routes.Count == 0)
-            throw new DirectionsUnavailableException("Không tìm được tuyến đường phù hợp.");
+            throw new DirectionsUnavailableException("No suitable route found.");
 
         cache.Set(cacheKey, result, TimeSpan.FromMinutes(_options.CacheMinutes));
         return result;
@@ -136,7 +136,7 @@ public sealed partial class SerpApiDirectionsClient(
     private static int Int(JsonNode? node) =>
         node is JsonValue v && v.TryGetValue<double>(out var d) ? (int)Math.Round(d) : 0;
 
-    /// <summary>SerpApi trả chuỗi có khoảng trắng kép ("Rẽ  phải  tại  ...").</summary>
+    /// <summary>SerpApi returns strings with double spaces ("Rẽ  phải  tại  ...").</summary>
     private static string Clean(string text) => MultiSpace().Replace(text, " ").Trim();
 
     [GeneratedRegex(@"\s+")]

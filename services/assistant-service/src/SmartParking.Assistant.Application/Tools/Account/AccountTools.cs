@@ -61,13 +61,84 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
                 plate_number = s.PlateNumber,
                 lot_name = s.LotName,
                 floor = s.Floor,
-                slot_code = s.SlotCode,
+                slot_code = s.Camera?.SlotCode ?? s.SlotCode,          // where the camera sees the car is where it is
+                assigned_slot_code = s.Camera is { } c && c.SlotCode != s.SlotCode ? s.SlotCode : null,
+                located_by = s.Camera is { } seen ? $"camera AI lúc {seen.ObservedAt:HH:mm}" : "ghi nhận lúc vào bãi",
+                spot_warning = SpotWarning(s),
                 check_in_time = VietnamTime.Format(s.CheckInTime),
                 parked_minutes = (int)(context.Now - s.CheckInTime).TotalMinutes,
                 estimated_fee_so_far = Money.Format(s.EstimatedFee)
             }).ToList(),
             note = matched.Count == 0 ? "Không có xe nào của người dùng đang trong bãi." : null
         }, actions);
+    }
+
+    /// <summary>A sentence the user can read (the model often reads it verbatim). Unverified is for staff – not shown to customers.</summary>
+    internal static string? SpotWarning(ParkingSessionInfo s) => s.Camera switch
+    {
+        { Status: "WrongVehicle" or "Unexpected" } c =>
+            $"Camera thấy xe đang đỗ ở ô {c.SlotCode}, đây là ô dành cho khách khác đặt trước, không phải ô của bạn ({s.SlotCode}). " +
+            "Bạn vui lòng dời xe về đúng ô; cảnh báo chỉ thành vi phạm sau khi nhân viên xác nhận.",
+        { Status: "WrongType" } c =>
+            $"Camera thấy xe đang đỗ ở ô {c.SlotCode}, ô này không dành cho loại xe của bạn. Bạn vui lòng dời xe về ô {s.SlotCode}.",
+        _ => null
+    };
+}
+
+public sealed class GetMyAccountTool(IParkingBackendClient backend, IOptions<AssistantOptions> options) : AssistantTool
+{
+    private const int MaxReceipts = 5;
+
+    public override string Name => "get_my_account";
+    public override string Description =>
+        "Tài khoản của người dùng: vé tháng (còn hạn đến ngày nào, bãi nào, xe nào), khoản phí chưa thanh toán và tài khoản có đang " +
+        "bị khoá đặt chỗ vì còn nợ không, hoá đơn đã thanh toán gần đây. Dùng cho 'vé tháng của tôi', 'tôi còn nợ không', " +
+        "'sao tôi không đặt chỗ được', 'hoá đơn tháng này'.";
+    public override bool RequiresAuthentication => true;
+    public override bool IsEnabled => options.Value.ExtendedTools;
+
+    public override JsonObject? Parameters { get; } = ObjectOf(
+        Optional("section", Text("Phần cần xem; bỏ trống = tất cả.", "subscriptions", "payments", "receipts")));
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        var account = await backend.GetAccountAsync(context.RequireUserId(), ct);
+        var section = args.GetString("section");
+        bool Show(string name) => section is null || section == name;
+
+        return ToolResult.Ok(new
+        {
+            subscriptions = Show("subscriptions")
+                ? account.Subscriptions.Select(s => new
+                {
+                    lot_name = s.LotName,
+                    type = s.Type == "random" ? "chỗ ngẫu nhiên" : "chỗ cố định 24/7",
+                    plate_number = s.PlateNumber,
+                    slot_code = s.SlotCode,
+                    valid_until = VietnamTime.Format(s.ValidUntil),
+                    days_left = Math.Max(0, (int)Math.Ceiling((s.ValidUntil - context.Now).TotalDays)),
+                    status = s.ValidUntil > context.Now ? "còn hạn" : "hết hạn"
+                }).ToList()
+                : null,
+            outstanding_payments = Show("payments")
+                ? account.OutstandingPayments.Select(p => new
+                {
+                    amount = Money.Format(p.Amount), reason = p.Reason, created_at = VietnamTime.Format(p.CreatedAt)
+                }).ToList()
+                : null,
+            total_outstanding = Show("payments") ? Money.Format(account.OutstandingPayments.Sum(p => p.Amount)) : null,
+            booking_locked = Show("payments") ? account.BookingLocked : (bool?)null,
+            recent_receipts = Show("receipts")
+                ? account.Receipts.OrderByDescending(r => r.PaidAt).Take(MaxReceipts).Select(r => new
+                {
+                    lot_name = r.LotName, amount = Money.Format(r.Amount), payment_method = r.PaymentMethod,
+                    paid_at = VietnamTime.Format(r.PaidAt), description = r.Description
+                }).ToList()
+                : null,
+            note = account.BookingLocked && Show("payments")
+                ? "Tài khoản đang bị khoá đặt chỗ cho tới khi thanh toán hết khoản nợ (thanh toán trong ứng dụng)."
+                : null
+        });
     }
 }
 

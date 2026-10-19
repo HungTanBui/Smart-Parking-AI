@@ -4,13 +4,13 @@ using static SmartParking.Assistant.Application.Tools.JsonSchema;
 
 namespace SmartParking.Assistant.Application.Tools.ParkingLots;
 
-/// <summary>Dạng dữ liệu bãi đỗ gửi cho model: đã format tiền, không có toạ độ (model không cần và không được bịa).</summary>
+/// <summary>Lot data as sent to the model: money already formatted, no coordinates (the model doesn't need them and must not make them up).</summary>
 internal sealed record LotView(
     int LotId,
     string Name,
     string Address,
     double? DistanceKm,
-    int AvailableSpots,
+    int? AvailableSpots,
     int TotalCapacity,
     bool IsFull,
     bool IsOpenNow,
@@ -24,6 +24,26 @@ internal sealed record LotView(
     string? Phone,
     string? Rating)
 {
+    /// <summary>Only when viewing one lot in detail (lot_id) – multi-lot lists leave it out to keep the prompt short.</summary>
+    public object? Floors { get; init; }
+    public object? MonthlyPlans { get; init; }
+    public string? Rules { get; init; }
+    public string? SpotsNote { get; init; }
+
+    public LotView WithDetails(ParkingLotInfo lot) => this with
+    {
+        Rules = lot.Rules,
+        Floors = lot.Floors.Count == 0 ? null
+            : lot.Floors.Select(f => new { floor = f.Floor, available_spots = f.AvailableSpots, total_spots = f.TotalSpots }).ToList(),
+        MonthlyPlans = lot.MonthlyPlans.Count == 0 ? null
+            : lot.MonthlyPlans.Select(p => new
+            {
+                type = p.Type == "random" ? "chỗ ngẫu nhiên" : "chỗ cố định 24/7",
+                price = Money.Format(p.PricePerMonth) + "/tháng",
+                remaining = p.Remaining
+            }).ToList()
+    };
+
     public static LotView From(ParkingLotInfo lot, double? distanceKm = null)
     {
         var amenities = new List<string>();
@@ -34,16 +54,19 @@ internal sealed record LotView(
         return new LotView(
             lot.Id, lot.Name, lot.Address,
             distanceKm is null ? null : Math.Round(distanceKm.Value, 1),
-            lot.AvailableSpots, lot.TotalCapacity, lot.IsFull, lot.IsOpenNow, lot.OperatingHours,
-            lot.HourlyRate == 0 ? "miễn phí" : Money.Format(lot.HourlyRate) + "/giờ",
-            lot.HourlyRate == 0 ? "miễn phí"
-                : lot.OvernightRate > 0 ? Money.Format(lot.OvernightRate) + " (22:00–06:00, khách vãng lai)" : "không mở qua đêm",
+            lot.SpotsUnknown ? null : lot.AvailableSpots, lot.TotalCapacity, lot.IsFull, lot.IsOpenNow, lot.OperatingHours,
+            lot.PriceNote ?? (lot.HourlyRate == 0 ? "miễn phí" : Money.Format(lot.HourlyRate) + "/giờ"),
+            lot.OvernightNote ?? (lot.HourlyRate == 0 ? "miễn phí"
+                : lot.OvernightRate > 0 ? Money.Format(lot.OvernightRate) + " (22:00–06:00, khách vãng lai)" : "không mở qua đêm"),
             amenities,
             lot.VehicleTypes.Select(VehicleCategories.Label).ToList(),
             lot.AcceptsCars,
             lot.Area,
             lot.Phone,
-            lot.Rating is { } r ? $"{r:0.0}/5 ({lot.ReviewCount} đánh giá trên Google Maps)" : "chưa có đánh giá");
+            lot.Rating is { } r ? $"{r:0.0}/5 ({lot.ReviewCount} đánh giá trên Google Maps)" : "chưa có đánh giá")
+        {
+            SpotsNote = lot.SpotsUnknown ? "Chưa lấy được số chỗ trống từ hệ thống – nói rõ với người dùng, KHÔNG nêu số chỗ." : null
+        };
     }
 }
 
@@ -60,12 +83,15 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
         "Dùng khi người dùng hỏi bãi gần đây / gần nhất / còn chỗ quanh đây / gợi ý bãi.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
+    [
         Optional("radius_km", Number("Bán kính tìm (km). Mặc định 5. Chỉ tăng khi người dùng đồng ý mở rộng.")),
         Optional("only_available", Bool("true nếu chỉ lấy bãi đỗ được ô tô ngay: còn chỗ, đang mở cửa, nhận ô tô.")),
         Optional("require_ev_charging", Bool("true nếu người dùng cần sạc xe điện.")),
         Optional("require_covered", Bool("true nếu người dùng cần bãi có mái che / trong nhà.")),
         Optional("min_available_spots", Integer("Số chỗ trống tối thiểu người dùng yêu cầu.")),
-        Optional("max_hourly_rate", Number("Giá mỗi giờ tối đa (VND), ví dụ 20000.")));
+        Optional("max_hourly_rate", Number("Giá mỗi giờ tối đa (VND), ví dụ 20000.")),
+        .. LotQuery.ExtendedSchema(options.Value.ExtendedTools)
+    ]);
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
@@ -76,20 +102,9 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
         var radius = Math.Clamp(args.GetDouble("radius_km") ?? _options.DefaultSearchRadiusKm, 0.5, _options.MaxSearchRadiusKm);
         var nearby = await backend.SearchNearbyLotsAsync(context.Location, radius, ct);
 
-        var onlyAvailable = args.GetBool("only_available") == true;
-        var needEv = args.GetBool("require_ev_charging") == true;
-        var needCovered = args.GetBool("require_covered") == true;
-        var minSpots = args.GetInt("min_available_spots");
-        var maxRate = args.GetDouble("max_hourly_rate");
-
-        var filtered = nearby.Where(n =>
-                (!onlyAvailable || n.Lot.IsBookableForCars)
-                && (!needEv || n.Lot.HasEvCharging)
-                && (!needCovered || n.Lot.HasCoveredRoof)
-                && (minSpots is null || n.Lot.AvailableSpots >= minSpots)
-                && (maxRate is null || n.Lot.HourlyRate <= (decimal)maxRate.Value))
-            .ToList();
-        var matches = filtered.Take(MaxResults).ToList();
+        var filtered = LotQuery.Filter(nearby, n => n.Lot, args).ToList();
+        var sorted = LotQuery.Sort(filtered, n => n.Lot, n => n.DistanceKm, args)?.ToList() ?? filtered;   // default: nearest first
+        var matches = sorted.Take(MaxResults).ToList();
 
         var data = new
         {
@@ -104,12 +119,12 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
                 : null
         };
 
-        var actions = matches.Where(n => n.Lot.IsBookableForCars).Select(n => AssistantAction.Navigate(n.Lot)).ToList();
+        var actions = matches.Select(n => AssistantAction.Navigate(n.Lot)).ToList();
         return ToolResult.Ok(data, actions);
     }
 }
 
-public sealed class GetParkingLotsTool(IParkingBackendClient backend) : AssistantTool
+public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<AssistantOptions> options) : AssistantTool
 {
     public override string Name => "get_parking_lots";
 
@@ -121,67 +136,125 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend) : Assistan
         "Chỉ có distance_km khi biết vị trí người dùng; không có thì KHÔNG được nêu khoảng cách.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
+    [
         Optional("lot_id", Integer("ID bãi cần xem chi tiết.")),
         Optional("area_keyword", Text("Từ khoá khu vực/tên, ví dụ 'Quận 1', 'Thủ Đức', 'Đà Nẵng', 'FPT', 'Landmark'.")),
-        Optional("only_available", Bool("true nếu chỉ lấy bãi đỗ được ô tô ngay: còn chỗ, đang mở cửa, nhận ô tô.")));
+        Optional("only_available", Bool("true nếu chỉ lấy bãi đỗ được ô tô ngay: còn chỗ, đang mở cửa, nhận ô tô.")),
+        .. options.Value.ExtendedTools
+            ?
+            [
+                Optional("require_ev_charging", Bool("true nếu người dùng cần sạc xe điện.")),
+                Optional("require_covered", Bool("true nếu người dùng cần bãi có mái che / trong nhà.")),
+                Optional("max_hourly_rate", Number("Giá mỗi giờ tối đa (VND), ví dụ 20000."))
+            ]
+            : Array.Empty<SchemaProperty>(),
+        .. LotQuery.ExtendedSchema(options.Value.ExtendedTools)
+    ]);
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
-        // Có GPS → kèm khoảng cách THẬT; không có → để trống và nói rõ cho model (tránh model tự bịa "cách X km").
+        var keyword = args.GetString("area_keyword");
+        // Users ask about places they are not at: distances run from the place they named, GPS only when they named none.
+        var place = keyword is null ? null : Landmarks.Find(keyword);
+        var origin = place?.Point ?? context.Location;
         double? Distance(ParkingLotInfo l) =>
-            context.Location is { } me ? GeoMath.DistanceKm(me.Latitude, me.Longitude, l.Latitude, l.Longitude) : null;
-        var distanceNote = context.Location is null ? "Không có vị trí người dùng nên KHÔNG có khoảng cách – không được nêu khoảng cách." : null;
+            origin is { } o ? GeoMath.DistanceKm(o.Latitude, o.Longitude, l.Latitude, l.Longitude) : null;
+        var distanceNote = place is not null
+            ? $"distance_km tính từ {place.Name}, KHÔNG phải từ vị trí người dùng – nói rõ \"cách {place.Name} … km\"."
+            : context.Location is null ? "Không có vị trí người dùng nên KHÔNG có khoảng cách – không được nêu khoảng cách." : null;
 
         if (args.GetInt("lot_id") is { } lotId)
         {
             var lot = await backend.GetParkingLotAsync(lotId, ct);
             return lot is null
                 ? ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.")
-                : ToolResult.Ok(new { lots = new[] { LotView.From(lot, Distance(lot)) }, distance_note = distanceNote },
-                    lot.IsBookableForCars ? [AssistantAction.Navigate(lot)] : []);
+                : ToolResult.Ok(new { lots = new[] { LotView.From(lot, Distance(lot)).WithDetails(lot) }, distance_note = distanceNote },
+                    [AssistantAction.Navigate(lot)]);
         }
 
         var lots = await backend.GetParkingLotsAsync(ct);
-        var keyword = args.GetString("area_keyword");
         IEnumerable<ParkingLotInfo> query = lots;
 
         if (keyword is not null)
         {
-            var folded = TextSearch.Fold(keyword);
-            var matched = lots.Where(l => TextSearch.Fold($"{l.Name} {l.Address} {l.Area}").Contains(folded)).ToList();
+            // "ký túc xá" ↔ "KTX": compare both sides in abbreviated form.
+            var folded = TextSearch.Abbreviate(TextSearch.Fold(keyword));
+            string Key(string? text) => TextSearch.Abbreviate(TextSearch.Fold(text));
+
+            // "Bãi đỗ Saigon Centre" is that place's own lot; "Bãi giữ xe gần BV Chợ Rẫy" only sits near it.
+            bool IsPlacesOwnLot(ParkingLotInfo l)
+            {
+                var name = Key(l.Name);
+                var at = name.IndexOf(folded, StringComparison.Ordinal);
+                return at >= 0 && !TextSearch.ContainsTerm(name[..at], "gan", wholeWord: true);
+            }
+
+            // "gần bệnh viện Chợ Rẫy" = lots around that place, not just the one lot whose name says so.
+            // Kept as a lot/area search when it names a district/city ("Thủ Đức" is also a landmark), a whole lot name,
+            // or a place with its own lot ("Saigon Centre").
+            if (place is not null
+                && !lots.Any(l => TextSearch.ContainsTerm(Key(l.Area), folded))
+                && !lots.Any(l => TextSearch.ContainsTerm(folded, Key(l.Name)))
+                && !lots.Any(IsPlacesOwnLot))
+                return await NearLandmarkAsync(place, args, ct);
+
+            var matched = lots.Where(l => TextSearch.ContainsTerm(TextSearch.Abbreviate(TextSearch.Fold($"{l.Name} {l.Address} {l.Area}")), folded)).ToList();
+            if (matched.Count == 0)   // "bãi ô tô 24/24" → "Bãi giữ xe ô tô 24/24": match by distinctive words
+                matched = lots.Where(l => LotNameMatcher.MatchesKeyword(l, keyword)).ToList();
+            if (matched.Count == 0 && place is not null)   // a district/city-named landmark no lot area mentions
+                return await NearLandmarkAsync(place, args, ct);
             if (matched.Count == 0)
             {
-                // Không trả cả trăm bãi cho model – chỉ gợi ý các khu vực đang có.
+                // Don't hand hundreds of lots to the model – only suggest the areas that exist.
                 var areas = lots.Select(l => l.Area).OfType<string>().Distinct().Order().ToList();
                 return ToolResult.Ok(new
                 {
                     total = 0,
-                    note = $"Không có bãi nào khớp '{keyword}'. Hỏi lại người dùng hoặc chọn một khu vực đang có.",
+                    // A sentence users can read: the fine-tuned model often reads the note verbatim to the user.
+                    note = $"Mình chưa biết '{keyword}' ở đâu. Bạn bật định vị để mình tìm bãi gần bạn, hoặc cho mình biết quận/thành phố nhé.",
                     available_areas = areas
                 });
             }
             query = matched;
         }
 
-        if (args.GetBool("only_available") == true)
-            query = query.Where(l => l.IsBookableForCars);
+        query = LotQuery.Filter(query, l => l, args);
 
-        // Ưu tiên bãi đặt được cho ô tô; rồi gần nhất (nếu có GPS) hoặc đánh giá cao.
+        // Default: lots that can take a car first; then nearest (with GPS) or best rated.
         var ordered = query.OrderByDescending(l => l.IsBookableForCars);
-        var result = (context.Location is not null
-            ? ordered.ThenBy(l => Distance(l))
-            : ordered.ThenByDescending(l => l.Rating ?? 0)).ToList();
+        var result = (LotQuery.Sort(query, l => l, Distance, args)
+                      ?? (context.Location is not null ? ordered.ThenBy(l => Distance(l)) : ordered.ThenByDescending(l => l.Rating ?? 0))).ToList();
         var shown = result.Take(MaxResults).ToList();
         return ToolResult.Ok(
             new
             {
                 total = result.Count,
                 more_results_not_shown = result.Count - shown.Count,
-                lots = shown.Select(l => LotView.From(l, Distance(l))).ToList(),
+                // A name search returning exactly 1 lot = the user asks about that lot → include floors and monthly plans as for lot_id.
+                lots = shown.Select(l => shown.Count == 1 ? LotView.From(l, Distance(l)).WithDetails(l) : LotView.From(l, Distance(l))).ToList(),
                 distance_note = distanceNote,
                 note = result.Count > MaxResults ? "Danh sách dài – nếu cần, hỏi người dùng khu vực cụ thể hơn." : null
             },
-            shown.Where(l => l.IsBookableForCars).Take(5).Select(AssistantAction.Navigate).ToList());
+            shown.Select(AssistantAction.Navigate).ToList());
+    }
+
+    private async Task<ToolResult> NearLandmarkAsync(Landmarks.Landmark place, ToolArguments args, CancellationToken ct)
+    {
+        var radius = options.Value.DefaultSearchRadiusKm;
+        var nearby = await backend.SearchNearbyLotsAsync(place.Point, radius, ct);
+        var filtered = LotQuery.Filter(nearby, n => n.Lot, args).ToList();
+        var shown = (LotQuery.Sort(filtered, n => n.Lot, n => n.DistanceKm, args)?.ToList() ?? filtered).Take(MaxResults).ToList();   // default: nearest first
+        return ToolResult.Ok(
+            new
+            {
+                landmark = place.Name,
+                total = filtered.Count,
+                more_results_not_shown = filtered.Count - shown.Count,
+                lots = shown.Select(n => LotView.From(n.Lot, n.DistanceKm)).ToList(),
+                distance_note = $"distance_km tính từ {place.Name}, KHÔNG phải từ vị trí người dùng – nói rõ \"cách {place.Name} … km\".",
+                note = nearby.Count == 0 ? $"Không có bãi nào trong bán kính {radius} km quanh {place.Name}." : null
+            },
+            shown.Select(n => AssistantAction.Navigate(n.Lot)).ToList());
     }
 }
 
@@ -233,7 +306,7 @@ public sealed class GetParkingPoliciesTool(IParkingBackendClient backend) : Assi
 
     public override string Description =>
         "Tra cứu quy định/chính sách chính thức: giữ chỗ, huỷ & hoàn tiền, cách tính phí, miễn phí 15 phút, phí qua đêm, " +
-        "phương thức thanh toán, phí tháng, an ninh/nhận diện biển số, bảo vệ dữ liệu cá nhân.";
+        "phương thức thanh toán & nợ chưa trả, vé tháng (monthly_fee), an ninh/nhận diện biển số, bảo vệ dữ liệu cá nhân.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
         Optional("topic", Text("Chủ đề cần tra. Bỏ trống để lấy tất cả.", Topics)));

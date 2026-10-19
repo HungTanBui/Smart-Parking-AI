@@ -7,23 +7,25 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Infrastructure.Llm;
 
 /// <summary>
-/// LLM tự host qua API chuẩn OpenAI (POST {BaseUrl}chat/completions) có function calling:
-/// Ollama, vLLM, LM Studio, llama.cpp server, TGI... Dữ liệu hội thoại không rời khỏi hạ tầng của mình.
+/// Self-hosted LLM via the OpenAI API (POST {BaseUrl}chat/completions) with function calling:
+/// Ollama, vLLM, LM Studio, llama.cpp server, TGI... Conversation data never leaves our own infrastructure.
 /// </summary>
-public sealed class OpenAiCompatibleLlmClient : ILlmClient
+public sealed class OpenAiCompatibleLlmClient : ILlmClient, ILlmHealthCheck
 {
     private readonly HttpClient _http;
     private readonly LocalLlmOptions _options;
     private readonly JsonObject? _extraBody;
+    private readonly ILogger<OpenAiCompatibleLlmClient> _logger;
 
     public OpenAiCompatibleLlmClient(HttpClient http, IOptions<LocalLlmOptions> options, ILogger<OpenAiCompatibleLlmClient> logger)
     {
         _http = http;
         _options = options.Value;
+        _logger = logger;
         if (!string.IsNullOrWhiteSpace(_options.ExtraBodyJson))
         {
             try { _extraBody = JsonNode.Parse(_options.ExtraBodyJson) as JsonObject; }
-            catch (JsonException ex) { logger.LogWarning(ex, "LocalLlm:ExtraBodyJson không phải JSON hợp lệ – bỏ qua."); }
+            catch (JsonException ex) { logger.LogWarning(ex, "LocalLlm:ExtraBodyJson is not valid JSON – ignored."); }
         }
     }
 
@@ -31,7 +33,43 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_options.BaseUrl) && !string.IsNullOrWhiteSpace(_options.Model);
 
+    /// <summary>GET {BaseUrl}models (OpenAI standard – Ollama/vLLM both have it): is the server up, is the model loaded. At most 5 seconds.</summary>
+    public async Task<LlmHealth> CheckAsync(CancellationToken ct)
+    {
+        if (!IsConfigured) return new LlmHealth(_options.Model, "not_configured");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var response = await _http.GetAsync("models", timeout.Token);
+            if (!response.IsSuccessStatusCode) return new LlmHealth(_options.Model, "error");
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(timeout.Token));
+            var loaded = doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
+                && data.EnumerateArray().Any(m => m.TryGetProperty("id", out var id) && id.GetString() is { } name
+                    && (name == _options.Model || name.StartsWith(_options.Model + ":", StringComparison.Ordinal)));
+            return new LlmHealth(_options.Model, loaded ? "ready" : "model_missing");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return new LlmHealth(_options.Model, "offline");
+        }
+    }
+
     public async Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return await SendAsync(request, ct);
+        }
+        // The model repeats tokens until Ollama cuts it off → resampling once usually works (v6 1000-case eval: 5 reservations fell back).
+        catch (LlmException ex) when (ex.StatusCode == 500 && ex.Message.Contains("repeat limit", StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("Self-hosted LLM hit the token repeat limit – retrying once.");
+            return await SendAsync(request, ct);
+        }
+    }
+
+    private async Task<LlmResponse> SendAsync(LlmRequest request, CancellationToken ct)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
@@ -47,11 +85,11 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            throw new LlmException(LlmErrorKind.Timeout, $"Model tự host không phản hồi trong {_options.TimeoutSeconds}s.", inner: ex);
+            throw new LlmException(LlmErrorKind.Timeout, $"The self-hosted model did not respond within {_options.TimeoutSeconds}s.", inner: ex);
         }
         catch (HttpRequestException ex)
         {
-            throw new LlmException(LlmErrorKind.Unavailable, $"Không kết nối được LLM tự host tại {_options.BaseUrl} (server đã chạy chưa?).", inner: ex);
+            throw new LlmException(LlmErrorKind.Unavailable, $"Could not reach the self-hosted LLM at {_options.BaseUrl} (is the server running?).", inner: ex);
         }
 
         using (response)
@@ -63,12 +101,12 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
                 var detail = ExtractError(body);
                 throw new LlmException(response.StatusCode switch
                 {
-                    HttpStatusCode.NotFound => LlmErrorKind.ModelUnavailable,     // Ollama: model chưa pull
+                    HttpStatusCode.NotFound => LlmErrorKind.ModelUnavailable,     // Ollama: model not pulled
                     HttpStatusCode.BadRequest => LlmErrorKind.BadRequest,
                     HttpStatusCode.TooManyRequests => LlmErrorKind.RateLimited,
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => LlmErrorKind.NotConfigured,
                     _ => LlmErrorKind.Unavailable
-                }, $"LLM tự host trả lỗi HTTP {status}: {detail}", status);
+                }, $"Self-hosted LLM returned HTTP {status}: {detail}", status);
             }
             return Parse(body);
         }
@@ -78,9 +116,9 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
     {
         var messages = new JsonArray { new JsonObject { ["role"] = "system", ["content"] = request.SystemPrompt } };
 
-        // Bối cảnh thay đổi (giờ, GPS...) đặt NGAY TRONG câu hỏi mới nhất, không tách thành system message:
-        // Ollama gộp mọi system message lên đầu prompt → phần đầu đổi mỗi phút → mất KV cache.
-        // Đặt ở cuối thì phần đầu (system + tool + lịch sử) giữ nguyên, server chỉ phải xử lý phần đuôi mới.
+        // The changing context (time, GPS...) goes INSIDE the latest question, not as a separate system message:
+        // Ollama merges every system message to the top of the prompt → the prefix changes every minute → the KV cache is lost.
+        // At the end, the prefix (system + tools + history) stays the same and the server only processes the new tail.
         var contextIndex = request.TurnContext is null ? -1 : LastIndexOfUserText(request.Messages);
         for (var i = 0; i < request.Messages.Count; i++)
         {
@@ -103,7 +141,7 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
                             ["function"] = new JsonObject
                             {
                                 ["name"] = c.Name,
-                                ["arguments"] = c.Arguments.ToJsonString()   // chuẩn OpenAI: arguments là CHUỖI JSON
+                                ["arguments"] = c.Arguments.ToJsonString()   // OpenAI standard: arguments is a JSON STRING
                             }
                         }).ToArray());
                     }
@@ -146,9 +184,9 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         return payload;
     }
 
-    // ── Định dạng dùng chung với bộ sinh dữ liệu fine-tune (DevTools/llm/finetune): train và chạy thật phải GIỐNG HỆT ──
+    // ── Format shared with the fine-tune data generator (DevTools/llm/finetune): training and production must be IDENTICAL ──
 
-    /// <summary>Câu hỏi mới nhất kèm bối cảnh lượt (giờ, đăng nhập, GPS).</summary>
+    /// <summary>The latest question with the turn context (time, sign-in, GPS).</summary>
     public static string FormatUserTurn(string? turnContext, string text) =>
         turnContext is null ? text : $"{turnContext}\n\n# Tin nhắn của người dùng\n{text}";
 
@@ -162,7 +200,7 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         {
             ["name"] = tool.Name,
             ["description"] = tool.Description,
-            // Chuẩn OpenAI cho phép properties rỗng; tool không tham số vẫn phải có object schema.
+            // The OpenAI standard allows empty properties; a tool without parameters still needs an object schema.
             ["parameters"] = tool.Parameters?.DeepClone() ?? new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }
         }
     };
@@ -179,15 +217,15 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         JsonObject root;
         try
         {
-            root = JsonNode.Parse(body) as JsonObject ?? throw new LlmException(LlmErrorKind.InvalidResponse, "Response không phải JSON object.");
+            root = JsonNode.Parse(body) as JsonObject ?? throw new LlmException(LlmErrorKind.InvalidResponse, "The response is not a JSON object.");
         }
         catch (JsonException ex)
         {
-            throw new LlmException(LlmErrorKind.InvalidResponse, "Không parse được response của LLM tự host.", inner: ex);
+            throw new LlmException(LlmErrorKind.InvalidResponse, "Could not parse the self-hosted LLM response.", inner: ex);
         }
 
         if ((root["choices"] as JsonArray)?.FirstOrDefault() is not JsonObject choice || choice["message"] is not JsonObject message)
-            throw new LlmException(LlmErrorKind.InvalidResponse, "Response không có choices[0].message.");
+            throw new LlmException(LlmErrorKind.InvalidResponse, "The response has no choices[0].message.");
 
         var calls = new List<LlmToolCall>();
         var index = 0;
@@ -214,19 +252,19 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         };
     }
 
-    /// <summary>Chuẩn OpenAI trả arguments dạng chuỗi JSON; một số server trả thẳng object.</summary>
+    /// <summary>The OpenAI standard returns arguments as a JSON string; some servers return the object directly.</summary>
     private static JsonObject ParseArguments(JsonNode? node)
     {
         if (node is JsonObject obj) return (JsonObject)obj.DeepClone();
         if (node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
         {
             try { return JsonNode.Parse(s) as JsonObject ?? new JsonObject(); }
-            catch (JsonException) { return new JsonObject(); }   // model sinh JSON hỏng → tool nhận tham số rỗng và báo thiếu
+            catch (JsonException) { return new JsonObject(); }   // broken JSON from the model → the tool gets empty arguments and reports what's missing
         }
         return new JsonObject();
     }
 
-    /// <summary>Model có chế độ suy nghĩ (Qwen3, DeepSeek-R1...) có thể trả kèm &lt;think&gt;...&lt;/think&gt; – không đưa cho người dùng.</summary>
+    /// <summary>Thinking models (Qwen3, DeepSeek-R1...) may include &lt;think&gt;...&lt;/think&gt; – never shown to the user.</summary>
     private static string? StripThinking(string? text)
     {
         if (string.IsNullOrEmpty(text)) return text;
@@ -251,6 +289,6 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
 
     private static readonly JsonSerializerOptions ToolJsonWriteOptions = new()
     {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping   // giữ tiếng Việt, đỡ tốn token
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping   // keep Vietnamese as is, fewer tokens
     };
 }

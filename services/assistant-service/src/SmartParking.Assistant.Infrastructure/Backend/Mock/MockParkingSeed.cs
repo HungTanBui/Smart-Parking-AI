@@ -11,7 +11,7 @@ internal sealed class MockLot
     public required int TotalCapacity { get; init; }
     public required int AvailableSpots { get; set; }
     public required decimal HourlyRate { get; init; }
-    /// <summary>0 = bãi không mở qua đêm.</summary>
+    /// <summary>0 = the lot isn't open overnight.</summary>
     public required decimal OvernightRate { get; init; }
     /// <summary>null = 24/7.</summary>
     public TimeOnly? Opens { get; init; }
@@ -20,7 +20,7 @@ internal sealed class MockLot
     public bool HasCoveredRoof { get; init; }
     public bool HasElevator { get; init; }
 
-    /// <summary>Loại xe bãi nhận (<see cref="VehicleCategories"/>). Mặc định chỉ ô tô 4–7 chỗ.</summary>
+    /// <summary>Vehicle types the lot accepts (<see cref="VehicleCategories"/>). Default: 4–7 seat cars only.</summary>
     public IReadOnlyList<string> VehicleTypes { get; init; } = [VehicleCategories.Car];
     public bool AcceptsCars => VehicleTypes.Contains(VehicleCategories.Car);
     public string? Area { get; init; }
@@ -28,11 +28,21 @@ internal sealed class MockLot
     public double? Rating { get; init; }
     public int ReviewCount { get; init; }
     public required Queue<string> FreeSlotCodes { get; init; }
+
+    public string? PriceNote { get; init; }
+    public string? OvernightNote { get; init; }
+    public string? Rules { get; init; }
+    public bool UsesNguyenHueTariff { get; init; }
+
+    /// <summary>Live state from the real Backend (hybrid mode): per-floor counts, or "couldn't fetch" so the count isn't shown.</summary>
+    public IReadOnlyList<FloorAvailability>? LiveFloors { get; set; }
+    public bool SpotsUnknown { get; set; }
 }
 
 internal sealed record MockVehicle(string UserId, string PlateNumber, string VehicleType, string Brand, string Model, string Color, bool IsElectric);
 
-internal sealed record MockSession(int Id, string PlateNumber, int LotId, string Floor, string SlotCode, DateTimeOffset CheckInTime);
+internal sealed record MockSession(int Id, string PlateNumber, int LotId, string Floor, string SlotCode, DateTimeOffset CheckInTime,
+    SpotObservation? Camera = null);
 
 internal sealed class MockReservation
 {
@@ -50,8 +60,8 @@ internal sealed class MockReservation
 }
 
 /// <summary>
-/// Dữ liệu mẫu CỐ ĐỊNH (không random) để test lặp lại được – SRS: "Sinh dữ liệu mẫu có kiểm soát".
-/// Có sẵn các ca biên: bãi đầy (Saigon Centre), bãi không mở 24/7 (Tao Đàn), đặt chỗ chờ thanh toán.
+/// FIXED sample data (no randomness) so tests are repeatable – SRS: "controlled sample data generation".
+/// Includes edge cases: a full lot (Saigon Centre), a lot not open 24/7 (Tao Đàn), a reservation awaiting payment.
 /// </summary>
 internal static class MockParkingSeed
 {
@@ -109,9 +119,9 @@ internal static class MockParkingSeed
             FreeSlotCodes = Slots("B2-C", 1, 15)
         },
 
-        // ── Cụm Tăng Nhơn Phú / Long Bình (TP. Thủ Đức) – giả lập các nhà xe đã đăng ký vào hệ thống ──
-        // THẬT (Google Maps, lấy 30/09/2026): tên, địa chỉ, toạ độ, SĐT, đánh giá, giờ mở cửa.
-        // GIẢ LẬP: sức chứa, số chỗ trống, giá, tiện ích (Google không có). "Chưa rõ giờ" trên Maps → coi là 24/7.
+        // ── Tăng Nhơn Phú / Long Bình cluster (Thủ Đức City) – simulates garages registered in the system ──
+        // REAL (Google Maps, taken 30/09/2026): name, address, coordinates, phone, rating, opening hours.
+        // SIMULATED: capacity, free spots, price, amenities (Google doesn't have them). "Hours unknown" on Maps → treated as 24/7.
         new()
         {
             Id = 6, Code = "LOT-TNP-HOANGQUAN2", Name = "Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2",
@@ -149,7 +159,7 @@ internal static class MockParkingSeed
             Id = 9, Code = "LOT-TNP-20K", Name = "Bãi gửi xe 20k/Chiếc",
             VehicleTypes = [VehicleCategories.Car], Area = "TP.HCM – Thủ Đức (gần ĐH FPT)",
             Address = "VR72+6HJ, Khu phố 1, Tăng Nhơn Phú, TP. Thủ Đức, TP.HCM",
-            Latitude = 10.8630875, Longitude = 106.8013906,   // giải mã từ Plus Code VR72+6HJ
+            Latitude = 10.8630875, Longitude = 106.8013906,   // decoded from Plus Code VR72+6HJ
             Rating = 1.0, ReviewCount = 1,
             TotalCapacity = 30, AvailableSpots = 9, HourlyRate = 20000, OvernightRate = 20000,
             HasEvCharging = false, HasCoveredRoof = false, HasElevator = false,
@@ -203,9 +213,12 @@ internal static class MockParkingSeed
 
     public static List<MockSession> Sessions(DateTimeOffset now) =>
     [
-        new(1, "51K-123.45", LotId: 1, Floor: "Tầng hầm B1", SlotCode: "B1-A02", CheckInTime: now.AddMinutes(-135)),
+        new(1, "51K-123.45", LotId: 1, Floor: "Tầng hầm B1", SlotCode: "B1-A02", CheckInTime: now.AddMinutes(-135),
+            Camera: new("B1-A02", "Ok", now.AddMinutes(-3))),
         new(2, "30G-888.88", LotId: 2, Floor: "Tầng 2 nhà xe", SlotCode: "T2-201", CheckInTime: now.AddMinutes(-320)),
-        new(3, "51F-654.32", LotId: 7, Floor: "Khu mái che", SlotCode: "AK-08", CheckInTime: now.AddMinutes(-75))
+        // The camera sees the car in a spot someone else reserved (vision: WrongVehicle at AK-11) – demo of a wrong-spot warning.
+        new(3, "51F-654.32", LotId: 7, Floor: "Khu mái che", SlotCode: "AK-08", CheckInTime: now.AddMinutes(-75),
+            Camera: new("AK-11", "WrongVehicle", now.AddMinutes(-2)))
     ];
 
     public static List<MockReservation> Reservations(DateTimeOffset now)
@@ -238,23 +251,28 @@ internal static class MockParkingSeed
     [
         new("reservation", "Giữ chỗ & thời lượng đặt",
             "Đặt chỗ chỉ dành cho khách đã đăng ký. Thời lượng tối thiểu 30 phút, tối đa 24 giờ. " +
-            "Sau khi đặt, chỗ được giữ 15 phút chờ thanh toán; quá 15 phút chưa thanh toán hệ thống tự huỷ và nhả chỗ."),
+            "Sau khi đặt, chỗ được giữ 15 phút chờ thanh toán; quá 15 phút chưa thanh toán hệ thống tự huỷ và nhả chỗ. " +
+            "Check-in sớm tối đa 15 phút trước giờ đặt không tính phí (barrier mở khi nhận diện biển số > 90% hoặc quét mã QR hợp lệ)."),
         new("cancellation", "Huỷ đặt chỗ & hoàn tiền",
             "Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100%. Huỷ trong vòng 1 tiếng trước giờ bắt đầu: không hoàn phí. " +
             "Hoàn tiền được xử lý trong 3–5 ngày làm việc. Mọi yêu cầu hoàn tiền ngoại lệ/khiếu nại do nhân viên quyết định."),
         new("pricing", "Cách tính phí đỗ",
             "Phí tính theo thời gian thực tế giữa giờ vào và giờ ra, làm tròn lên mỗi block 15 phút, theo giá giờ của từng bãi. " +
-            "Giá có thể điều chỉnh giờ cao điểm/sự kiện nhưng không vượt quá 150% giá gốc. Phí cuối cùng do hệ thống tính khi ra bãi."),
+            "Giá có thể điều chỉnh giờ cao điểm/sự kiện nhưng không vượt quá 150% giá gốc. Phí cuối cùng do hệ thống tính khi ra bãi. " +
+            "Đỗ quá giờ đã đặt bị tính phí phạt quá giờ (overstay); hệ thống nhắc trước khi hết giờ."),
         new("grace_period", "Thời gian miễn phí",
             "Mỗi người dùng được miễn phí 15 phút đỗ xe mỗi ngày (áp dụng 1 lần/ngày)."),
         new("overnight", "Phí qua đêm",
             "Khách vãng lai gửi xe qua khung 22:00–06:00 trả phí cố định qua đêm của từng bãi (ví dụ 50.000đ), " +
             "cộng phí theo giờ thông thường sau 06:00. Một số bãi không mở qua đêm."),
         new("payment", "Thanh toán",
-            "Hỗ trợ VNPay, MoMo, ZaloPay, mã QR và tiền mặt qua nhân viên. Thanh toán lỗi được tự động thử lại tối đa 3 lần. " +
-            "Hệ thống không lưu thông tin thẻ."),
-        new("monthly_fee", "Phí quản lý hàng tháng",
-            "Khách đăng ký trả phí quản lý theo từng xe, thu tự động vào ngày 1 hàng tháng."),
+            "Hỗ trợ MoMo, VNPay, ZaloPay và thẻ ETC. Thanh toán lỗi được tự động thử lại tối đa 3 lần. Hệ thống không lưu thông tin thẻ. " +
+            "Ra bãi lúc mất mạng chưa thanh toán được thì phí được ghi nợ (chờ thanh toán) và hệ thống nhắc trả; " +
+            "còn nợ thì chưa đặt chỗ lần sau được cho tới khi thanh toán xong."),
+        // The "monthly_fee" key stays because model v3 learned that topic name; the content is the monthly pass per backlog US-4.4/4.5.
+        new("monthly_fee", "Vé tháng",
+            "Có 2 loại vé tháng: chỗ ngẫu nhiên (đỗ ô trống bất kỳ) và chỗ cố định 24/7. Đăng ký cần duyệt hồ sơ eKYC và giấy tờ xe. " +
+            "Mỗi bãi chỉ bán vé tháng tối đa 30% tổng số chỗ để dành chỗ cho khách vãng lai. Giá vé tháng theo từng bãi."),
         new("security", "An ninh & nhận diện biển số",
             "Camera AI nhận diện biển số tại làn vào/ra; barrier chỉ tự mở khi độ tin cậy > 90% và có booking/phiên hợp lệ, " +
             "ngược lại nhân viên kiểm tra thủ công. Cảnh báo đỗ sai ô chỉ thành vi phạm sau khi nhân viên xác nhận."),
@@ -262,6 +280,64 @@ internal static class MockParkingSeed
             "Tuân thủ Nghị định 13/2023/NĐ-CP: CCCD/GPLX được mã hoá AES-256 và che một phần khi hiển thị; " +
             "ảnh biển số lưu tối đa 30 ngày. Người dùng có quyền yêu cầu xoá dữ liệu.")
     ];
+
+    /// <summary>[B5] An "awaiting payment" debt (US-6.3) – user003 is locked out of reservations to demo ACCOUNT_LOCKED_UNPAID.</summary>
+    public static readonly IReadOnlyDictionary<string, decimal> UnpaidDebts = new Dictionary<string, decimal> { ["user003"] = 45000 };
+
+    /// <summary>[B3/B4/B7] Monthly passes, debt, receipts per user – one scenario per user for demos/data generation.</summary>
+    public static AccountSummary Account(string userId, DateTimeOffset now, Func<int, string> lotName)
+    {
+        List<OutstandingPaymentInfo> debts = UnpaidDebts.TryGetValue(userId, out var debt)
+            ? [new(debt, "Ra bãi lúc mất mạng, chưa thanh toán được", now.AddDays(-3).AddHours(-2))]
+            : [];
+        var today = new DateTimeOffset(now.Date, now.Offset);
+        return userId switch
+        {
+            // user001: valid random-spot monthly pass + recent receipts.
+            "user001" => new AccountSummary(
+                [new(lotName(1), "random", "51K-123.45", today.AddDays(-18), today.AddDays(12), null)],
+                debts, debts.Count > 0,
+                [
+                    new(lotName(1), 1_500_000, "MoMo", now.AddDays(-18), "Vé tháng chỗ ngẫu nhiên"),
+                    new(lotName(3), 45_000, "VNPay", now.AddDays(-5), "Gửi xe 2 giờ 15 phút"),
+                    new(lotName(5), 60_000, "ZaloPay", now.AddDays(-2), "Đặt chỗ 2 giờ")
+                ]),
+            // user002: fixed-spot monthly pass expired 2 days ago.
+            "user002" => new AccountSummary(
+                [new(lotName(7), "reserved_24_7", "51F-654.32", today.AddDays(-32), today.AddDays(-2), "AK-08")],
+                debts, debts.Count > 0,
+                [new(lotName(7), 2_250_000, "VNPay", now.AddDays(-32), "Vé tháng chỗ cố định 24/7")]),
+            // user003: no monthly pass, outstanding debt → locked out of reservations (ACCOUNT_LOCKED_UNPAID).
+            _ => new AccountSummary([], debts, debts.Count > 0, [new(lotName(2), 30_000, "MoMo", now.AddDays(-9), "Gửi xe 1 giờ 30 phút")])
+        };
+    }
+
+    /// <summary>[B2] Splits a lot's spots across floors – derived from lot data so reruns give the same result.</summary>
+    public static IReadOnlyList<FloorAvailability> Floors(MockLot lot)
+    {
+        if (lot.LiveFloors is not null || lot.SpotsUnknown) return lot.LiveFloors ?? [];
+        string[] names = lot.TotalCapacity >= 200 ? ["Tầng hầm B1", "Tầng hầm B2", "Tầng trệt"]
+            : lot.TotalCapacity >= 60 ? ["Tầng hầm B1", "Tầng trệt"]
+            : ["Tầng trệt"];
+        var available = Math.Max(0, lot.AvailableSpots);
+        return names.Select((name, i) => new FloorAvailability(name,
+            available / names.Length + (i < available % names.Length ? 1 : 0),
+            lot.TotalCapacity / names.Length + (i < lot.TotalCapacity % names.Length ? 1 : 0))).ToList();
+    }
+
+    /// <summary>[B3] Monthly passes: paid lots that take cars only; total quota ≤ 30% of spots (US-4.5).</summary>
+    public static IReadOnlyList<MonthlyPlan> MonthlyPlans(MockLot lot)
+    {
+        if (lot.UsesNguyenHueTariff) return NguyenHueLot.MonthlyPlans(lot);
+        var quota = lot.TotalCapacity * 30 / 100;
+        if (lot.HourlyRate <= 0 || quota < 2 || !lot.VehicleTypes.Contains(VehicleCategories.Car)) return [];
+        var remaining = quota / 3 + lot.Id % 3;
+        return
+        [
+            new("random", lot.HourlyRate * 100, remaining),
+            new("reserved_24_7", lot.HourlyRate * 150, remaining / 2)
+        ];
+    }
 
     private static Queue<string> Slots(string prefix, int from, int count) =>
         new(Enumerable.Range(from, count).Select(n => $"{prefix}{n:00}"));

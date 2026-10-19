@@ -10,12 +10,16 @@ __pycache__/
 *.pyc
 .venv/
 
-# Dữ liệu & model lớn (không commit)
+# Large data & models (never committed)
 services/assistant-service/llm/finetune/data*/
 services/assistant-service/llm/finetune/*.log
 *.gguf
 services/vision-service/data/
 services/vision-service/eval/results/latest.json
+# Voice recordings are personal data – only commit measured results (text)
+services/assistant-service/stt/recordings/
+# Downloaded Piper voices (~63 MB each)
+services/assistant-service/tts/piper/voices/
 
 # Secrets
 .env
@@ -23,3 +27,11 @@ appsettings.*.local.json
 
 # Test cache
 .pytest_cache/
+# SerpApi response cache used when building the real-lot catalogue (rebuildable with tools/mockdata/fetch_real_places.py)
+services/assistant-service/tools/mockdata/.cache/
+# OpenStreetMap extract used to build the landmark directory (~330 MB)
+services/assistant-service/tools/landmarks/.cache/
+
+# Coverage / SonarQube output (services/assistant-service/*.bat)
+CoverageReport/
+.sonarqube/

@@ -1,0 +1,87 @@
+{
+ "Local": {
+  "summary": {
+   "passed": 2,
+   "total": 6,
+   "accuracy": 33.3,
+   "latency_p50_ms": 40453,
+   "latency_p95_ms": 58177
+  },
+  "cases": [
+   {
+    "id": "r029-lot-by-id",
+    "ok": false,
+    "problems": [
+     "get_parking_lots.lot_id: mong đợi 13, nhận None"
+    ],
+    "ms": 38114,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "**Bãi đỗ xe Trường Đại học FPT Hà Nội** hiện còn 61/470 chỗ trống. Giá: 10.000đ/giờ (có mái che, sạc xe điện). Bãi mở 06:00 - 22:00, hiện đang đóng cửa."
+   },
+   {
+    "id": "r067-lot-by-id",
+    "ok": false,
+    "problems": [
+     "get_parking_lots.lot_id: mong đợi 28, nhận None"
+    ],
+    "ms": 42792,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "**Bãi Giữ Xe Ô Tô & Xe Gắn Máy 24/24** hiện còn 16/25 chỗ trống. Giá gửi ở đây là 20.000đ/giờ, tính theo block 15 phút; phí qua đêm: 60.000đ (22:00–06:00, khách vãng lai)."
+   },
+   {
+    "id": "r072-ambiguous-name",
+    "ok": true,
+    "problems": [],
+    "ms": 51070,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "Mình có 3 bãi trùng tên bạn nói: Bãi giữ xe ô tô 24/24 (458 Hoàng Hữu Nam, Long Bình, TP. Thủ Đức, TP.HCM); Bãi Giữ Xe Ô Tô & Xe Gắn Máy 24/24 (825 Trần Xuân Soạn, Tân Hưng, Hồ Chí Minh, Việt Nam); Bãi Gửi Xe 24/24 (36A Đinh Bộ Lĩnh, Bình Thạnh, Hồ Chí Minh, Việt Nam). Bạn muốn chọn bãi nào?"
+   },
+   {
+    "id": "r083-reserve",
+    "ok": true,
+    "problems": [],
+    "ms": 58177,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "Mình đã soạn **bản nháp** đặt chỗ:\n- Đặt chỗ tại Bãi gửi xe 20k/Chiếc cho xe 51F-654.32, từ 15:00 12/10/2026 đến 17:00 12/10/2026, phí ước tính 40.000đ. Sau khi xác nhận, chỗ được giữ 15 phút chờ thanh toán.\n\nBạn bấm **Xác nhận** trên màn hình để hoàn tất – chỗ chưa được đặt cho tới khi bạn xác nhận"
+   },
+   {
+    "id": "r092-lot-by-id",
+    "ok": false,
+    "problems": [
+     "get_parking_lots.lot_id: mong đợi 93, nhận None"
+    ],
+    "ms": 32139,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "Bãi Giữ Xe - Cà Phê Võng hiện còn 70/140 chỗ trống, giá 20.000đ/giờ. Bãi mở cửa 24/7."
+   },
+   {
+    "id": "r094-lot-by-id",
+    "ok": false,
+    "problems": [
+     "get_parking_lots.lot_id: mong đợi 16, nhận None"
+    ],
+    "ms": 34337,
+    "models": [
+     "local:smartparking-qwen-v5-step520",
+     "local:smartparking-qwen-v5-step520"
+    ],
+    "reply": "**Bãi đỗ xe Đại học FPT Cần Thơ** hiện còn 21/300 chỗ trống. Bãi mở cửa 06:00 - 22:00, hiện đang mở cửa. Giá: 15.000đ/giờ (có mái che)."
+   }
+  ]
+ }
+}

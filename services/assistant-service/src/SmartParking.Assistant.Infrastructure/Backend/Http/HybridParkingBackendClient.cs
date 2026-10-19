@@ -1,0 +1,151 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using SmartParking.Assistant.Infrastructure.Backend.Mock;
+
+namespace SmartParking.Assistant.Infrastructure.Backend.Http;
+
+/// <summary>
+/// Real Backend (through the API Gateway) for what it already serves, the mock for everything it doesn't have yet.
+/// Real today: the signed-in user's profile (Identity, GET /api/user/profile) and vehicles (Vehicle service, GET /api/vehicles, or the older
+/// GET /api/user/vehicle/my-vehicles),
+/// and the spot counts of "Bãi xe Nguyễn Huệ" (Parking service, GET /api/v1/slots/facility-info) – the one lot the Backend has.
+/// Still mock: lots, fees, policies, sessions, reservations, account – no Backend API yet; the parking lot API has no
+/// coordinates / prices / opening hours, so lots stay mock until it does.
+/// A Backend failure is thrown, never hidden behind mock data: ToolRegistry turns it into BACKEND_ERROR and the
+/// assistant tells the user to try again.
+/// </summary>
+public sealed class HybridParkingBackendClient(
+    MockParkingBackendClient mock, IHttpClientFactory http, IUserAccessToken token, ILogger<HybridParkingBackendClient> logger)
+    : IParkingBackendClient
+{
+    private static readonly TimeSpan SpotsMaxAge = TimeSpan.FromSeconds(15);
+    private DateTimeOffset _spotsFetchedAt = DateTimeOffset.MinValue;
+    public const string HttpClientName = "backend";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct)
+    {
+        if (token.Current is not { } bearer) return await mock.GetProfileAsync(userId, ct);
+
+        var body = await GetAsync<ApiEnvelope<BackendProfile>>("api/user/profile", bearer, ct);
+        return body?.Data is { } p ? new UserProfile(p.FullName ?? "", p.PhoneNumber, p.Email ?? "") : null;
+    }
+
+    private sealed record ApiEnvelope<T>(T? Data);
+    private sealed record BackendProfile(string? FullName, string? PhoneNumber, string? Email);
+
+    public async Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct)
+    {
+        // No JWT = demo user from the dev header: they only exist in the mock data.
+        if (token.Current is not { } bearer) return await mock.GetUserVehiclesAsync(userId, ct);
+
+        // New Vehicle API (feature/vehicle-service): GET api/vehicles → {data:[…]}. 404 = the Gateway still routes only the old one.
+        // shortcut: the old-API fallback exists while develop has only api/user/vehicle/my-vehicles, remove it once vehicle-service is merged.
+        List<BackendVehicle> vehicles;
+        using (var response = await SendAsync("api/vehicles", bearer, ct))
+        {
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                vehicles = await GetAsync<List<BackendVehicle>>("api/user/vehicle/my-vehicles", bearer, ct) ?? [];
+            else
+            {
+                response.EnsureSuccessStatusCode();
+                vehicles = (await response.Content.ReadFromJsonAsync<ApiEnvelope<List<BackendVehicle>>>(Json, ct))?.Data ?? [];
+            }
+        }
+
+        return vehicles.Where(v => v.IsActive).Select(v => new VehicleInfo(
+            v.LicensePlate,
+            VehicleCategories.FromVehicleType(v.VehicleType ?? "car"),   // the old API has no type: it registers cars only
+            v.VehicleBrand ?? "",
+            v.VehicleModel ?? "",
+            v.VehicleColor ?? "",
+            v.EngineType is "ev" or "electric")).ToList();
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string path, string bearer, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);   // the Backend reads the user from it
+        return await http.CreateClient(HttpClientName).SendAsync(request, ct);
+    }
+
+    private async Task<T?> GetAsync<T>(string path, string bearer, CancellationToken ct)
+    {
+        using var response = await SendAsync(path, bearer, ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+    }
+
+    private sealed record BackendVehicle(
+        string LicensePlate, string? EngineType, string? VehicleBrand, string? VehicleModel, string? VehicleColor, bool IsActive = true,
+        string? VehicleType = null);
+
+    // ── Lots: mock data, with the real spot counts of the Backend's own lot ──
+    public async Task<IReadOnlyList<NearbyLot>> SearchNearbyLotsAsync(GeoPoint origin, double radiusKm, CancellationToken ct)
+    {
+        await RefreshBackendLotAsync(ct);
+        return await mock.SearchNearbyLotsAsync(origin, radiusKm, ct);
+    }
+
+    public async Task<IReadOnlyList<ParkingLotInfo>> GetParkingLotsAsync(CancellationToken ct)
+    {
+        await RefreshBackendLotAsync(ct);
+        return await mock.GetParkingLotsAsync(ct);
+    }
+
+    public async Task<ParkingLotInfo?> GetParkingLotAsync(int lotId, CancellationToken ct)
+    {
+        if (lotId == NguyenHueLot.Id) await RefreshBackendLotAsync(ct);
+        return await mock.GetParkingLotAsync(lotId, ct);
+    }
+
+    public async Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
+    {
+        if (lotId == NguyenHueLot.Id) await RefreshBackendLotAsync(ct);   // its "under 15% free" surcharge needs the live count
+        return await mock.EstimateFeeAsync(lotId, start, durationMinutes, isGuest, ct);
+    }
+
+    /// <summary>
+    /// A failure hides the count ("chưa lấy được số chỗ") instead of failing the search: one lot's live count must not
+    /// break answers about the hundreds of others, and its price/rules are still right.
+    /// </summary>
+    private async Task RefreshBackendLotAsync(CancellationToken ct)
+    {
+        if (DateTimeOffset.UtcNow - _spotsFetchedAt < SpotsMaxAge) return;
+        try
+        {
+            using var response = await http.CreateClient(HttpClientName).GetAsync("api/v1/slots/facility-info", ct);
+            response.EnsureSuccessStatusCode();
+            var info = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendFacility>>(Json, ct))?.Data
+                       ?? throw new InvalidOperationException("facility-info returned no data");
+            mock.ApplyLiveSpots(NguyenHueLot.Id, info.AvailableSlots,
+                info.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList());
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not fetch the spot counts of {Lot} from the Backend; showing it without them", NguyenHueLot.Code);
+            mock.ApplyLiveSpots(NguyenHueLot.Id, null, null);
+        }
+        _spotsFetchedAt = DateTimeOffset.UtcNow;
+    }
+
+    private sealed record BackendFacility(int AvailableSlots, List<BackendFloor>? Floors);
+    private sealed record BackendFloor(string Name, int TotalSlots, int AvailableSlots);
+
+    // ── Not in the Backend yet → mock ──
+    public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => mock.GetPoliciesAsync(ct);
+    public Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct) => mock.GetActiveSessionsAsync(userId, ct);
+    public Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct) => mock.GetUserReservationsAsync(userId, ct);
+    public Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct) => mock.GetAccountAsync(userId, ct);
+    public Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct) =>
+        mock.ValidateReservationAsync(userId, request, ct);
+    public Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct) =>
+        mock.CreateReservationAsync(userId, request, ct);
+    public Task<BackendResult<CancellationQuote>> PreviewCancellationAsync(string userId, int reservationId, CancellationToken ct) =>
+        mock.PreviewCancellationAsync(userId, reservationId, ct);
+    public Task<BackendResult<CancellationQuote>> CancelReservationAsync(string userId, int reservationId, CancellationToken ct) =>
+        mock.CancelReservationAsync(userId, reservationId, ct);
+}

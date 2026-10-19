@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Use case trợ lý + cổng (interface) ra ngoài. Chỉ phụ thuộc Domain và các abstraction của Microsoft.Extensions,
-       KHÔNG biết ASP.NET Core, HttpClient, Gemini, Ollama hay Backend thật. -->
+  <!-- Assistant use cases + outbound ports (interfaces). Depends only on Domain and Microsoft.Extensions abstractions,
+       and knows NOTHING about ASP.NET Core, HttpClient, Ollama or the real Backend. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -21,6 +21,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SmartParking.Assistant.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Landmark directory generated from OpenStreetMap by tools/landmarks/build_landmarks.py -->
+    <EmbeddedResource Include="Tools\ParkingLots\Data\Landmarks.json" LogicalName="Landmarks.json" />
   </ItemGroup>
 
 </Project>

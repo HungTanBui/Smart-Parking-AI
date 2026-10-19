@@ -1,6 +1,6 @@
 namespace SmartParking.Assistant.Application.Speech;
 
-/// <summary>Định dạng âm thanh trả cho frontend: PCM 16-bit, 24 kHz, mono (phát trực tiếp bằng Web Audio).</summary>
+/// <summary>Audio format sent to the frontend: 16-bit PCM, 24 kHz, mono (played directly with Web Audio).</summary>
 public static class SpeechAudioFormat
 {
     public const int SampleRate = 24000;

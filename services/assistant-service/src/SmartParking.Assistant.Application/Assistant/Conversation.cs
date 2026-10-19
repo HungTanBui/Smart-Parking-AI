@@ -10,17 +10,17 @@ public sealed class Conversation(string id, string? userId)
     public string Id { get; } = id;
     public string? UserId { get; } = userId;
 
-    /// <summary>History định dạng trung lập (đổi provider LLM giữa chừng vẫn dùng tiếp được).</summary>
+    /// <summary>Provider-neutral history (switching LLM provider mid-conversation still works).</summary>
     public IReadOnlyList<LlmMessage> Messages { get; private set; } = [];
 
     public Dictionary<string, PendingAction> PendingActions { get; } = new();
 
-    /// <summary>Tuần tự hoá các request cùng một conversation (tránh 2 tab ghi history đè nhau).</summary>
+    /// <summary>Serialises requests of the same conversation (two tabs must not overwrite each other's history).</summary>
     public SemaphoreSlim Gate { get; } = new(1, 1);
 
     public void ReplaceHistory(List<LlmMessage> messages, int maxMessages)
     {
-        // Cắt từ đầu nhưng luôn bắt đầu ở một lượt user dạng text, không cắt giữa cặp tool call / tool result.
+        // Trim from the start but always begin at a user text turn, never between a tool call and its result.
         var start = Math.Max(0, messages.Count - maxMessages);
         while (start < messages.Count && !messages[start].IsUserText) start++;
         Messages = messages.GetRange(start, messages.Count - start);

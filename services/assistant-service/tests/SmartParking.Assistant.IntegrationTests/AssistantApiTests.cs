@@ -8,8 +8,8 @@ using Microsoft.Extensions.Configuration;
 namespace SmartParking.Assistant.IntegrationTests;
 
 /// <summary>
-/// Chạy toàn bộ pipeline HTTP (Api → Application → Infrastructure với Backend mock) trong bộ nhớ.
-/// Tắt mọi LLM → trợ lý luôn dùng chế độ dự phòng (SRS §6): kết quả ổn định, không gọi mạng, không tốn quota.
+/// Runs the whole HTTP pipeline (Api → Application → Infrastructure with the mock Backend) in memory.
+/// Every LLM is off → the assistant always uses fallback mode (SRS §6): stable results, no network, no quota.
 /// </summary>
 public class AssistantApiTests(AssistantApiTests.Factory factory) : IClassFixture<AssistantApiTests.Factory>
 {
@@ -22,7 +22,6 @@ public class AssistantApiTests(AssistantApiTests.Factory factory) : IClassFixtur
             {
                 ["Llm:Providers:0"] = "Disabled",
                 ["Llm:Providers:1"] = "Disabled",
-                ["Gemini:ApiKey"] = "",
                 ["Tts:Enabled"] = "false",
                 ["SerpApi:ApiKey"] = "",
                 ["MockData:Seed"] = "42",
@@ -62,7 +61,7 @@ public class AssistantApiTests(AssistantApiTests.Factory factory) : IClassFixtur
     [Fact]
     public async Task Chat_without_llm_degrades_to_fallback_with_real_backend_data()
     {
-        // Gần ĐH FPT HCM (Tăng Nhơn Phú) – Backend mock có nhiều bãi quanh đây.
+        // Near FPT University HCMC (Tăng Nhơn Phú) – the mock Backend has many lots around here.
         var response = await _client.PostAsJsonAsync("/api/assistant/chat", new
         {
             message = "tìm bãi đỗ xe gần đây",

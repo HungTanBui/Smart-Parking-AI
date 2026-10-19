@@ -5,10 +5,10 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>
-/// Chế độ suy giảm khi LLM không khả dụng (SRS 6.4.4 / 6.9.3):
-/// - Có GPS → xếp hạng bãi theo khoảng cách (không dùng AI).
-/// - Không có GPS → hướng dẫn dùng trang tìm kiếm / FAQ / hotline.
-/// Tuyệt đối không đoán ý định rồi thực hiện hành động thay người dùng.
+/// Degraded mode when the LLM is unavailable (SRS 6.4.4 / 6.9.3):
+/// - With GPS → rank lots by distance (no AI).
+/// - Without GPS → point to the search page / FAQ / hotline.
+/// Never guess the intent and act on the user's behalf.
 /// </summary>
 public sealed class FallbackResponder(IParkingBackendClient backend, IOptions<AssistantOptions> options, ILogger<FallbackResponder> logger)
 {
@@ -34,7 +34,7 @@ public sealed class FallbackResponder(IParkingBackendClient backend, IOptions<As
                     {
                         sb.Append(channel == AssistantChannel.Voice ? " " : "\n- ");
                         var distance = n.DistanceKm.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
-                        sb.Append($"{n.Lot.Name}, cách {distance} km, còn {n.Lot.AvailableSpots} chỗ, {Money.Format(n.Lot.HourlyRate)}/giờ.");
+                        sb.Append($"{n.Lot.Name}, cách {distance} km, {(n.Lot.SpotsUnknown ? "chưa rõ số chỗ trống" : $"còn {n.Lot.AvailableSpots} chỗ")}, {Money.Format(n.Lot.HourlyRate)}/giờ.");
                         actions.Add(AssistantAction.Navigate(n.Lot));
                     }
                 }
@@ -45,7 +45,7 @@ public sealed class FallbackResponder(IParkingBackendClient backend, IOptions<As
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogError(ex, "Fallback: không lấy được danh sách bãi gần");
+                logger.LogError(ex, "Fallback: could not fetch nearby lots");
             }
         }
 

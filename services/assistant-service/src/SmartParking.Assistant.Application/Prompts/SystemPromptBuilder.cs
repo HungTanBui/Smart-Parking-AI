@@ -3,10 +3,10 @@ using System.Text;
 namespace SmartParking.Assistant.Application.Prompts;
 
 /// <summary>
-/// Prompt chia 2 phần:
-/// - <see cref="BuildStatic"/>: quy tắc cố định (chỉ phụ thuộc kênh text/voice) – đặt ĐẦU prompt, giống hệt giữa các request
-///   nên model tự host (Ollama/vLLM) dùng lại được KV cache: đo trên CPU, 1.500 token prompt 42s → 2,5s khi trùng tiền tố.
-/// - <see cref="BuildContext"/>: thông tin đổi theo từng lượt (giờ, đăng nhập, GPS) – đặt ngay trước câu hỏi mới.
+/// The prompt has 2 parts:
+/// - <see cref="BuildStatic"/>: fixed rules (depend only on the text/voice channel) – placed FIRST, identical across requests
+///   so the self-hosted model (Ollama/vLLM) reuses the KV cache: measured on CPU, a 1,500-token prompt 42s → 2.5s with a shared prefix.
+/// - <see cref="BuildContext"/>: per-turn info (time, sign-in, GPS) – placed right before the new question.
 /// </summary>
 public static class SystemPromptBuilder
 {
@@ -18,10 +18,19 @@ public static class SystemPromptBuilder
         sb.AppendLine(context.IsAuthenticated
             ? "- Người dùng ĐÃ đăng nhập."
             : "- Người dùng CHƯA đăng nhập (khách vãng lai): không xem được xe/phiên đỗ/đặt chỗ; nếu cần, hướng dẫn đăng nhập.");
+        if (context.Profile is { } p)
+            sb.AppendLine($"- Hồ sơ người dùng: tên {Clip(p.FullName)}, SĐT {(string.IsNullOrWhiteSpace(p.PhoneNumber) ? "chưa cập nhật" : Clip(p.PhoneNumber))}, email {Clip(p.MaskedEmail)}.");
         sb.Append(context.Location is null
             ? "- Chưa có vị trí thiết bị. Muốn tìm bãi gần: đề nghị bật định vị, hoặc hỏi khu vực rồi dùng get_parking_lots."
             : "- Đã có vị trí GPS của thiết bị; search_nearby_parking_lots tự dùng vị trí này, không hỏi toạ độ.");
         return sb.ToString();
+    }
+
+    // User-editable text goes into the prompt: keep it one short line.
+    private static string Clip(string value)
+    {
+        var line = value.ReplaceLineEndings(" ").Trim();
+        return line.Length <= 100 ? line : line[..100];
     }
 
     public static string BuildStatic(ToolContext context)

@@ -7,9 +7,9 @@ using SmartParking.Assistant.Infrastructure;
 namespace SmartParking.Assistant.UnitTests;
 
 /// <summary>
-/// Dependency Rule của Clean Architecture: phụ thuộc chỉ trỏ VÀO TRONG (Api/Infrastructure → Application → Domain).
-/// Tham chiếu giữa các project đã chặn phần lớn; các test này chặn nốt đường vòng qua NuGet package
-/// (vd lỡ thêm HttpClient, MemoryCache hay ASP.NET Core vào Application).
+/// Clean Architecture Dependency Rule: dependencies only point INWARDS (Api/Infrastructure → Application → Domain).
+/// Project references block most of it; these tests close the back door through NuGet packages
+/// (e.g. accidentally adding HttpClient, MemoryCache or ASP.NET Core to Application).
 /// </summary>
 public class ArchitectureTests
 {
@@ -34,8 +34,8 @@ public class ArchitectureTests
     [Fact]
     public void Endpoints_use_application_ports_not_infrastructure()
     {
-        // Ngoại lệ có chủ đích: DevLlmEndpoints (chỉ Development) xuất dữ liệu fine-tune đúng định dạng wire của
-        // OpenAiCompatibleLlmClient. Program.cs (composition root) không nằm trong namespace Endpoints.
+        // Deliberate exception: DevLlmEndpoints (Development only) exports fine-tune data in the exact wire format of
+        // OpenAiCompatibleLlmClient. Program.cs (composition root) is not in the Endpoints namespace.
         var result = Types.InAssembly(typeof(AssistantEndpoints).Assembly)
             .That().ResideInNamespace($"{Api}.Endpoints")
             .And().DoNotHaveName(nameof(DevLlmEndpoints))
@@ -51,5 +51,5 @@ public class ArchitectureTests
     }
 
     private static string Describe(TestResult result) =>
-        "Vi phạm Dependency Rule: " + string.Join(", ", result.FailingTypeNames ?? []);
+        "Dependency Rule violation: " + string.Join(", ", result.FailingTypeNames ?? []);
 }

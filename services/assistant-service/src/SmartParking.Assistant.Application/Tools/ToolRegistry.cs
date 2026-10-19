@@ -17,7 +17,7 @@ public sealed class ToolRegistry
         _logger = logger;
     }
 
-    /// <summary>Khách chưa đăng nhập không được "thấy" các tool dữ liệu cá nhân → model không thể gọi nhầm.</summary>
+    /// <summary>Guests can't "see" personal-data tools → the model can't call them by mistake.</summary>
     public IReadOnlyList<AssistantTool> GetAvailable(bool isAuthenticated) =>
         _tools.Values.Where(t => t.IsEnabled && (isAuthenticated || !t.RequiresAuthentication)).ToList();
 
@@ -39,14 +39,15 @@ public sealed class ToolRegistry
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Tool {Tool} lỗi (conversation {ConversationId})", call.Name, context.ConversationId);
-            return ToolResult.Error("BACKEND_ERROR", "Hệ thống đang gặp sự cố khi lấy dữ liệu. Hãy xin lỗi người dùng và đề nghị thử lại sau.");
+            _logger.LogError(ex, "Tool {Tool} failed (conversation {ConversationId})", call.Name, context.ConversationId);
+            // Worded for the user: the fine-tuned model repeats tool error messages verbatim
+            return ToolResult.Error("BACKEND_ERROR", "Hệ thống đang gặp sự cố khi lấy dữ liệu, bạn vui lòng thử lại sau ít phút nhé.");
         }
     }
 
     /// <summary>
-    /// Hai lỗi do MODEL đoán sai tham số (không phải do người dùng): chỉ cách tự sửa để model gọi lại ngay trong lượt,
-    /// thay vì báo lỗi khó hiểu cho người dùng.
+    /// Two errors caused by the MODEL guessing arguments (not by the user): say how to self-correct so the model retries within the turn,
+    /// instead of showing the user a confusing error.
     /// </summary>
     private static ToolResult WithRecoveryHint(ToolResult result, ToolContext context) => result.ErrorCode switch
     {

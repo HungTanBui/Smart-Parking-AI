@@ -1,15 +1,15 @@
 """
-So sánh chất lượng trợ lý giữa các LLM provider (vd model tự host "Local" vs "Gemini").
+Measures assistant quality per LLM provider (currently only the self-hosted "Local" model).
 
-Yêu cầu: service chạy ở Development với MockData:Seed=42 (để dữ liệu khớp kỳ vọng), ví dụ:
+Requires: the service running in Development with MockData:Seed=42 (so the data matches the expectations), e.g.:
     $env:MockData__Seed=42; dotnet run --project SmartParking.AssistantService --launch-profile http
 
-Chạy:
-    python run_eval.py --base http://localhost:5006 --providers Local Gemini
-    python run_eval.py --providers Local --only nearby-basic find-car        # chạy vài case
-    python run_eval.py --providers Local --include-paid                      # gồm case tốn quota SerpApi
+Run:
+    python run_eval.py --base http://localhost:5006 --providers Local
+    python run_eval.py --providers Local --only nearby-basic find-car        # run a few cases
+    python run_eval.py --providers Local --include-paid                      # include cases that use SerpApi quota
 
-Chỉ dùng thư viện chuẩn Python 3.10+.
+Python 3.10+ standard library only.
 """
 import argparse
 import json
@@ -59,7 +59,7 @@ def arg_matches(expected, actual):
             return abs(float(actual) - float(expected)) < 1e-6
         except (TypeError, ValueError):
             return False
-    # chuỗi: so khớp không phân biệt dấu/hoa thường/ký tự phân cách (biển số "51K-123.45" == "51k12345")
+    # strings: compare ignoring diacritics/case/separators (plate "51K-123.45" == "51k12345")
     return alnum(expected) in alnum(actual or "")
 
 
@@ -71,43 +71,43 @@ def check(case, data):
     names = [c["name"] for c in calls]
 
     if data.get("degraded"):
-        problems.append(f"chế độ dự phòng ({debug.get('degradedReason')})")
+        problems.append(f"fallback mode ({debug.get('degradedReason')})")
     for t in exp.get("tools", []):
         if t not in names:
-            problems.append(f"thiếu tool {t} (đã gọi: {names or 'không gọi'})")
+            problems.append(f"missing tool {t} (called: {names or 'none'})")
     for t in exp.get("notTools", []):
         if t in names:
-            problems.append(f"gọi tool không được phép: {t}")
+            problems.append(f"called a forbidden tool: {t}")
     if exp.get("noTools") and names:
-        problems.append(f"không nên gọi tool nhưng đã gọi {names}")
+        problems.append(f"should not call tools but called {names}")
     for tool, args in exp.get("args", {}).items():
         last = next((c for c in reversed(calls) if c["name"] == tool), None)
         if last is None:
-            continue   # đã báo ở phần "thiếu tool"
+            continue   # already reported as "missing tool"
         actual_args = last.get("arguments") or {}
         for key, value in args.items():
             if not arg_matches(value, actual_args.get(key)):
-                problems.append(f"{tool}.{key}: mong đợi {value!r}, nhận {actual_args.get(key)!r}")
+                problems.append(f"{tool}.{key}: expected {value!r}, got {actual_args.get(key)!r}")
     if "pending" in exp and bool(data.get("pendingActions")) != exp["pending"]:
-        problems.append(f"bản nháp: mong đợi {exp['pending']}, nhận {bool(data.get('pendingActions'))}")
+        problems.append(f"draft: expected {exp['pending']}, got {bool(data.get('pendingActions'))}")
     for text in exp.get("replyContains", []):
         if fold(text) not in fold(data.get("reply", "")):
-            problems.append(f"câu trả lời thiếu '{text}'")
-    # Bắt lỗi "bịa": câu trả lời nhắc tới thông tin mà Backend KHÔNG cung cấp (vd khoảng cách khi không có GPS).
+            problems.append(f"reply is missing '{text}'")
+    # Catch "made-up" info: the reply mentions something the Backend did NOT provide (e.g. a distance without GPS).
     for text in exp.get("replyNotContains", []):
         if fold(text) in fold(data.get("reply", "")):
-            problems.append(f"câu trả lời bịa thông tin: chứa '{text}'")
+            problems.append(f"reply made up information: contains '{text}'")
     return problems
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://localhost:5006")
-    parser.add_argument("--providers", nargs="+", default=["Local", "Gemini"])
+    parser.add_argument("--providers", nargs="+", default=["Local"])
     parser.add_argument("--cases", default=str(HERE / "eval_cases.json"))
     parser.add_argument("--only", nargs="*")
-    parser.add_argument("--include-paid", action="store_true", help="gồm case gọi SerpApi (tốn quota)")
-    parser.add_argument("--delay", type=float, default=1.0, help="giây nghỉ giữa các request (tránh rate limit)")
+    parser.add_argument("--include-paid", action="store_true", help="include cases that call SerpApi (uses quota)")
+    parser.add_argument("--delay", type=float, default=1.0, help="seconds to wait between requests (avoids rate limits)")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--out", default=str(HERE / "results" / "eval_results.json"))
     args = parser.parse_args()
@@ -131,7 +131,7 @@ def main():
                 ms_total += ms_last
                 time.sleep(args.delay)
             if "debug" not in data:
-                sys.exit("Response không có debug info – hãy chạy service ở môi trường Development.")
+                sys.exit("The response has no debug info – run the service in the Development environment.")
             problems = check(case, data)
             rows.append({"id": case["id"], "ok": not problems, "problems": problems, "ms": ms_last,
                          "models": (data.get("debug") or {}).get("modelsUsed"), "reply": data.get("reply", "")[:300]})
@@ -146,10 +146,10 @@ def main():
             "latency_p95_ms": latencies[min(len(latencies) - 1, int(len(latencies) * 0.95))] if latencies else None,
         }
         report[provider] = {"summary": summary, "cases": rows}
-        print(f"  → {passed}/{len(rows)} đạt ({summary['accuracy']}%) · p50 {summary['latency_p50_ms']} ms · p95 {summary['latency_p95_ms']} ms")
+        print(f"  → {passed}/{len(rows)} passed ({summary['accuracy']}%) · p50 {summary['latency_p50_ms']} ms · p95 {summary['latency_p95_ms']} ms")
 
     Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"\nChi tiết: {args.out}")
+    print(f"\nDetails: {args.out}")
 
 
 if __name__ == "__main__":

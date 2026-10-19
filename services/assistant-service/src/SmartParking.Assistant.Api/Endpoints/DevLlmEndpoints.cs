@@ -4,9 +4,9 @@ using Microsoft.Extensions.Options;
 namespace SmartParking.Assistant.Api.Endpoints;
 
 /// <summary>
-/// CHỈ DEVELOPMENT. Cho bộ sinh dữ liệu fine-tune (services/assistant-service/llm/finetune/generate_dataset.py) lấy đúng system prompt,
-/// schema tool, định dạng câu hỏi và KẾT QUẢ TOOL THẬT của service → dữ liệu train khớp từng byte với lúc chạy thật.
-/// Không có endpoint nào ghi dữ liệu: prepare_reservation/prepare_cancellation chỉ tạo bản nháp (không lưu).
+/// DEVELOPMENT ONLY. Lets the fine-tune data generator (services/assistant-service/llm/finetune/generate_dataset.py) fetch the exact system prompt,
+/// tool schemas, question format and REAL TOOL RESULTS of the service → training data matches production byte for byte.
+/// No endpoint writes data: prepare_reservation/prepare_cancellation only build drafts (nothing is stored).
 /// </summary>
 public static class DevLlmEndpoints
 {
@@ -18,7 +18,7 @@ public static class DevLlmEndpoints
     {
         var group = app.MapGroup("/dev/llm").ExcludeFromDescription();
 
-        // Toàn bộ "đề bài" model nhìn thấy: system prompt theo kênh + bộ tool theo trạng thái đăng nhập.
+        // Everything the model sees: the per-channel system prompt + the tool set for the sign-in state.
         group.MapGet("/spec", (ToolRegistry tools) => Results.Ok(new
         {
             system = new
@@ -33,7 +33,7 @@ public static class DevLlmEndpoints
             }
         }));
 
-        // Câu hỏi của người dùng sau khi ghép bối cảnh lượt – đúng như adapter OpenAI gửi cho model.
+        // The user question after the turn context is attached – exactly what the OpenAI adapter sends to the model.
         group.MapPost("/turn", (TurnRequest request) =>
         {
             var context = Context(request.UserId, request.Latitude, request.Longitude, request.Channel, request.Now);
@@ -44,11 +44,11 @@ public static class DevLlmEndpoints
             });
         });
 
-        // Chạy tool thật và trả về đúng chuỗi "content" của tin nhắn role=tool.
+        // Run the real tool and return the exact "content" string of the role=tool message.
         group.MapPost("/execute-tool", async (ToolRequest request, ToolRegistry tools, CancellationToken ct) =>
         {
             var context = Context(request.UserId, request.Latitude, request.Longitude, request.Channel, request.Now);
-            // Backend mock dùng cùng "bây giờ" với bối cảnh (giờ mở cửa, giờ đã qua, phiên đỗ mẫu...).
+            // The mock Backend uses the same "now" as the context (opening hours, past times, sample sessions...).
             using var clock = request.Now is { } now ? VietnamTime.TravelTo(now) : null;
             var call = new LlmToolCall("dev", request.Name, request.Arguments ?? new JsonObject());
             var result = await tools.InvokeAsync(call, context, ct);
@@ -60,7 +60,7 @@ public static class DevLlmEndpoints
             });
         });
 
-        // Dữ liệu tham chiếu để sinh câu hỏi: xe của từng user mẫu.
+        // Reference data for generating questions: each sample user's vehicles.
         group.MapGet("/vehicles/{userId}", async (string userId, IParkingBackendClient backend, CancellationToken ct) =>
             Results.Ok(await backend.GetUserVehiclesAsync(userId, ct)));
 

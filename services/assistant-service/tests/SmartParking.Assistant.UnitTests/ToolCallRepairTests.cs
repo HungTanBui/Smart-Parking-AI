@@ -1,0 +1,289 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using SmartParking.Assistant.Application.Abstractions.Directions;
+using SmartParking.Assistant.Application.Assistant;
+using SmartParking.Assistant.Application.Llm;
+using SmartParking.Assistant.Application.Tools;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
+using SmartParking.Assistant.Domain.ValueObjects;
+using SmartParking.Assistant.Infrastructure.Backend.Mock;
+using SmartParking.Assistant.Infrastructure.Configuration;
+
+namespace SmartParking.Assistant.UnitTests;
+
+/// <summary>
+/// Misses of the random 100-case eval (09/10/2026, results/random_eval_v3.json): model v3 guessed lot_id from digits in the lot
+/// name, then stopped when blocked. The server must recognise the lot the user named – and NEVER pick one when several share the name.
+/// </summary>
+public class ToolCallRepairTests
+{
+    private static readonly MockParkingBackendClient Backend =
+        new(Options.Create(new MockDataOptions { Seed = 42 }), NullLogger<MockParkingBackendClient>.Instance);
+
+    private readonly ToolCallRepair _repair = new(Backend);
+
+    [Theory]
+    [InlineData("3 giờ chiều mai đặt giúp mình chỗ ở Landmark 81 trong 5 tiếng cho xe 51F-654.32", "prepare_reservation", 81, 5)]
+    [InlineData("giữ chỗ ở bãi Tân Hoà 2 lúc 5 giờ chiều mai, hai tiếng, xe 51K-123.45", "prepare_reservation", 2, 11)]
+    [InlineData("10 giờ sáng mai đặt giúp mình chỗ ở An Khang trong 2 tiếng cho xe 51F-654.32", "prepare_reservation", 1, 7)]
+    [InlineData("10 giờ sáng mai đặt giúp mình chỗ ở bãi Hoàng Quân 2 trong 4 tiếng cho xe 30A-678.90", "prepare_reservation", 123, 6)]
+    [InlineData("giữ chỗ ở An Khang lúc 9 giờ sáng mai, 1 tiếng rưỡi, xe 51K-123.45", "prepare_reservation", 123456, 7)]
+    [InlineData("gửi xe 3 giờ ở bãi 20k/Chiếc hết bao nhiêu tiền", "estimate_parking_fee", 20001, 9)]
+    [InlineData("từ đây tới bãi Tao Đàn mất bao lâu", "get_directions", 33, 3)]
+    [InlineData("giữ chỗ ở bãi 20k/Chiếc lúc 3 giờ chiều mai, hai tiếng, xe 51F-654.32", "prepare_reservation", 20000, 9)]
+    public async Task Replaces_guessed_lot_id_with_the_lot_the_user_named(string message, string tool, int guessed, int expected)
+    {
+        var history = new List<LlmMessage> { LlmMessage.User(message) };
+
+        var outcome = await _repair.RepairAsync(Call(tool, $$"""{"lot_id":{{guessed}}}"""), history, Context(message), CancellationToken.None);
+
+        Assert.Null(outcome.Reject);
+        Assert.Equal(expected, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Null(ToolGrounding.Check(outcome.Call with { Arguments = new JsonObject { ["lot_id"] = expected } }, history, outcome.GroundedLotIds));
+    }
+
+    [Fact]
+    public async Task Asks_back_when_several_lots_share_the_name()
+    {
+        // 6 lots are named "…24/24" – picking one at random reserves the wrong place.
+        const string message = "gửi xe 1 tiếng ở bãi ô tô 24/24 hết bao nhiêu tiền";
+
+        var outcome = await _repair.RepairAsync(Call("estimate_parking_fee", """{"lot_id":2424}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject?.ErrorCode);
+        Assert.Contains("24/24", outcome.Reject!.ErrorMessage);
+        Assert.False(ReplyGuard.LeaksInternals(outcome.Reject.ErrorMessage!));
+        Assert.Contains(10, ToolGrounding.SeenLotIds([LlmMessage.ToolResultFor(outcome.Call, outcome.Reject.ToModelPayload())]));
+    }
+
+    [Theory]
+    [InlineData("đặt chỗ lúc 8 giờ sáng mai cho xe 51K-123.45")]   // no lot named
+    [InlineData("đặt chỗ ở bãi số 3 giúp mình")]                    // a bare number is not a lot name
+    [InlineData("Bãi #3 (Bãi đỗ Công viên Tao Đàn) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?")]   // ID written by the user
+    public async Task Leaves_call_untouched_without_a_named_lot(string message)
+    {
+        var call = Call("prepare_reservation", """{"lot_id":3}""");
+
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Same(call, outcome.Call);
+        Assert.Null(outcome.Reject);
+        Assert.Null(outcome.Note);
+    }
+
+    [Fact]
+    public async Task Keeps_lot_id_that_an_earlier_lookup_returned()
+    {
+        var lookup = Call("get_parking_lots", """{"area_keyword":"Hoàng Quân 2"}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("bãi An Khang còn chỗ không"),
+            LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":6}]}}""")!),
+            LlmMessage.User("đặt cho mình 8 giờ mai")
+        };
+        var call = Call("prepare_reservation", """{"lot_id":6}""");
+
+        var outcome = await _repair.RepairAsync(call, history, Context("đặt cho mình 8 giờ mai"), CancellationToken.None);
+
+        Assert.Same(call, outcome.Call);
+    }
+
+    [Fact]
+    public async Task Turns_nearby_search_into_area_lookup_when_user_names_an_area()
+    {
+        const string message = "Tìm bãi giữ xe giá rẻ nhất ở quận 1";
+
+        var outcome = await _repair.RepairAsync(Call("search_nearby_parking_lots", """{"only_available":true}"""),
+            [LlmMessage.User(message)], Context(message, new GeoPoint(10.8512, 106.7980)), CancellationToken.None);
+
+        Assert.Equal("get_parking_lots", outcome.Call.Name);
+        Assert.Equal("Quận 1", outcome.Call.Arguments["area_keyword"]?.GetValue<string>());
+        Assert.True(outcome.Call.Arguments["only_available"]?.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("Bãi nào gần F-Town 1 còn chỗ?", "FPT Software F-Town 1")]
+    [InlineData("gửi xe gần hồ Hoàn Kiếm", "Hồ Hoàn Kiếm")]
+    public async Task Turns_nearby_search_into_landmark_lookup_when_user_names_a_landmark(string message, string landmark)
+    {
+        // Arrange
+        var call = Call("search_nearby_parking_lots", """{"only_available":true}""");
+
+        // Act
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, null), CancellationToken.None);
+
+        // Assert
+        Assert.Equal("get_parking_lots", outcome.Call.Name);
+        Assert.Equal(landmark, outcome.Call.Arguments["area_keyword"]?.GetValue<string>());
+        Assert.True(outcome.Call.Arguments["only_available"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Keeps_nearby_search_when_the_user_means_near_themselves()
+    {
+        // Arrange
+        const string message = "Bãi nào gần đây còn chỗ trống?";
+        var call = Call("search_nearby_parking_lots", "{}");
+
+        // Act
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, new GeoPoint(10.8411, 106.8099)), CancellationToken.None);
+
+        // Assert
+        Assert.Same(call, outcome.Call);
+    }
+
+    [Fact]
+    public async Task Keyword_search_matches_partial_lot_names()
+    {
+        var lots = await Backend.GetParkingLotsAsync(CancellationToken.None);
+
+        Assert.Contains(lots, l => l.Id == 10 && LotNameMatcher.MatchesKeyword(l, "bãi ô tô 24/24"));
+        Assert.Contains(lots, l => l.Id == 3 && LotNameMatcher.MatchesKeyword(l, "Tao Đàn"));
+        Assert.DoesNotContain(lots, l => l.Area!.EndsWith("Quận 10") && LotNameMatcher.MatchesKeyword(l, "Quận 1"));
+    }
+
+    [Fact]
+    public async Task Lot_lookup_with_guessed_id_asks_back_when_name_is_shared()
+    {
+        const string message = "để xe 3 giờ ở bãi 24/24 thì trả bao nhiêu";   // eval v5, r072: lot_id 2424
+
+        var outcome = await _repair.RepairAsync(Call("get_parking_lots", """{"lot_id":2424}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject?.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Lot_lookup_reads_id_from_web_ask_button_text()
+    {
+        // The "Ask the assistant" button sends "Bãi #28 (name)…"; model v5 put the whole phrase into area_keyword (eval r067).
+        const string message = "Bãi #28 (Bãi Giữ Xe Ô Tô & Xe Gắn Máy 24/24) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?";
+
+        var outcome = await _repair.RepairAsync(Call("get_parking_lots", """{"area_keyword":"Bãi #28 (Bãi Giữ Xe Ô Tô & Xe Gắn Máy 24/24)"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(28, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Null(outcome.Call.Arguments["area_keyword"]);
+    }
+
+    [Theory]
+    [InlineData("để ô tô ở Hoàng Quân 2 1 tiếng rưỡi thì trả bao nhiêu", 90)]
+    [InlineData("giữ chỗ lúc 3 giờ chiều mai, hai tiếng, xe 51F-654.32", 120)]
+    [InlineData("gửi nửa tiếng hết bao nhiêu", 30)]
+    [InlineData("gửi 1 tiếng 30 phút", 90)]
+    [InlineData("gửi 45 phút", 45)]
+    [InlineData("gửi xe 3 giờ ở bãi 20k/Chiếc hết bao nhiêu tiền", null)]   // "giờ" clashes with clock time → no guess
+    [InlineData("2 tiếng hay 3 tiếng thì rẻ hơn", null)]                     // 2 durations → no guess
+    public void Reads_duration_from_user_message(string message, int? minutes) =>
+        Assert.Equal(minutes, DurationMention.Find(message));
+
+    [Fact]
+    public async Task Fixes_duration_the_model_misread()
+    {
+        const string message = "để ô tô ở Hoàng Quân 2 1 tiếng rưỡi thì trả bao nhiêu";
+
+        var outcome = await _repair.RepairAsync(Call("estimate_parking_fee", """{"lot_id":6,"duration_minutes":150}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(90, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+        Assert.Equal(6, ToolGrounding.LotId(outcome.Call.Arguments));
+    }
+
+    [Theory]
+    [InlineData("gửi 3 tiếng từ 8 giờ sáng thứ hai tới ở bãi Hoàng Quân 2 hết bao nhiêu", "2026-10-17T08:00", "2026-10-19T08:00")]   // live run 16/10
+    [InlineData("8h sáng thứ hai tới", "2026-10-19T08:00", "2026-10-19T08:00")]   // already right → unchanged
+    [InlineData("thứ sáu 8h", "2026-10-16T08:00", "2026-10-23T08:00")]           // today, but 08:00 has passed → next week
+    [InlineData("thứ sáu 18h", "2026-10-23T18:00", "2026-10-16T18:00")]          // today, still ahead → today
+    [InlineData("ngày 20/10 lúc 8h", "2026-10-20T08:00", "2026-10-20T08:00")]    // numeric date → left to the model
+    public async Task Fixes_the_day_the_model_misread_keeping_its_time(string message, string given, string expected)
+    {
+        var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));   // Friday
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 180, ["start_time"] = given };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            [LlmMessage.User(message)], Context(message, now: now), CancellationToken.None);
+
+        Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+    }
+
+    [Theory]
+    [InlineData("đi tới bãi 20k/Chiếc bao xa", true, false, 9)]          // eval r098: answered "6 minutes" without calling get_directions
+    [InlineData("đi tới bãi 20k/Chiếc bao xa", false, false, null)]      // no GPS → no route possible
+    [InlineData("đi tới bãi 20k/Chiếc bao xa", true, true, null)]        // the model already called get_directions
+    [InlineData("gửi 2 tiếng ở bãi 20k/Chiếc hết bao nhiêu", true, false, null)]   // not a route question
+    [InlineData("đi tới An Khang bao xa", true, false, 7)]                 // eval v6 r023: the model only looked up the lot, then replied empty
+    [InlineData("từ đây tới bãi An Khang mất bao lâu", true, false, 7)]    // eval v6 r051
+    public async Task Calls_directions_when_model_answers_travel_question_without_route_data(
+        string message, bool hasLocation, bool alreadyRouted, int? expectedLot)
+    {
+        var lookup = Call("get_parking_lots", """{"area_keyword":"20k/Chiếc"}""");
+        var turn = new List<LlmMessage>
+        {
+            LlmMessage.User(message),
+            new() { Role = LlmRole.Assistant, ToolCalls = alreadyRouted ? [Call("get_directions", """{"lot_id":9}""")] : [lookup] },
+            LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":9}]}}""")!)
+        };
+
+        var call = await _repair.MissingDirectionsAsync(Context(message, hasLocation ? new GeoPoint(10.8512, 106.7980) : null), turn, CancellationToken.None);
+
+        Assert.Equal(expectedLot, call is null ? null : ToolGrounding.LotId(call.Arguments));
+    }
+
+    [Theory]
+    [InlineData("xe của mình gửi ở bãi nào vậy", "find_my_car")]   // eval v6 r003/r004
+    [InlineData("xe tôi đang đậu ở đâu", "find_my_car")]
+    [InlineData("tài khoản tôi có những xe nào", "get_my_vehicles")]
+    [InlineData("liệt kê xe đã đăng ký của tôi", "get_my_vehicles")]
+    public async Task Turns_vehicle_list_into_car_lookup_when_user_asks_where_the_car_is(string message, string expected)
+    {
+        var outcome = await _repair.RepairAsync(Call("get_my_vehicles", "{}"), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(expected, outcome.Call.Name);
+    }
+
+    [Theory]
+    [InlineData("đi tới bãi 20k/Chiếc bao xa", "get_directions")]              // eval v6 r081/r098: the model opened the map
+    [InlineData("từ đây tới bãi Tao Đàn mất bao lâu", "get_directions")]
+    [InlineData("dẫn đường tới bãi 20k/Chiếc", "start_navigation")]
+    [InlineData("chỉ đường cho mình tới bãi 20k/Chiếc, đi mất bao lâu", "start_navigation")]   // asked to navigate → unchanged
+    public async Task Turns_navigation_into_directions_when_user_only_asks_how_far(string message, string expected)
+    {
+        var outcome = await _repair.RepairAsync(Call("start_navigation", """{"lot_id":9}"""), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(expected, outcome.Call.Name);
+    }
+
+    [Fact]
+    public async Task Estimated_directions_scale_with_distance()
+    {
+        var client = new SmartParking.Assistant.Infrastructure.Directions.EstimatedDirectionsClient();
+        var origin = new GeoPoint(10.8512, 106.7980);
+
+        var near = await client.GetDirectionsAsync(origin, new GeoPoint(10.8550, 106.7980), TravelMode.TwoWheeler, CancellationToken.None);
+        var far = await client.GetDirectionsAsync(origin, new GeoPoint(10.7769, 106.7009), TravelMode.TwoWheeler, CancellationToken.None);
+
+        Assert.InRange(near.Routes[0].DistanceMeters, 400, 700);          // ~0,42 km chim bay × 1,3
+        Assert.True(far.Routes[0].DurationSeconds > near.Routes[0].DurationSeconds * 10);
+        Assert.DoesNotContain(far.OtherModes, m => m.TravelMode == nameof(TravelMode.TwoWheeler));
+    }
+
+    [Theory]
+    [InlineData("Mình chưa làm được vì bãi #81 chưa xuất hiện… Gọi get_parking_lots với area_keyword là tên bãi", true)]
+    [InlineData("Bãi Tao Đàn còn 17 chỗ, 15.000đ/giờ. Liên hệ support@smartparking.local nếu cần.", false)]
+    public void ReplyGuard_detects_internal_identifiers(string reply, bool leaks) =>
+        Assert.Equal(leaks, ReplyGuard.LeaksInternals(reply));
+
+    private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);
+
+    private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null) => new()
+    {
+        ConversationId = "test",
+        UserId = "user001",
+        UserMessage = message,
+        Location = location,
+        Now = now ?? DateTimeOffset.Now,
+        PendingActionTtl = TimeSpan.FromMinutes(15)
+    };
+}

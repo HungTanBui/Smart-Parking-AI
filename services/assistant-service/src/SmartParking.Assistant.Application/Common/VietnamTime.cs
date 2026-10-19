@@ -4,7 +4,7 @@ using System.Text;
 
 namespace SmartParking.Assistant.Application.Common;
 
-/// <summary>Toàn bộ thời gian hiển thị/diễn giải theo giờ Việt Nam (UTC+7, không có DST).</summary>
+/// <summary>All times are shown/interpreted in Vietnam time (UTC+7, no DST).</summary>
 public static partial class VietnamTime
 {
     public static readonly TimeSpan Offset = TimeSpan.FromHours(7);
@@ -13,12 +13,12 @@ public static partial class VietnamTime
 
     public static DateTimeOffset Now => DateTimeOffset.UtcNow.Add(SkewSlot.Value).ToOffset(Offset);
 
-    /// <summary>Độ lệch so với giờ thật; luôn 0 ngoài <see cref="TravelTo"/>.</summary>
+    /// <summary>Offset from real time; always 0 outside <see cref="TravelTo"/>.</summary>
     public static TimeSpan Skew => SkewSlot.Value;
 
     /// <summary>
-    /// CHỈ DÙNG Ở DEVELOPMENT (sinh dữ liệu fine-tune): coi "bây giờ" là <paramref name="now"/> trong luồng async hiện tại,
-    /// để kết quả Backend mock khớp với thời điểm ghi trong bối cảnh. Dispose để quay về giờ thật.
+    /// DEVELOPMENT ONLY (fine-tune data generation): treat <paramref name="now"/> as "now" in the current async flow,
+    /// so mock Backend results match the time stated in the context. Dispose to return to real time.
     /// </summary>
     public static IDisposable TravelTo(DateTimeOffset now)
     {
@@ -38,7 +38,7 @@ public static partial class VietnamTime
         value.ToOffset(Offset).ToString("HH:mm dd/MM/yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Parse thời gian do model sinh ra. Chuỗi không có offset được hiểu là giờ Việt Nam.
+    /// Parses a time produced by the model. Strings without an offset are read as Vietnam time.
     /// </summary>
     public static bool TryParse(string? input, out DateTimeOffset value)
     {

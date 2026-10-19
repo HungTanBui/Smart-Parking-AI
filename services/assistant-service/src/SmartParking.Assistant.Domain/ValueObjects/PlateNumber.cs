@@ -6,7 +6,7 @@ namespace SmartParking.Assistant.Domain.ValueObjects;
 
 public static class PlateNumber
 {
-    /// <summary>"51k 123.45" → "51K12345" để so khớp không phụ thuộc cách viết.</summary>
+    /// <summary>"51k 123.45" → "51K12345" so matching ignores how it was written.</summary>
     public static string Normalize(string? plate) =>
         new((plate ?? "").Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 

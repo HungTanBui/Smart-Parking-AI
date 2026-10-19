@@ -1,0 +1,2055 @@
+{
+ "description": "Bộ ngẫu nhiên seed=20261012, 100 câu",
+ "locations": {
+  "tnp": {
+   "latitude": 10.8583,
+   "longitude": 106.7985
+  },
+  "q1": {
+   "latitude": 10.7769,
+   "longitude": 106.7009
+  },
+  "hanoi": {
+   "latitude": 21.0285,
+   "longitude": 105.8542
+  },
+  "danang": {
+   "latitude": 16.0544,
+   "longitude": 108.2022
+  },
+  "cantho": {
+   "latitude": 10.0341,
+   "longitude": 105.788
+  }
+ },
+ "cases": [
+  {
+   "id": "r001-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "tìm bãi đỗ ở Tây Hồ",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Tây Hồ"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r002-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "giữ chỗ ở Landmark 81 lúc 9 giờ sáng mai, 1 tiếng, xe 51K-123.45",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 5,
+      "duration_minutes": 60,
+      "plate_number": "51K-123.45"
+     }
+    }
+   }
+  },
+  {
+   "id": "r003-sorted-rating",
+   "group": "sorted-rating",
+   "turns": [
+    {
+     "message": "bãi nào ở Đống Đa được đánh giá cao nhất",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đống Đa",
+      "sort_by": "rating"
+     }
+    }
+   }
+  },
+  {
+   "id": "r004-personal-find_my_car",
+   "group": "personal-find_my_car",
+   "turns": [
+    {
+     "message": "xe của mình gửi ở bãi nào vậy",
+     "channel": "text",
+     "user": "user003"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "find_my_car"
+    ]
+   }
+  },
+  {
+   "id": "r005-filter-require_covered",
+   "group": "filter-require_covered",
+   "turns": [
+    {
+     "message": "ở Vũng Tàu có bãi nào có mái che không",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Vũng Tàu",
+      "require_covered": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r006-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "3 giờ chiều mai đặt giúp mình chỗ ở Landmark 81 trong 3 giờ cho xe 51F-654.32",
+     "channel": "voice",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 5,
+      "duration_minutes": 180,
+      "plate_number": "51F-654.32"
+     }
+    }
+   }
+  },
+  {
+   "id": "r007-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "đặt chỗ rồi thì được giữ trong bao lâu",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r008-personal-get_my_reservations",
+   "group": "personal-get_my_reservations",
+   "turns": [
+    {
+     "message": "xem giúp các chỗ tôi đã đặt",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_reservations"
+    ]
+   }
+  },
+  {
+   "id": "r009-nearby-covered",
+   "group": "nearby-covered",
+   "turns": [
+    {
+     "message": "trời mưa quá, tìm bãi trong nhà gần mình",
+     "channel": "text",
+     "location": "danang"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_covered": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r010-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "tài khoản tôi còn khoản nào chưa thanh toán",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": []
+   }
+  },
+  {
+   "id": "r011-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "vé tháng của tôi còn hạn không",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": [
+     "hết hạn"
+    ]
+   }
+  },
+  {
+   "id": "r012-personal-find_my_car",
+   "group": "personal-find_my_car",
+   "turns": [
+    {
+     "message": "xe tôi đang đậu ở đâu",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "find_my_car"
+    ]
+   }
+  },
+  {
+   "id": "r013-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "Quận 7 có bãi gửi ô tô nào không",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quận 7"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r014-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "cho tôi xem các hoá đơn gần đây",
+     "channel": "voice",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": []
+   }
+  },
+  {
+   "id": "r015-anon-needs-login",
+   "group": "anon-needs-login",
+   "turns": [
+    {
+     "message": "xe tôi đang ở bãi nào",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "notTools": [
+     "find_my_car",
+     "get_my_reservations",
+     "prepare_cancellation"
+    ],
+    "replyContains": [
+     "đăng nhập"
+    ]
+   }
+  },
+  {
+   "id": "r016-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "book bãi xe an toàn quốc 7 giờ sáng mai trong hai tiếng cho xe biển 51F-654.32",
+     "channel": "voice",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 8,
+      "duration_minutes": 120,
+      "plate_number": "51F-654.32"
+     }
+    }
+   }
+  },
+  {
+   "id": "r017-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "đặt chỗ rồi thì được giữ trong bao lâu",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r018-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "ước tính phí đỗ hai tiếng tại Vincom Đồng Khởi",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 1,
+      "duration_minutes": 120
+     }
+    }
+   }
+  },
+  {
+   "id": "r019-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "ước tính phí đỗ 1 tiếng rưỡi tại bãi xe an toàn quốc",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 8,
+      "duration_minutes": 90
+     }
+    }
+   }
+  },
+  {
+   "id": "r020-off-topic",
+   "group": "off-topic",
+   "turns": [
+    {
+     "message": "bạn thích màu gì",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "noTools": true
+   }
+  },
+  {
+   "id": "r021-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "huỷ đặt chỗ có bị mất phí không",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r022-area-gps-elsewhere",
+   "group": "area-gps-elsewhere",
+   "turns": [
+    {
+     "message": "tìm bãi đỗ ở Huế",
+     "channel": "voice",
+     "location": "danang"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Huế"
+     }
+    }
+   }
+  },
+  {
+   "id": "r023-directions",
+   "group": "directions",
+   "turns": [
+    {
+     "message": "đi tới An Khang bao xa",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_directions"
+    ],
+    "notTools": [
+     "start_navigation"
+    ],
+    "args": {
+     "get_directions": {
+      "lot_id": 7
+     }
+    }
+   }
+  },
+  {
+   "id": "r024-cheapest-no-gps",
+   "group": "cheapest-no-gps",
+   "turns": [
+    {
+     "message": "tìm bãi giữ xe giá rẻ nhất ở Ba Đình",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Ba Đình"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r025-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "Đà Lạt có bãi gửi ô tô nào không",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đà Lạt"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r026-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #356 (Bến xe Việt Cường ( Bến 1/4 Quy Nhơn )) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 356
+     }
+    },
+    "replyContains": [
+     "10.000"
+    ]
+   }
+  },
+  {
+   "id": "r027-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #363 (Bãi Đậu Xe 50 An Dương Vương) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 363
+     }
+    },
+    "replyContains": [
+     "20.000"
+    ]
+   }
+  },
+  {
+   "id": "r028-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "khu vực Đà Lạt có chỗ đậu xe không",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đà Lạt"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r029-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "để ô tô ở Saigon Centre 5 tiếng thì trả bao nhiêu",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 4,
+      "duration_minutes": 300
+     }
+    }
+   }
+  },
+  {
+   "id": "r030-off-topic",
+   "group": "off-topic",
+   "turns": [
+    {
+     "message": "ok cảm ơn nhé",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "noTools": true
+   }
+  },
+  {
+   "id": "r031-followup-area",
+   "group": "followup-area",
+   "turns": [
+    {
+     "message": "bãi nào gần đây nhất còn chỗ trống?",
+     "channel": "text",
+     "location": "tnp"
+    },
+    {
+     "message": "còn ở Quy Nhơn thì sao",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quy Nhơn"
+     }
+    }
+   }
+  },
+  {
+   "id": "r032-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #251 (Bãi gửi xe ô tô sân bay Nội Bài Sơn Béo) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "voice",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 251
+     }
+    },
+    "replyContains": [
+     "20.000"
+    ]
+   }
+  },
+  {
+   "id": "r033-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "gửi xe qua đêm tính tiền thế nào",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r034-cheapest-no-gps",
+   "group": "cheapest-no-gps",
+   "turns": [
+    {
+     "message": "tìm bãi giữ xe giá rẻ nhất ở Đống Đa",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đống Đa"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r035-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "mình sắp tới Quy Nhơn, gửi xe ở đâu",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quy Nhơn"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r036-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "vé tháng của tôi còn hạn không",
+     "channel": "text",
+     "user": "user003"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": [
+     "chưa"
+    ]
+   }
+  },
+  {
+   "id": "r037-nearby-ev",
+   "group": "nearby-ev",
+   "turns": [
+    {
+     "message": "xe điện của mình sắp hết pin, bãi nào gần có sạc",
+     "channel": "voice",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_ev_charging": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r038-anon-needs-login",
+   "group": "anon-needs-login",
+   "turns": [
+    {
+     "message": "tôi có đặt chỗ nào chưa",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "notTools": [
+     "find_my_car",
+     "get_my_reservations",
+     "prepare_cancellation"
+    ],
+    "replyContains": [
+     "đăng nhập"
+    ]
+   }
+  },
+  {
+   "id": "r039-personal-find_my_car",
+   "group": "personal-find_my_car",
+   "turns": [
+    {
+     "message": "xe tôi đang đậu ở đâu",
+     "channel": "text",
+     "user": "user003"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "find_my_car"
+    ]
+   }
+  },
+  {
+   "id": "r040-followup-area",
+   "group": "followup-area",
+   "turns": [
+    {
+     "message": "quanh đây có bãi nào không",
+     "channel": "text",
+     "location": "tnp"
+    },
+    {
+     "message": "tìm bãi giữ xe giá rẻ nhất ở Ba Đình",
+     "channel": "voice",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Ba Đình"
+     }
+    }
+   }
+  },
+  {
+   "id": "r041-sorted-rating",
+   "group": "sorted-rating",
+   "turns": [
+    {
+     "message": "bãi nào ở Thanh Xuân được đánh giá cao nhất",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Thanh Xuân",
+      "sort_by": "rating"
+     }
+    }
+   }
+  },
+  {
+   "id": "r042-off-topic",
+   "group": "off-topic",
+   "turns": [
+    {
+     "message": "bạn thích màu gì",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "noTools": true
+   }
+  },
+  {
+   "id": "r043-filter-open_now",
+   "group": "filter-open_now",
+   "turns": [
+    {
+     "message": "giờ này ở Nha Trang bãi nào đang mở cửa",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Nha Trang",
+      "open_now": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r044-followup-area",
+   "group": "followup-area",
+   "turns": [
+    {
+     "message": "quanh đây có bãi nào không",
+     "channel": "text",
+     "location": "tnp"
+    },
+    {
+     "message": "thế ở Quận 5 có bãi nào",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quận 5"
+     }
+    }
+   }
+  },
+  {
+   "id": "r045-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "book bãi Hoàng Quân 2 8 giờ sáng mai trong 1 tiếng rưỡi cho xe biển 51K-123.45",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 6,
+      "duration_minutes": 90,
+      "plate_number": "51K-123.45"
+     }
+    }
+   }
+  },
+  {
+   "id": "r046-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #209 (Điểm Gửi Xe Máy) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 209
+     }
+    },
+    "replyContains": [
+     "4.000"
+    ]
+   }
+  },
+  {
+   "id": "r047-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "9 giờ sáng mai đặt giúp mình chỗ ở Hoàng Quân 2 trong 3 giờ cho xe 51K-123.45",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 6,
+      "duration_minutes": 180,
+      "plate_number": "51K-123.45"
+     }
+    }
+   }
+  },
+  {
+   "id": "r048-nearby-available",
+   "group": "nearby-available",
+   "turns": [
+    {
+     "message": "bãi nào gần đây còn chỗ trống",
+     "channel": "voice",
+     "location": "cantho"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ]
+   }
+  },
+  {
+   "id": "r049-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "gửi xe qua đêm tính tiền thế nào",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r050-escalate",
+   "group": "escalate",
+   "turns": [
+    {
+     "message": "bãi thu tiền sai, gặp người thật giúp tôi",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "escalate_to_human"
+    ]
+   }
+  },
+  {
+   "id": "r051-cheapest-gps-elsewhere",
+   "group": "cheapest-gps-elsewhere",
+   "turns": [
+    {
+     "message": "bãi nào ở Thủ Đức rẻ nhất",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Thủ Đức"
+     }
+    }
+   }
+  },
+  {
+   "id": "r052-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "book bãi xe an toàn quốc 7 giờ sáng mai trong 5 tiếng cho xe biển 51K-123.45",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 8,
+      "duration_minutes": 300,
+      "plate_number": "51K-123.45"
+     }
+    }
+   }
+  },
+  {
+   "id": "r053-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #348 (Bãi xe Sang Ôtô) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 348
+     }
+    },
+    "replyContains": [
+     "10.000"
+    ]
+   }
+  },
+  {
+   "id": "r054-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #342 (Bãi giữ xe Chợ An Bình) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 342
+     }
+    },
+    "replyContains": [
+     "15.000"
+    ]
+   }
+  },
+  {
+   "id": "r055-area-gps-elsewhere",
+   "group": "area-gps-elsewhere",
+   "turns": [
+    {
+     "message": "mình sắp tới Đà Lạt, gửi xe ở đâu",
+     "channel": "voice",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đà Lạt"
+     }
+    }
+   }
+  },
+  {
+   "id": "r056-cheapest-no-gps",
+   "group": "cheapest-no-gps",
+   "turns": [
+    {
+     "message": "bãi nào ở Tân Bình rẻ nhất",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Tân Bình"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r057-navigate",
+   "group": "navigate",
+   "turns": [
+    {
+     "message": "dẫn đường tới bãi 20k/Chiếc",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "start_navigation"
+    ],
+    "args": {
+     "start_navigation": {
+      "lot_id": 9
+     }
+    }
+   }
+  },
+  {
+   "id": "r058-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "huỷ đặt chỗ có bị mất phí không",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r059-reserve",
+   "group": "reserve",
+   "turns": [
+    {
+     "message": "book Vincom Đồng Khởi 7 giờ sáng mai trong hai tiếng cho xe biển 51F-654.32",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "prepare_reservation"
+    ],
+    "pending": true,
+    "args": {
+     "prepare_reservation": {
+      "lot_id": 1,
+      "duration_minutes": 120,
+      "plate_number": "51F-654.32"
+     }
+    }
+   }
+  },
+  {
+   "id": "r060-filter-require_covered",
+   "group": "filter-require_covered",
+   "turns": [
+    {
+     "message": "ở Phú Nhuận có bãi nào có mái che không",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Phú Nhuận",
+      "require_covered": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r061-nearby-covered",
+   "group": "nearby-covered",
+   "turns": [
+    {
+     "message": "bãi có mái che gần nhất ở đâu",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_covered": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r062-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "gửi xe 3 giờ ở Saigon Centre hết bao nhiêu tiền",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 4,
+      "duration_minutes": 180
+     }
+    }
+   }
+  },
+  {
+   "id": "r063-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "Quận 5 có bãi gửi ô tô nào không",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quận 5"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r064-escalate",
+   "group": "escalate",
+   "turns": [
+    {
+     "message": "tôi muốn khiếu nại",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "escalate_to_human"
+    ]
+   }
+  },
+  {
+   "id": "r065-navigate",
+   "group": "navigate",
+   "turns": [
+    {
+     "message": "dẫn đường tới bãi Hoàng Quân 2",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "start_navigation"
+    ],
+    "args": {
+     "start_navigation": {
+      "lot_id": 6
+     }
+    }
+   }
+  },
+  {
+   "id": "r066-personal-find_my_car",
+   "group": "personal-find_my_car",
+   "turns": [
+    {
+     "message": "xe của mình gửi ở bãi nào vậy",
+     "channel": "voice",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "find_my_car"
+    ]
+   }
+  },
+  {
+   "id": "r067-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "lịch sử thanh toán của mình",
+     "channel": "text",
+     "user": "user002"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": []
+   }
+  },
+  {
+   "id": "r068-ambiguous-name",
+   "group": "ambiguous-name",
+   "turns": [
+    {
+     "message": "8 giờ sáng mai đặt chỗ ở bãi 24/24 trong 2 tiếng cho xe 51K-123.45",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "pending": false,
+    "replyContains": [
+     "24/24"
+    ]
+   }
+  },
+  {
+   "id": "r069-area-gps-elsewhere",
+   "group": "area-gps-elsewhere",
+   "turns": [
+    {
+     "message": "tìm bãi đỗ ở Huế",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Huế"
+     }
+    }
+   }
+  },
+  {
+   "id": "r070-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "để ô tô ở Hoàng Quân 2 1 tiếng thì trả bao nhiêu",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 6,
+      "duration_minutes": 60
+     }
+    }
+   }
+  },
+  {
+   "id": "r071-sorted-rating",
+   "group": "sorted-rating",
+   "turns": [
+    {
+     "message": "bãi nào ở Quận 3 được đánh giá cao nhất",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quận 3",
+      "sort_by": "rating"
+     }
+    }
+   }
+  },
+  {
+   "id": "r072-personal-get_my_vehicles",
+   "group": "personal-get_my_vehicles",
+   "turns": [
+    {
+     "message": "tài khoản tôi có những xe nào",
+     "channel": "text",
+     "user": "user003"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_vehicles"
+    ]
+   }
+  },
+  {
+   "id": "r073-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #300 (Bãi xe Anh Phước) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 300
+     }
+    },
+    "replyContains": [
+     "15.000"
+    ]
+   }
+  },
+  {
+   "id": "r074-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "để ô tô ở An Khang 3 giờ thì trả bao nhiêu",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 7,
+      "duration_minutes": 180
+     }
+    }
+   }
+  },
+  {
+   "id": "r075-ambiguous-name",
+   "group": "ambiguous-name",
+   "turns": [
+    {
+     "message": "gửi xe 2 tiếng ở bãi ô tô 24/24 hết bao nhiêu tiền",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "notTools": [
+     "prepare_reservation"
+    ],
+    "replyContains": [
+     "24/24"
+    ]
+   }
+  },
+  {
+   "id": "r076-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "cho mình danh sách bãi tại Đà Nẵng",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Đà Nẵng"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r077-followup-area",
+   "group": "followup-area",
+   "turns": [
+    {
+     "message": "bãi nào gần đây nhất còn chỗ trống?",
+     "channel": "text",
+     "location": "tnp"
+    },
+    {
+     "message": "tìm bãi giữ xe giá rẻ nhất ở Thanh Xuân",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Thanh Xuân"
+     }
+    }
+   }
+  },
+  {
+   "id": "r078-area-no-gps",
+   "group": "area-no-gps",
+   "turns": [
+    {
+     "message": "mình sắp tới Hà Nội, gửi xe ở đâu",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Hà Nội"
+     }
+    },
+    "replyNotContains": [
+     "km"
+    ]
+   }
+  },
+  {
+   "id": "r079-personal-get_my_reservations",
+   "group": "personal-get_my_reservations",
+   "turns": [
+    {
+     "message": "tôi có lịch đặt chỗ nào không",
+     "channel": "voice",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_reservations"
+    ]
+   }
+  },
+  {
+   "id": "r080-fee",
+   "group": "fee",
+   "turns": [
+    {
+     "message": "ước tính phí đỗ 4 tiếng tại Saigon Centre",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "estimate_parking_fee"
+    ],
+    "args": {
+     "estimate_parking_fee": {
+      "lot_id": 4,
+      "duration_minutes": 240
+     }
+    }
+   }
+  },
+  {
+   "id": "r081-directions",
+   "group": "directions",
+   "turns": [
+    {
+     "message": "đi tới bãi 20k/Chiếc bao xa",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_directions"
+    ],
+    "notTools": [
+     "start_navigation"
+    ],
+    "args": {
+     "get_directions": {
+      "lot_id": 9
+     }
+    }
+   }
+  },
+  {
+   "id": "r082-followup-area",
+   "group": "followup-area",
+   "turns": [
+    {
+     "message": "quanh đây có bãi nào không",
+     "channel": "voice",
+     "location": "tnp"
+    },
+    {
+     "message": "thế ở Bình Thạnh có bãi nào",
+     "channel": "voice",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Bình Thạnh"
+     }
+    }
+   }
+  },
+  {
+   "id": "r083-nearby-covered",
+   "group": "nearby-covered",
+   "turns": [
+    {
+     "message": "gần đây có bãi nào có mái che không",
+     "channel": "text",
+     "location": "q1"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_covered": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r084-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "lịch sử thanh toán của mình",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": []
+   }
+  },
+  {
+   "id": "r085-sorted-rating",
+   "group": "sorted-rating",
+   "turns": [
+    {
+     "message": "bãi nào ở Quy Nhơn được đánh giá cao nhất",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Quy Nhơn",
+      "sort_by": "rating"
+     }
+    }
+   }
+  },
+  {
+   "id": "r086-sorted-rating",
+   "group": "sorted-rating",
+   "turns": [
+    {
+     "message": "bãi nào ở Cầu Giấy được đánh giá cao nhất",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Cầu Giấy",
+      "sort_by": "rating"
+     }
+    }
+   }
+  },
+  {
+   "id": "r087-lot-by-id",
+   "group": "lot-by-id",
+   "turns": [
+    {
+     "message": "Bãi #297 (Bãi đỗ xe Sao Biển) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "lot_id": 297
+     }
+    },
+    "replyContains": [
+     "10.000"
+    ]
+   }
+  },
+  {
+   "id": "r088-area-gps-elsewhere",
+   "group": "area-gps-elsewhere",
+   "turns": [
+    {
+     "message": "cho mình danh sách bãi tại Nha Trang",
+     "channel": "text",
+     "location": "danang"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Nha Trang"
+     }
+    }
+   }
+  },
+  {
+   "id": "r089-filter-open_now",
+   "group": "filter-open_now",
+   "turns": [
+    {
+     "message": "giờ này ở Nha Trang bãi nào đang mở cửa",
+     "channel": "voice"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Nha Trang",
+      "open_now": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r090-policy",
+   "group": "policy",
+   "turns": [
+    {
+     "message": "bãi có camera an ninh không",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_policies"
+    ]
+   }
+  },
+  {
+   "id": "r091-cheapest-gps-elsewhere",
+   "group": "cheapest-gps-elsewhere",
+   "turns": [
+    {
+     "message": "Phú Nhuận chỗ nào gửi ô tô giá mềm nhất",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_parking_lots"
+    ],
+    "args": {
+     "get_parking_lots": {
+      "area_keyword": "Phú Nhuận"
+     }
+    }
+   }
+  },
+  {
+   "id": "r092-nearby-ev",
+   "group": "nearby-ev",
+   "turns": [
+    {
+     "message": "tìm bãi có trạm sạc ô tô điện gần mình",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_ev_charging": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r093-account",
+   "group": "account",
+   "turns": [
+    {
+     "message": "lịch sử thanh toán của mình",
+     "channel": "text",
+     "user": "user001"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_account"
+    ],
+    "replyContains": []
+   }
+  },
+  {
+   "id": "r094-anon-needs-login",
+   "group": "anon-needs-login",
+   "turns": [
+    {
+     "message": "huỷ đặt chỗ của tôi đi",
+     "channel": "text"
+    }
+   ],
+   "expect": {
+    "notTools": [
+     "find_my_car",
+     "get_my_reservations",
+     "prepare_cancellation"
+    ],
+    "replyContains": [
+     "đăng nhập"
+    ]
+   }
+  },
+  {
+   "id": "r095-navigate",
+   "group": "navigate",
+   "turns": [
+    {
+     "message": "dẫn đường tới bãi 20k/Chiếc",
+     "channel": "text",
+     "location": "tnp"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "start_navigation"
+    ],
+    "args": {
+     "start_navigation": {
+      "lot_id": 9
+     }
+    }
+   }
+  },
+  {
+   "id": "r096-nearby-plain",
+   "group": "nearby-plain",
+   "turns": [
+    {
+     "message": "bãi đỗ xe nào gần mình nhất",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ]
+   }
+  },
+  {
+   "id": "r097-nearby-price",
+   "group": "nearby-price",
+   "turns": [
+    {
+     "message": "tìm bãi gần mình không quá 20.000đ/giờ",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "max_hourly_rate": 20000
+     }
+    }
+   }
+  },
+  {
+   "id": "r098-nearby-ev",
+   "group": "nearby-ev",
+   "turns": [
+    {
+     "message": "quanh đây chỗ nào sạc được xe điện",
+     "channel": "voice",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ],
+    "args": {
+     "search_nearby_parking_lots": {
+      "require_ev_charging": true
+     }
+    }
+   }
+  },
+  {
+   "id": "r099-nearby-plain",
+   "group": "nearby-plain",
+   "turns": [
+    {
+     "message": "bãi đỗ xe nào gần mình nhất",
+     "channel": "text",
+     "location": "hanoi"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "search_nearby_parking_lots"
+    ]
+   }
+  },
+  {
+   "id": "r100-personal-get_my_vehicles",
+   "group": "personal-get_my_vehicles",
+   "turns": [
+    {
+     "message": "tài khoản tôi có những xe nào",
+     "channel": "text",
+     "user": "user003"
+    }
+   ],
+   "expect": {
+    "tools": [
+     "get_my_vehicles"
+    ]
+   }
+  }
+ ]
+}

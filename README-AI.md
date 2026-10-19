@@ -1,97 +1,105 @@
-# Smart Parking System – Nhóm AI
+# Smart Parking System – AI group
 
-GROUP 1 · HCM26_CPL_NET_07. Microservice; mỗi service tự tổ chức theo Clean Architecture – chi tiết ở
+GROUP 1 · HCM26_CPL_NET_07. Microservices; each service is organised with Clean Architecture – details in
 [docs/architecture.md](docs/architecture.md).
 
-| Service | Công nghệ | Chức năng | Trạng thái |
+| Service | Technology | Purpose | Status |
 |---|---|---|---|
-| [assistant-service](services/assistant-service) | .NET 10 | Trợ lý AI chat + giọng nói: tìm/gợi ý bãi, phí, chính sách, xe của tôi, soạn bản nháp đặt/huỷ chỗ, chỉ đường | Chạy được với Backend mock |
-| [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 + model đọc chữ riêng, chạy ONNX Runtime | Nhận diện biển số VN, loại xe, ô đỗ có xe / đỗ sai chỗ từ ảnh camera | Chạy được; model train trên dataset biển VN |
+| [assistant-service](services/assistant-service) | .NET 10 | AI chat + voice assistant: find/suggest lots, fees, policies, my vehicles, reservation/cancellation drafts, directions | Runs against the mock Backend |
+| [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 + own plate reader, on ONNX Runtime | VN licence plates, vehicle type, occupied / wrong-spot detection from camera images | Runs; models trained on a VN plate dataset |
 
 ```
 SmartParkingSystem/
-├── SmartParkingSystem.slnx       # mọi project .NET
-├── docker-compose.yml, .env.example  # assistant + Ollama (LLM tự host) + vision; mẫu biến môi trường
-├── contracts/                    # OpenAPI của assistant & vision, .proto gRPC đề xuất cho Backend
+├── SmartParkingSystem.slnx       # every .NET project
+├── docker-compose.yml, .env.example  # assistant + Ollama (self-hosted LLM) + vision; environment variable template
+├── contracts/                    # assistant & vision OpenAPI, gRPC .proto proposals for the Backend
 ├── services/
-│   ├── assistant-service/        # src/ (Domain, Application, Infrastructure, Api), tests/, llm/ (Python)
+│   ├── assistant-service/        # src/ (Domain, Application, Infrastructure, Api), tests/, llm/ + stt/ (Python)
 │   └── vision-service/           # app/ (domain, application, infrastructure, api), tests/, eval/
-└── docs/                         # architecture.md, samples/ (âm thanh TTS mẫu)
+└── docs/                         # architecture.md, research/ (LLM & STT comparison), samples/ (sample TTS audio)
 ```
 
-## Chạy lần đầu (sau khi clone)
+> **Landmark directory:** "bãi gần <place>" understands ~5,000 well-known places generated from OpenStreetMap – see [services/assistant-service/tools/landmarks](services/assistant-service/tools/landmarks/README.md). Map data © OpenStreetMap contributors (ODbL).
 
-Repo **không chứa API key nào**. Clone về chạy được ngay; thiếu key thì tính năng tương ứng tự tắt, không lỗi:
+> **Team guide (Vietnamese):** install the v6 model, run the assistant with the Backend/Frontend and use Navi – [docs/HUONG_DAN_AI.md](docs/HUONG_DAN_AI.md).
 
-| Thiếu | Điều xảy ra | Cách bật |
+## First run (after cloning)
+
+The repo **contains no API keys**. It runs right after cloning; a missing key just turns the matching feature off, no errors:
+
+| Missing | What happens | How to enable |
 |---|---|---|
-| Gemini key **và** Ollama | Trợ lý trả lời ở **chế độ dự phòng** (theo luật, dùng dữ liệu Backend) – chưa hiểu câu phức tạp | Gemini key, hoặc cài Ollama + model tự host |
-| Gemini key | Không có giọng đọc phía server → trang voice-test dùng giọng của trình duyệt | Gemini key |
-| SerpApi key | Ẩn tool chỉ đường thời gian thực (vẫn trả link Google Maps) | SerpApi key |
-| Model tự host (`.gguf` ~4,7 GB, không có trong git) | Bỏ qua provider `Local`, dùng Gemini | Xin file từ người phụ trách AI → `llm/finetune/import_to_ollama.ps1` |
+| Ollama + self-hosted model | The assistant answers in **fallback mode** (rule-based, using Backend data) – no complex understanding | Install Ollama + import the model (`llm/finetune/import_to_ollama.ps1`, ask the AI owner for the ~4.7 GB `.gguf`) |
+| Azure Speech key **and** Piper | No server-side voice → the `/demo` test page uses the browser's voice (Edge: HoaiMy Natural) | Run self-hosted Piper – free, no key: `services/assistant-service/tts/piper/start_piper.ps1`; or an Azure key (`Tts:Providers` = Azure → Piper) |
+| SerpApi key | The real-time directions tool is hidden (Google Maps links are still returned) | SerpApi key |
 
-**Mỗi người dùng key của riêng mình** (dùng chung → chung hạn mức, dễ lộ). Gemini: lấy miễn phí ở
-https://aistudio.google.com · SerpApi: https://serpapi.com.
+**Everyone uses their own keys** (sharing means a shared quota and leaks). Azure Speech: create a **Speech** resource on the **F0** tier (free 500,000 characters/month, region
+`southeastasia`) at https://portal.azure.com – students use *Azure for Students* (no card) · SerpApi: https://serpapi.com.
 
-### Cách 1 – chạy trực tiếp (máy dev, khuyến nghị)
+### Option 1 – run directly (dev machine, recommended)
 
-Yêu cầu: .NET SDK 10 (cùng phiên bản với Backend).
+Requires: .NET SDK 10 (same version as the Backend).
 
 ```powershell
 cd services/assistant-service/src/SmartParking.Assistant.Api
-dotnet user-secrets set "Gemini:ApiKey" "<key của bạn>"     # tuỳ chọn
-dotnet user-secrets set "SerpApi:ApiKey" "<key của bạn>"    # tuỳ chọn
-dotnet run --launch-profile http                            # http://localhost:5006/dev/voice-test
+dotnet user-secrets set "AzureSpeech:Key" "<your key>"   # optional – neural voice (vi-VN-HoaiMyNeural)
+dotnet user-secrets set "SerpApi:ApiKey" "<your key>"    # optional
+dotnet run --launch-profile http                            # http://localhost:5006/demo (trang test)
 ```
 
-`user-secrets` lưu key **trên máy bạn**, ngoài thư mục project
-(`%APPDATA%\Microsoft\UserSecrets\smartparking-assistant-service\secrets.json`) → không bao giờ lên git.
-Chưa cài Ollama mà có Gemini key: chạy nhanh hơn nếu đặt Gemini trước –
-`$env:Llm__Providers__0="Gemini"; $env:Llm__Providers__1="Local"` rồi `dotnet run`.
+`user-secrets` stores keys **on your machine**, outside the project folder
+(`%APPDATA%\Microsoft\UserSecrets\smartparking-assistant-service\secrets.json`) → never in git.
+The assistant **uses no cloud LLM** (Gemini removed 06/10/2026): every conversation is handled by the self-hosted model, data never leaves the server.
+On a CPU-only laptop each turn takes ~40 s; a GPU machine (or a vLLM server) is much faster.
 
-vision-service không cần key: xem [services/vision-service/README.md](services/vision-service/README.md)
-(chỉ chạy service: `pip install -r requirements.txt` – không cần PyTorch; train / chạy test đầy đủ:
-`requirements-dev.txt`, có PyTorch nên tải khá lâu).
+vision-service needs no key: see [services/vision-service/README.md](services/vision-service/README.md)
+(`pip install -r requirements-dev.txt` – includes PyTorch, so it takes a while).
 
-### Cách 2 – Docker Compose (assistant + Ollama + vision)
+### Option 2 – Docker Compose (assistant + Ollama + vision)
 
 ```powershell
-copy .env.example .env      # rồi điền key của bạn vào .env (file này đã nằm trong .gitignore)
+copy .env.example .env      # then fill your keys into .env (already in .gitignore)
 docker compose up -d --build
 ```
 
-## Chạy assistant-service – ghi chú
+Import the fine-tuned model into the container, enable the `/demo` page (`ASSISTANT_ENVIRONMENT=Demo`) and create an HTTPS link: see [docs/deploy-assistant.md](docs/deploy-assistant.md).
 
-- Swagger: http://localhost:5006/swagger · Trang test giọng nói: http://localhost:5006/dev/voice-test
-- LLM theo thứ tự `Llm:Providers` (mặc định `["Local", "Gemini"]`): model tự host qua Ollama trước, lỗi thì Gemini,
-  không có LLM nào thì chế độ dự phòng vẫn trả lời bằng dữ liệu Backend. Model tự host & fine-tune:
+## Running assistant-service – notes
+
+- Swagger: http://localhost:5006/swagger · Assistant test page: http://localhost:5006/demo – same design system as the React web app
+  (light/dark theme, fonts, colours): chat + microphone, a map of 461 lots, sample-user picker, ready-made test scenarios.
+- **Deploying for others to try** (HTTPS link, phones can use the microphone): [docs/deploy-assistant.md](docs/deploy-assistant.md).
+- LLM: `Llm:Providers` = `["Local"]` – self-hosted model via Ollama (OpenAI API; switching to vLLM only changes `LocalLlm:BaseUrl`);
+  without Ollama, fallback mode still answers from Backend data. Self-hosted model & fine-tuning:
   [services/assistant-service/llm/README.md](services/assistant-service/llm/README.md).
-- Backend hiện là **mock** (105 bãi từ địa điểm thật quanh 5 cơ sở ĐH FPT; `MockData:Seed` để tái hiện).
-  Khi Backend công bố gRPC → thêm `GrpcParkingBackendClient`, xem `contracts/protos/parking-backend.proto`.
+- The Backend is currently a **mock**: 461 lots, 444 of them real Google Maps places in 10 provinces/cities. Rebuild with
+  `services/assistant-service/tools/mockdata/fetch_real_places.py`. `MockData:Seed` fixes the simulated parts (prices, free spots).
+  Once the Backend services run → add `GrpcParkingBackendClient`, see `contracts/protos/backend/` (proposals on the Backend's real protos).
 
 ## API cho Frontend
 
-`contracts/assistant-api.json` (OpenAPI). Mọi response cùng một khuôn:
+`contracts/assistant-api.json` (OpenAPI). Every response has the same shape:
 
 ```json
 { "success": true, "message": "Xử lý thành công.", "errorCode": null, "data": { "conversationId": "…", "reply": "…" }, "timestamp": "…" }
 ```
 
-| Endpoint | Mô tả |
+| Endpoint | Description |
 |---|---|
-| `POST /api/assistant/chat` | Tin nhắn text hoặc transcript giọng nói (`channel: "voice"`), kèm GPS nếu có |
-| `POST /api/assistant/conversations/{id}/actions/{actionId}/confirm` | Người dùng xác nhận / huỷ bản nháp đặt hoặc huỷ chỗ |
-| `DELETE /api/assistant/conversations/{id}` | Kết thúc hội thoại |
-| `GET /api/assistant/speech/{speechId}` | Stream giọng đọc câu trả lời (PCM 16-bit, 24 kHz) |
+| `POST /api/assistant/chat` | Text message or voice transcript (`channel: "voice"`), with GPS when available |
+| `POST /api/assistant/conversations/{id}/actions/{actionId}/confirm` | The user confirms / rejects a reservation or cancellation draft |
+| `DELETE /api/assistant/conversations/{id}` | End the conversation |
+| `GET /api/assistant/speech/{speechId}` | Stream the spoken reply (16-bit PCM, 24 kHz) |
 
-## Chạy vision-service
+## Running vision-service
 
-Xem [services/vision-service/README.md](services/vision-service/README.md) – `python -m app.main`, API ở http://localhost:5001/docs.
+See [services/vision-service/README.md](services/vision-service/README.md) – `python -m app.main`, API at http://localhost:5001/docs.
 
-## Kiểm thử
+## Testing
 
 ```powershell
 dotnet test SmartParkingSystem.slnx                       # unit + architecture + integration
-cd services/assistant-service/llm; python eval/run_eval.py --providers Gemini   # chất lượng trợ lý (service phải đang chạy)
+cd services/assistant-service/llm; python eval/run_eval.py --providers Local   # assistant quality (service + Ollama must be running)
 cd services/vision-service; .venv\Scripts\python -m pytest; .venv\Scripts\python -m eval.run_eval
+cd services/assistant-service/stt; .venv\Scripts\python -m pytest       # STT benchmark (see stt/README.md)
 ```

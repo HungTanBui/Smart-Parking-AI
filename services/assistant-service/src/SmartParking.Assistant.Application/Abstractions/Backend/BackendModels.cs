@@ -17,12 +17,20 @@ public sealed record ParkingLotInfo(
     bool HasCoveredRoof,
     bool HasElevator)
 {
-    public bool IsFull => AvailableSpots <= 0;
+    /// <summary>The live count could not be fetched: AvailableSpots is stale and must not be shown.</summary>
+    public bool SpotsUnknown { get; init; }
+    public bool IsFull => !SpotsUnknown && AvailableSpots <= 0;
 
-    /// <summary>Các loại xe bãi nhận – giá trị trong <see cref="VehicleCategories"/>.</summary>
+    /// <summary>Tariffs that don't fit "rate per hour" (e.g. "30.000đ / 90 phút đầu, sau đó 10.000đ/giờ"); null = HourlyRate/OvernightRate say it all.</summary>
+    public string? PriceNote { get; init; }
+    public string? OvernightNote { get; init; }
+    /// <summary>Lot-specific house rules and hotline.</summary>
+    public string? Rules { get; init; }
+
+    /// <summary>Vehicle types the lot accepts – values from <see cref="VehicleCategories"/>.</summary>
     public IReadOnlyList<string> VehicleTypes { get; init; } = [VehicleCategories.Car];
 
-    /// <summary>Khu vực (vd "TP.HCM – Thủ Đức") để tìm theo vùng.</summary>
+    /// <summary>Area (e.g. "TP.HCM – Thủ Đức") for area search.</summary>
     public string? Area { get; init; }
 
     public bool AcceptsCars => VehicleTypes.Contains(VehicleCategories.Car);
@@ -30,9 +38,35 @@ public sealed record ParkingLotInfo(
     public double? Rating { get; init; }
     public int ReviewCount { get; init; }
 
-    /// <summary>Có thể gợi ý/đặt cho ô tô ngay lúc này.</summary>
+    /// <summary>Can be suggested/reserved for a car right now.</summary>
     public bool IsBookableForCars => AcceptsCars && !IsFull && IsOpenNow;
+
+    /// <summary>[B2] Free spots per floor/zone – counts only Free spots (not Maintenance/Reserved).</summary>
+    public IReadOnlyList<FloorAvailability> Floors { get; init; } = [];
+
+    /// <summary>[B3] Monthly passes the lot sells (capped at 30% of all spots – US-4.5).</summary>
+    public IReadOnlyList<MonthlyPlan> MonthlyPlans { get; init; } = [];
 }
+
+public sealed record UserProfile(string FullName, string? PhoneNumber, string MaskedEmail);
+
+public sealed record AccountSummary(
+    IReadOnlyList<SubscriptionInfo> Subscriptions,
+    IReadOnlyList<OutstandingPaymentInfo> OutstandingPayments,
+    bool BookingLocked,
+    IReadOnlyList<ReceiptInfo> Receipts);
+
+/// <summary>Type as in <see cref="MonthlyPlan"/>: "random" | "reserved_24_7". SlotCode only for fixed spots.</summary>
+public sealed record SubscriptionInfo(string LotName, string Type, string PlateNumber, DateTimeOffset ValidFrom, DateTimeOffset ValidUntil, string? SlotCode);
+
+public sealed record OutstandingPaymentInfo(decimal Amount, string Reason, DateTimeOffset CreatedAt);
+
+public sealed record ReceiptInfo(string LotName, decimal Amount, string PaymentMethod, DateTimeOffset PaidAt, string Description);
+
+public sealed record FloorAvailability(string Floor, int AvailableSpots, int TotalSpots);
+
+/// <summary>Type: "random" (any free spot) | "reserved_24_7" (fixed spot 24/7).</summary>
+public sealed record MonthlyPlan(string Type, decimal PricePerMonth, int Remaining);
 
 public sealed record NearbyLot(ParkingLotInfo Lot, double DistanceKm);
 
@@ -46,7 +80,14 @@ public sealed record ParkingSessionInfo(
     string Floor,
     string SlotCode,
     DateTimeOffset CheckInTime,
-    decimal EstimatedFee);
+    decimal EstimatedFee,
+    SpotObservation? Camera = null);
+
+/// <summary>
+/// Last time a parking-area camera (vision-service, spots/analyze) saw this car – the Backend stores it and returns it with the session.
+/// Status is vision's SpotStatus: Ok | Unexpected | WrongVehicle | WrongType | Unverified.
+/// </summary>
+public sealed record SpotObservation(string SlotCode, string Status, DateTimeOffset ObservedAt);
 
 public sealed record ReservationInfo(
     int Id,

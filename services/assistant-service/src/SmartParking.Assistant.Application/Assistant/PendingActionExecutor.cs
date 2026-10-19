@@ -3,8 +3,8 @@ namespace SmartParking.Assistant.Application.Assistant;
 public sealed record PendingActionOutcome(bool Success, string Message, string? ErrorCode, IReadOnlyList<AssistantAction> Actions);
 
 /// <summary>
-/// Thực thi bản nháp SAU KHI người dùng bấm xác nhận. Không đi qua LLM: câu trả lời được sinh từ kết quả Backend
-/// nên không có rủi ro model "nói nhầm" đã đặt/huỷ.
+/// Executes a draft AFTER the user confirms. Bypasses the LLM: the reply is built from the Backend result,
+/// so the model can't "misstate" that something was reserved/cancelled.
 /// </summary>
 public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger<PendingActionExecutor> logger)
 {
@@ -17,8 +17,8 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
             _ => new PendingActionOutcome(false, "Thao tác không được hỗ trợ.", "UNSUPPORTED_ACTION", [])
         };
 
-        // Audit log (SRS: log mọi thao tác quan trọng: đặt chỗ, huỷ...)
-        logger.LogInformation("Pending action {ActionId} ({Kind}) của user {UserId} đã thực thi: success={Success} code={Code}",
+        // Audit log (SRS: log every important action: reservation, cancellation...)
+        logger.LogInformation("Pending action {ActionId} ({Kind}) of user {UserId} executed: success={Success} code={Code}",
             action.Id, action.Kind, action.UserId, outcome.Success, outcome.ErrorCode);
         return outcome;
     }

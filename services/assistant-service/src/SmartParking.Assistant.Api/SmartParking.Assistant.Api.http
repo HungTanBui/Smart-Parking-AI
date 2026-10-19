@@ -1,8 +1,8 @@
 @host = http://localhost:5006
-# Development: giả lập user đã đăng nhập bằng header (user001 | user002 | user003). Production dùng Bearer JWT.
+# Development: impersonate a signed-in user via header (user001 | user002 | user003). Production uses a Bearer JWT.
 @devUser = user001
 
-### 1. Khách vãng lai tìm bãi gần (GPS ở Quận 1)
+### 1. Guest looks for nearby lots (GPS in District 1)
 POST {{host}}/api/assistant/chat
 Content-Type: application/json
 
@@ -11,7 +11,7 @@ Content-Type: application/json
   "location": { "latitude": 10.7769, "longitude": 106.7009 }
 }
 
-### 2. Người dùng đã đăng nhập: xe tôi đang ở đâu
+### 2. Signed-in user: where is my car
 POST {{host}}/api/assistant/chat
 Content-Type: application/json
 X-Dev-User-Id: {{devUser}}
@@ -20,7 +20,7 @@ X-Dev-User-Id: {{devUser}}
   "message": "Xe của tôi đang đỗ ở đâu?"
 }
 
-### 3. Soạn bản nháp đặt chỗ (gửi conversationId từ response trước để giữ ngữ cảnh)
+### 3. Build a reservation draft (send the conversationId from the previous response to keep context)
 POST {{host}}/api/assistant/chat
 Content-Type: application/json
 X-Dev-User-Id: {{devUser}}
@@ -30,7 +30,7 @@ X-Dev-User-Id: {{devUser}}
   "conversationId": null
 }
 
-### 4. Bấm "Xác nhận" bản nháp (thay conversationId + actionId từ response bước 3)
+### 4. Tap "Confirm" on the draft (use conversationId + actionId from step 3's response)
 POST {{host}}/api/assistant/conversations/<conversationId>/actions/<actionId>/confirm
 Content-Type: application/json
 X-Dev-User-Id: {{devUser}}
@@ -39,7 +39,7 @@ X-Dev-User-Id: {{devUser}}
   "confirm": true
 }
 
-### 5. Kênh giọng nói (transcript từ Speech-to-Text) → trả lời ngắn, không markdown
+### 5. Voice channel (Speech-to-Text transcript) → short reply, no markdown
 POST {{host}}/api/assistant/chat
 Content-Type: application/json
 

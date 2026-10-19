@@ -5,7 +5,7 @@ namespace SmartParking.Assistant.Application;
 
 public static class DependencyInjection
 {
-    /// <summary>Use case của trợ lý: bộ tool (function calling), chuỗi LLM, điều phối hội thoại, dự phòng.</summary>
+    /// <summary>Assistant use cases: tool set (function calling), LLM chain, conversation orchestration, fallback.</summary>
     public static IServiceCollection AddApplication(this IServiceCollection services, IConfiguration config)
     {
         services.Configure<AssistantOptions>(config.GetSection(AssistantOptions.SectionName));
@@ -22,17 +22,23 @@ public static class DependencyInjection
         services.AddSingleton<AssistantTool, GetMyVehiclesTool>();
         services.AddSingleton<AssistantTool, FindMyCarTool>();
         services.AddSingleton<AssistantTool, GetMyReservationsTool>();
+        services.AddSingleton<AssistantTool, GetMyAccountTool>();
         services.AddSingleton<AssistantTool, PrepareReservationTool>();
         services.AddSingleton<AssistantTool, PrepareCancellationTool>();
         services.AddSingleton<AssistantTool, EscalateToHumanTool>();
-        // Scoped vì GetDirectionsTool dùng IDirectionsService (typed HttpClient – không được giữ trong singleton).
+        // Scoped because GetDirectionsTool uses IDirectionsService (typed HttpClient – must not be held by a singleton).
         services.AddScoped<ToolRegistry>();
+        services.AddScoped<ToolCallRepair>();
 
-        // LLM: chuỗi provider theo Llm:Providers (vd ["Local", "Gemini"]); mỗi provider là một ILlmClient của Infrastructure.
+        // LLM: provider chain from Llm:Providers (e.g. ["Local"]); each provider is an Infrastructure ILlmClient.
         services.AddScoped<LlmRouter>();
+        // Speech: provider chain from Tts:Providers (e.g. ["Azure", "Piper"]); each provider is an ITextToSpeechProvider.
+        services.AddTransient<ITextToSpeech, TtsRouter>();
         services.AddSingleton<PendingActionExecutor>();
         services.AddSingleton<FallbackResponder>();
         services.AddScoped<AssistantOrchestrator>();
+        services.AddSingleton<LlmWarmupStatus>();
+        services.AddScoped<LlmWarmup>();
         return services;
     }
 }

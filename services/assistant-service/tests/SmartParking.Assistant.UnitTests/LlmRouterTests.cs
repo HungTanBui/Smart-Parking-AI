@@ -13,12 +13,12 @@ public class LlmRouterTests
     [Fact]
     public async Task Falls_back_to_next_provider_when_first_fails()
     {
-        var local = new FakeLlm("Local", error: new LlmException(LlmErrorKind.Unavailable, "Ollama chưa chạy"));
-        var gemini = new FakeLlm("Gemini", reply: "chào bạn");
+        var local = new FakeLlm("Local", error: new LlmException(LlmErrorKind.Unavailable, "Ollama is not running"));
+        var remote = new FakeLlm("Remote", reply: "chào bạn");
 
-        var response = await Router(["Local", "Gemini"], local, gemini).GenerateAsync(Request, null, CancellationToken.None);
+        var response = await Router(["Local", "Remote"], local, remote).GenerateAsync(Request, null, CancellationToken.None);
 
-        Assert.Equal("Gemini:fake", response.Model);
+        Assert.Equal("Remote:fake", response.Model);
         Assert.Equal(1, local.Calls);
     }
 
@@ -26,9 +26,9 @@ public class LlmRouterTests
     public async Task Skips_providers_that_are_not_configured()
     {
         var local = new FakeLlm("Local", reply: "x", configured: false);
-        var gemini = new FakeLlm("Gemini", reply: "chào bạn");
+        var remote = new FakeLlm("Remote", reply: "chào bạn");
 
-        await Router(["Local", "Gemini"], local, gemini).GenerateAsync(Request, null, CancellationToken.None);
+        await Router(["Local", "Remote"], local, remote).GenerateAsync(Request, null, CancellationToken.None);
 
         Assert.Equal(0, local.Calls);
     }
@@ -45,7 +45,7 @@ public class LlmRouterTests
     public async Task Last_provider_error_is_surfaced()
     {
         var ex = await Assert.ThrowsAsync<LlmException>(() =>
-            Router(["Gemini"], new FakeLlm("Gemini", error: new LlmException(LlmErrorKind.RateLimited, "429")))
+            Router(["Remote"], new FakeLlm("Remote", error: new LlmException(LlmErrorKind.RateLimited, "429")))
                 .GenerateAsync(Request, null, CancellationToken.None));
         Assert.Equal(LlmErrorKind.RateLimited, ex.Kind);
     }

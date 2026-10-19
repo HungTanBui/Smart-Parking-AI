@@ -4,17 +4,17 @@ using System.Text;
 
 namespace SmartParking.Assistant.Application.Speech;
 
-/// <summary>Chuẩn hoá câu trả lời (có thể chứa markdown/emoji/link) thành văn bản để đọc thành tiếng.</summary>
+/// <summary>Normalises a reply (may contain markdown/emoji/links) into plain text for read-out.</summary>
 public static partial class SpeechText
 {
     public static string Prepare(string text, int maxChars)
     {
         var s = Url().Replace(text, " ");
-        s = MarkdownLink().Replace(s, "$1");                 // [nhãn](link) → nhãn
-        s = BulletOrNumber().Replace(s, "");                 // "- ", "* ", "1. " đầu dòng
+        s = MarkdownLink().Replace(s, "$1");                 // [label](link) → label
+        s = BulletOrNumber().Replace(s, "");                 // leading "- ", "* ", "1. "
         s = s.Replace("**", "").Replace("__", "");
 
-        // Mỗi dòng là một ý: thêm dấu chấm nếu dòng chưa có dấu kết thúc để giọng đọc ngắt nghỉ.
+        // Each line is one idea: add a period if the line has no ending punctuation so the voice pauses.
         var lines = s.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Length > 0 && ".!?:;,".Contains(l[^1]) ? l : l + ".");
         s = string.Join(' ', lines);
