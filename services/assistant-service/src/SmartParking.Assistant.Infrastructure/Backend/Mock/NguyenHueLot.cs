@@ -31,7 +31,7 @@ internal static class NguyenHueLot
                     "giờ cao điểm 07:00–09:00 và 17:00–19:00 (T2–T6) +20%; khi bãi còn dưới 15% chỗ trống +30% (chỉ áp dụng vé lượt theo giờ)",
         OvernightNote = "gửi quá 24 giờ: +75.000đ mỗi 12 giờ",
         Rules = "Tốc độ tối đa trong bãi 10 km/h; tắt máy khi dừng đỗ quá 3 phút; không để tài sản có giá trị trên xe khi rời bãi. " +
-                "Vé tháng ô tô 1.600.000đ/tháng: ra vào không giới hạn 24/7, giá cố định, không phụ thu giờ cao điểm. " +
+                "Vé tháng: ra vào không giới hạn 24/7, không phụ thu giờ cao điểm. " +
                 "Tổng đài hỗ trợ 1900 6868 (kỹ thuật & bảo vệ trực 24/7). 4 tầng: G, F1, F2, sân thượng; xe cao tối đa 3,8 m.",
         UsesNguyenHueTariff = true,
         FreeSlotCodes = new(Enumerable.Range(1, 20).Select(n => $"G-A{n:00}"))
