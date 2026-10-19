@@ -31,3 +31,7 @@ appsettings.*.local.json
 services/assistant-service/tools/mockdata/.cache/
 # OpenStreetMap extract used to build the landmark directory (~330 MB)
 services/assistant-service/tools/landmarks/.cache/
+
+# Coverage / SonarQube output (services/assistant-service/*.bat)
+CoverageReport/
+.sonarqube/

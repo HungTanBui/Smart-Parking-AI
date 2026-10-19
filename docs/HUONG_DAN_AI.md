@@ -274,6 +274,7 @@ Mọi response bọc trong `{success, message, errorCode, data, timestamp}`. `ac
 
 **Lệnh kiểm tra:**
 - Test assistant: `dotnet test services/assistant-service/tests/SmartParking.Assistant.UnitTests`. Nếu assistant đang chạy và khoá DLL, thêm `--artifacts-path <thư-mục-tạm>`.
+- Coverage + SonarQube (giống BE): `services/assistant-service/test-coverage.bat` chạy unit + integration test, mở báo cáo HTML `CoverageReport/index.html` (2026-10-19: 76,1% lines, 60,6% branches). `services/assistant-service/sonar-scan.bat <token>` quét lên SonarQube local `http://localhost:9000`, project `SmartParkingAI-Assistant` (cần `docker start sonarqube`, token tạo ở My Account → Security). Chạy từ PowerShell bằng đường dẫn đầy đủ, tắt assistant đang chạy trước (khoá DLL). Không đếm coverage: `Program`, `DependencyInjection`, adapter chỉ gọi dịch vụ ngoài (Infrastructure `Llm`, `Speech`, `SerpApi`).
 - FE: `npx tsc -b --noEmit` và `npx oxlint <file>`.
 
 **Khi người dùng báo lỗi, chẩn đoán theo thứ tự:** `ollama list` → `GET :5006/health` → `curl` chat thẳng 5006 → `curl` qua Gateway → biến `VITE_ASSISTANT_API_URL` → console trình duyệt. Thời gian trả lời 1–3 phút trên CPU là **bình thường**, không phải lỗi.
