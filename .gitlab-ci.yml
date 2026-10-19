@@ -6,7 +6,7 @@
 #     unit tests : services/assistant-service/tests/SmartParking.Assistant.UnitTests/
 #     int. tests : services/assistant-service/tests/SmartParking.Assistant.IntegrationTests/
 #
-#   vision-service    : Python 3.12 + FastAPI + EasyOCR
+#   vision-service    : Python 3.12 + FastAPI + ONNX Runtime
 #     tests      : services/vision-service/tests/
 #
 # Stages: build → test
@@ -111,12 +111,12 @@ vision:build:
   <<: *python
   stage: build
   script:
-    - echo "==> Install runtime dependencies (CPU-only torch)"
+    # Từ Sprint 5 service chạy bằng ONNX Runtime; EasyOCR / PyTorch chỉ còn trong requirements-ml.txt (train).
+    - echo "==> Install runtime dependencies (ONNX Runtime, no PyTorch)"
     - pip install --cache-dir "$PIP_CACHE_DIR"
         -r services/vision-service/requirements.txt
-        --extra-index-url https://download.pytorch.org/whl/cpu
     - echo "==> Kiểm tra import"
-    - python -c "import fastapi, easyocr, cv2; print('Import OK')"
+    - python -c "import fastapi, onnxruntime, cv2; print('Import OK')"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
@@ -128,6 +128,8 @@ vision:test:
   <<: *python
   stage: test
   script:
+    # ultralytics (trong requirements-dev) kéo theo opencv-python bản có giao diện → cần thư viện hệ thống trên image slim.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libgl1 libglib2.0-0 libxcb1 > /dev/null
     - echo "==> Install runtime + dev dependencies"
     - pip install --cache-dir "$PIP_CACHE_DIR"
         -r services/vision-service/requirements.txt
