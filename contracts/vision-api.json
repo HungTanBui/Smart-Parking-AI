@@ -11,14 +11,22 @@
     "tags": [
      "Health"
     ],
-    "summary": "Health",
+    "summary": "Kiểm tra service còn chạy",
     "operationId": "health_health_get",
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Service sẵn sàng",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {},
+        "examples": {
+         "ok": {
+          "summary": "Service sẵn sàng",
+          "value": {
+           "status": "ok"
+          }
+         }
+        }
        }
       }
      }
@@ -30,7 +38,8 @@
     "tags": [
      "Plates"
     ],
-    "summary": "Recognize",
+    "summary": "Đọc biển số từ 1 ảnh",
+    "description": "Tìm xe → tìm biển → đọc chữ. `data.plate` chỉ có khi đủ tin cậy để tự động xử lý (≥ 0,90 và đọc lại vẫn ra cùng biển); còn lại trả **422** kèm `plateCandidate` để nhân viên xác nhận. Mỗi ảnh trả về **một** biển: biển rõ nhất nằm trên một chiếc xe.",
     "operationId": "recognize_api_v1_plates_recognize_post",
     "parameters": [
      {
@@ -56,27 +65,191 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/RecognizeRequest"
+       },
+       "examples": {
+        "data_url": {
+         "summary": "Ảnh camera cổng (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         },
+         "description": "Ảnh JPEG/PNG tối đa 8 MB. Nên thu nhỏ cạnh dài về ≤ 1600 px trước khi gửi."
+        },
+        "raw_base64": {
+         "summary": "Chỉ chuỗi base64 (không có tiền tố data:)",
+         "value": {
+          "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         }
+        }
        }
       }
      }
     },
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Thành công",
       "content": {
        "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_PlateResult_"
+        },
+        "examples": {
+         "accepted": {
+          "summary": "Đọc chắc chắn – được phép tự động xử lý",
+          "value": {
+           "success": true,
+           "message": "Nhận diện biển số thành công.",
+           "data": {
+            "plate": "51G-999.99",
+            "plateCandidate": "51G-999.99",
+            "needsReview": false,
+            "confidence": 1.0,
+            "confidenceStatus": "high",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "bodyType": "Sedan",
+            "usedFallbackRegion": false,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 127
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "plate có giá trị chỉ khi độ tin cậy ≥ 0,90 và đọc lại với khung cắt hẹp hơn vẫn ra cùng biển."
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
+      "content": {
+       "application/json": {
+        "examples": {
+         "low_confidence": {
+          "summary": "Đọc được nhưng chưa chắc → nhân viên xác nhận",
+          "value": {
+           "success": false,
+           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+           "errorCode": "LOW_CONFIDENCE",
+           "data": {
+            "plateCandidate": "36A-245.67",
+            "needsReview": true,
+            "confidence": 0.62,
+            "confidenceStatus": "low",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "bodyType": "SUV",
+            "usedFallbackRegion": false,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 118
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "plate = null; hiện plateCandidate + croppedImage cho nhân viên."
+         },
+         "plate_not_read": {
+          "summary": "Thấy xe nhưng không đọc được biển",
+          "value": {
+           "success": false,
+           "message": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
+           "errorCode": "PLATE_NOT_READ",
+           "data": {
+            "needsReview": false,
+            "confidence": 0.0,
+            "confidenceStatus": "low",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "usedFallbackRegion": true,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 99
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "usedFallbackRegion = true: không tìm thấy biển, đã thử đọc vùng đoán theo vị trí xe."
+         }
+        },
         "schema": {
          "$ref": "#/components/schemas/ApiResponse_PlateResult_"
         }
        }
       }
      },
-     "422": {
-      "description": "Validation Error",
+     "400": {
+      "description": "Ảnh hoặc JSON không hợp lệ",
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+        "examples": {
+         "invalid_image": {
+          "summary": "Ảnh hỏng / không phải ảnh",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Thiếu / sai X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Ảnh quá lớn",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Ảnh quá 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Lỗi hệ thống",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
         }
        }
       }
@@ -89,7 +262,8 @@
     "tags": [
      "Plates"
     ],
-    "summary": "Recognize Burst",
+    "summary": "Đọc biển số từ 3–5 khung hình của một lượt xe (bỏ phiếu)",
+    "description": "Đọc từng khung rồi bỏ phiếu: chỉ tự động chấp nhận khi **≥ 2 khung** đọc ra cùng biển và **không** khung nào tự tin đọc ra biển khác (`conflict`). Dùng cho camera cổng vào/ra.",
     "operationId": "recognize_burst_api_v1_plates_recognize_burst_post",
     "parameters": [
      {
@@ -115,27 +289,199 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/RecognizeBurstRequest"
+       },
+       "examples": {
+        "gate_3_frames": {
+         "summary": "3 khung liên tiếp của một lượt xe ở cổng",
+         "value": {
+          "images": [
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+          ]
+         },
+         "description": "Chụp cách nhau ~0,2–0,5 s khi xe dừng ở vạch. Tối đa 10 khung, khuyên dùng 3–5."
+        }
        }
       }
      }
     },
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Thành công",
       "content": {
        "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_BurstResult_"
+        },
+        "examples": {
+         "agreed": {
+          "summary": "3/3 khung đọc giống nhau",
+          "value": {
+           "success": true,
+           "message": "Nhận diện biển số thành công.",
+           "data": {
+            "plate": "30V-5759",
+            "plateCandidate": "30V-5759",
+            "needsReview": false,
+            "confidence": 1.0,
+            "confidenceStatus": "high",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "bodyType": "Sedan",
+            "usedFallbackRegion": false,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 135,
+            "frames": 3,
+            "agreeingFrames": 3,
+            "conflict": false
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
+      "content": {
+       "application/json": {
+        "examples": {
+         "conflict": {
+          "summary": "Có khung đọc chắc chắn ra biển khác",
+          "value": {
+           "success": false,
+           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+           "errorCode": "LOW_CONFIDENCE",
+           "data": {
+            "plateCandidate": "51F-888.38",
+            "needsReview": true,
+            "confidence": 0.97,
+            "confidenceStatus": "high",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "bodyType": "Sedan",
+            "usedFallbackRegion": false,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 402,
+            "frames": 3,
+            "agreeingFrames": 2,
+            "conflict": true
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Thường do xe phía sau lọt vào khung hình → bắt buộc nhân viên xem."
+         },
+         "not_enough_agreement": {
+          "summary": "Chỉ 1 khung đọc được",
+          "value": {
+           "success": false,
+           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+           "errorCode": "LOW_CONFIDENCE",
+           "data": {
+            "plateCandidate": "29A-061.31",
+            "needsReview": true,
+            "confidence": 0.93,
+            "confidenceStatus": "high",
+            "vehicleType": "Car",
+            "vehicleTypeId": 2,
+            "bodyType": "Hatchback",
+            "usedFallbackRegion": false,
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+            "elapsedMs": 388,
+            "frames": 3,
+            "agreeingFrames": 1,
+            "conflict": false
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Cần ≥ 2 khung đọc giống nhau mới tự động chấp nhận."
+         }
+        },
         "schema": {
          "$ref": "#/components/schemas/ApiResponse_BurstResult_"
         }
        }
       }
      },
-     "422": {
-      "description": "Validation Error",
+     "400": {
+      "description": "Ảnh hoặc JSON không hợp lệ",
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+        "examples": {
+         "invalid_image": {
+          "summary": "Ảnh hỏng / không phải ảnh",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Thiếu / sai X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Ảnh quá lớn",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Ảnh quá 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Lỗi hệ thống",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
         }
        }
       }
@@ -148,7 +494,8 @@
     "tags": [
      "Spots"
     ],
-    "summary": "Analyze Spots",
+    "summary": "Ô đỗ nào có xe, có đúng xe đã đặt không (đỗ sai chỗ)",
+    "description": "Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh). Trả trạng thái từng ô: Empty / ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. AI chỉ cảnh báo (`needsReview`), Backend quyết định xử lý.",
     "operationId": "analyze_spots_api_v1_spots_analyze_post",
     "parameters": [
      {
@@ -174,27 +521,226 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/AnalyzeSpotsRequest"
+       },
+       "examples": {
+        "two_spots": {
+         "summary": "Ảnh camera khu đỗ + 2 ô (1 ô đã đặt, 1 ô tự do)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
+          "spots": [
+           {
+            "spotId": "B2-07",
+            "polygon": [
+             [
+              412,
+              300
+             ],
+             [
+              520,
+              298
+             ],
+             [
+              530,
+              410
+             ],
+             [
+              405,
+              415
+             ]
+            ],
+            "expectedPlate": "51F-888.38",
+            "allowedVehicleTypes": [
+             "Car"
+            ],
+            "reservedOnly": false
+           },
+           {
+            "spotId": "B2-08",
+            "polygon": [
+             [
+              522,
+              298
+             ],
+             [
+              630,
+              296
+             ],
+             [
+              642,
+              408
+             ],
+             [
+              532,
+              410
+             ]
+            ],
+            "allowedVehicleTypes": [
+             "Car"
+            ],
+            "reservedOnly": false
+           }
+          ]
+         },
+         "description": "polygon: các góc của ô trên ảnh (pixel) theo thứ tự quanh ô. expectedPlate: biển của lượt đặt / phiên đang gán vào ô; null = ô tự do (không đọc biển, nhanh hơn)."
+        }
        }
       }
      }
     },
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Thành công",
       "content": {
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ApiResponse_SpotsResult_"
+        },
+        "examples": {
+         "ok_and_free": {
+          "summary": "Ô đã đặt có đúng xe, ô bên cạnh trống",
+          "value": {
+           "success": true,
+           "message": "Phân tích ô đỗ thành công.",
+           "data": {
+            "spots": [
+             {
+              "spotId": "B2-07",
+              "occupied": true,
+              "occupancyScore": 0.82,
+              "vehicleType": "Car",
+              "vehicleScore": 0.91,
+              "bodyType": "Sedan",
+              "plate": "51F-888.38",
+              "plateCandidate": "51F-888.38",
+              "status": "Ok",
+              "needsReview": false,
+              "message": "Đúng xe đã đặt."
+             },
+             {
+              "spotId": "B2-08",
+              "occupied": false,
+              "occupancyScore": 0.0,
+              "vehicleScore": 0.0,
+              "status": "Empty",
+              "needsReview": false,
+              "message": "Ô trống."
+             }
+            ],
+            "vehicles": 1,
+            "elapsedMs": 310
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "wrong_vehicle": {
+          "summary": "Đỗ sai chỗ: đọc chắc chắn biển khác biển đã đặt",
+          "value": {
+           "success": true,
+           "message": "Phân tích ô đỗ thành công.",
+           "data": {
+            "spots": [
+             {
+              "spotId": "B2-07",
+              "occupied": true,
+              "occupancyScore": 0.79,
+              "vehicleType": "Car",
+              "vehicleScore": 0.88,
+              "bodyType": "SUV",
+              "plate": "30G-916.32",
+              "plateCandidate": "30G-916.32",
+              "status": "WrongVehicle",
+              "needsReview": true,
+              "message": "Xe 30G-916.32 đỗ vào ô đã đặt cho 51F-888.38."
+             }
+            ],
+            "vehicles": 1,
+            "elapsedMs": 296
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "AI chỉ cảnh báo – Backend quyết định ghi vi phạm. Không chắc biển thì status = Unverified."
+         }
         }
        }
       }
      },
-     "422": {
-      "description": "Validation Error",
+     "400": {
+      "description": "Ảnh hoặc JSON không hợp lệ",
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+        "examples": {
+         "invalid_image": {
+          "summary": "Ảnh hỏng / không phải ảnh",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Thiếu / sai X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Ảnh quá lớn",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Ảnh quá 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Lỗi hệ thống",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
         }
        }
       }
@@ -207,7 +753,8 @@
     "tags": [
      "Legacy"
     ],
-    "summary": "Recognize Legacy",
+    "summary": "(Cũ) Đọc biển số 1 ảnh – khuôn response của python-ai",
+    "description": "Giữ cho frontend cũ. Code mới dùng `POST /api/v1/plates/recognize`.",
     "operationId": "recognize_legacy_api_v1_stream_recognize_uploaded_image_post",
     "parameters": [
      {
@@ -233,25 +780,150 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/RecognizeRequest"
+       },
+       "examples": {
+        "data_url": {
+         "summary": "Ảnh camera cổng (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         },
+         "description": "Ảnh JPEG/PNG tối đa 8 MB. Nên thu nhỏ cạnh dài về ≤ 1600 px trước khi gửi."
+        },
+        "raw_base64": {
+         "summary": "Chỉ chuỗi base64 (không có tiền tố data:)",
+         "value": {
+          "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         }
+        }
        }
       }
      }
     },
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Thành công",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {},
+        "examples": {
+         "accepted": {
+          "summary": "Đọc chắc chắn (khuôn response của python-ai cũ)",
+          "value": {
+           "success": true,
+           "plate": "51G-999.99",
+           "vehicle_type_id": 2,
+           "vehicle_type_name": "Car",
+           "confidence": 1.0,
+           "confidence_status": "high",
+           "cropped_image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+           "message": "AI single-image analysis completed successfully!"
+          }
+         }
+        }
        }
       }
      },
      "422": {
-      "description": "Validation Error",
+      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+        "examples": {
+         "low_confidence": {
+          "summary": "Chưa chắc → nhân viên xác nhận",
+          "value": {
+           "success": false,
+           "error_code": "LOW_CONFIDENCE",
+           "plate_candidate": "36A-245.67",
+           "needs_review": true,
+           "vehicle_type_id": 2,
+           "vehicle_type_name": "Car",
+           "confidence": 0.62,
+           "confidence_status": "low",
+           "cropped_image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
+           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Ảnh hoặc JSON không hợp lệ",
+      "content": {
+       "application/json": {
+        "examples": {
+         "invalid_image": {
+          "summary": "Ảnh hỏng / không phải ảnh",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Thiếu / sai X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Ảnh quá lớn",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Ảnh quá 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Lỗi hệ thống",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
         }
        }
       }
@@ -264,7 +936,8 @@
     "tags": [
      "Legacy"
     ],
-    "summary": "Post Process",
+    "summary": "(Cũ) Ghép chữ OCR có sẵn thành biển số VN hợp lệ",
+    "description": "Nhận các đoạn chữ từ bộ OCR khác, sửa lỗi hay nhầm (O/0, B/8...) theo mẫu biển VN.",
     "operationId": "post_process_api_v1_post_process_post",
     "parameters": [
      {
@@ -290,25 +963,141 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/PostProcessRequest"
+       },
+       "examples": {
+        "two_line": {
+         "summary": "Biển 2 dòng OCR tách thành 2 đoạn",
+         "value": {
+          "raw_ocr": [
+           "51F",
+           "888.38"
+          ],
+          "confidence_scores": [
+           0.98,
+           0.95
+          ],
+          "bounding_boxes": [
+           [
+            12,
+            4,
+            88,
+            40
+           ],
+           [
+            6,
+            44,
+            120,
+            82
+           ]
+          ],
+          "image_meta": {
+           "aspect_ratio": "square"
+          }
+         }
+        },
+        "not_a_plate": {
+         "summary": "Chữ không phải biển số",
+         "value": {
+          "raw_ocr": [
+           "HELLO"
+          ],
+          "confidence_scores": [
+           0.9
+          ]
+         }
+        }
        }
       }
      }
     },
     "responses": {
      "200": {
-      "description": "Successful Response",
+      "description": "Thành công",
       "content": {
        "application/json": {
-        "schema": {}
+        "schema": {},
+        "examples": {
+         "success": {
+          "summary": "Ghép thành biển hợp lệ",
+          "value": {
+           "status": "success",
+           "confidence_status": "high",
+           "formatted_plate": "51F-888.38",
+           "avg_conf": 0.961
+          }
+         },
+         "failed": {
+          "summary": "Không khớp mẫu biển VN",
+          "value": {
+           "status": "failed",
+           "confidence_status": "low",
+           "formatted_plate": "",
+           "error_code": "INVALID_PATTERN"
+          }
+         }
+        }
        }
       }
      },
-     "422": {
-      "description": "Validation Error",
+     "400": {
+      "description": "Ảnh hoặc JSON không hợp lệ",
       "content": {
        "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
+        "examples": {
+         "invalid_image": {
+          "summary": "Ảnh hỏng / không phải ảnh",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Thiếu / sai X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Lỗi hệ thống",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
         }
        }
       }
@@ -589,19 +1378,6 @@
      "conflict"
     ],
     "title": "BurstResult"
-   },
-   "HTTPValidationError": {
-    "properties": {
-     "detail": {
-      "items": {
-       "$ref": "#/components/schemas/ValidationError"
-      },
-      "type": "array",
-      "title": "Detail"
-     }
-    },
-    "type": "object",
-    "title": "HTTPValidationError"
    },
    "PlateResult": {
     "properties": {
@@ -967,39 +1743,6 @@
      "elapsedMs"
     ],
     "title": "SpotsResult"
-   },
-   "ValidationError": {
-    "properties": {
-     "loc": {
-      "items": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "integer"
-        }
-       ]
-      },
-      "type": "array",
-      "title": "Location"
-     },
-     "msg": {
-      "type": "string",
-      "title": "Message"
-     },
-     "type": {
-      "type": "string",
-      "title": "Error Type"
-     }
-    },
-    "type": "object",
-    "required": [
-     "loc",
-     "msg",
-     "type"
-    ],
-    "title": "ValidationError"
    }
   }
  }

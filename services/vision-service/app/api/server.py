@@ -5,12 +5,15 @@ import base64
 import binascii
 import hmac
 import logging
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Body, Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.api import examples as ex
 from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, BurstResult, PlateResult, PostProcessRequest,
                              RecognizeBurstRequest, RecognizeRequest, SpotOut, SpotsResult)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
@@ -72,14 +75,20 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
         log.exception("Lỗi không lường trước", exc_info=exc)   # chi tiết chỉ ghi log, không trả cho client
         return _error(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống, vui lòng thử lại.")
 
-    @app.get("/health", tags=["Health"])
+    @app.get("/health", tags=["Health"], summary="Kiểm tra service còn chạy",
+             responses={200: {"description": "Service sẵn sàng", **ex.HEALTH_200}})
     def health():
         return {"status": "ok"}
 
     # Hàm thường (không async): FastAPI chạy trong thread pool → suy luận CPU không chặn event loop.
     @app.post("/api/v1/plates/recognize", tags=["Plates"], response_model=ApiResponse[PlateResult],
-              response_model_by_alias=True, dependencies=[Depends(require_api_key)])
-    def recognize(body: RecognizeRequest):
+              response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+              summary="Đọc biển số từ 1 ảnh",
+              description="Tìm xe → tìm biển → đọc chữ. `data.plate` chỉ có khi đủ tin cậy để tự động xử lý "
+                          "(≥ 0,90 và đọc lại vẫn ra cùng biển); còn lại trả **422** kèm `plateCandidate` để nhân "
+                          "viên xác nhận. Mỗi ảnh trả về **một** biển: biển rõ nhất nằm trên một chiếc xe.",
+              responses=ex.responses(ex.RECOGNIZE_200, ex.RECOGNIZE_422, ApiResponse[PlateResult]))
+    def recognize(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
         result = recognizer.execute(_decode(body.image, settings))
         data = _to_dto(result)
         if result.accepted:
@@ -91,8 +100,12 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
     burst = RecognizeBurst(recognizer)
 
     @app.post("/api/v1/plates/recognize-burst", tags=["Plates"], response_model=ApiResponse[BurstResult],
-              response_model_by_alias=True, dependencies=[Depends(require_api_key)])
-    def recognize_burst(body: RecognizeBurstRequest):
+              response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+              summary="Đọc biển số từ 3–5 khung hình của một lượt xe (bỏ phiếu)",
+              description="Đọc từng khung rồi bỏ phiếu: chỉ tự động chấp nhận khi **≥ 2 khung** đọc ra cùng biển "
+                          "và **không** khung nào tự tin đọc ra biển khác (`conflict`). Dùng cho camera cổng vào/ra.",
+              responses=ex.responses(ex.BURST_200, ex.BURST_422, ApiResponse[BurstResult]))
+    def recognize_burst(body: Annotated[RecognizeBurstRequest, Body(openapi_examples=ex.BURST_REQUEST)]):
         result = burst.execute([_decode(image, settings) for image in body.images])
         if result.best_frame is None:
             raise ApiError(400, "INVALID_IMAGE", MESSAGES["INVALID_IMAGE"])
@@ -110,8 +123,13 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
     # Camera khu đỗ: ô nào có xe, loại xe, đúng xe đã đặt hay đỗ sai chỗ. Chỉ cảnh báo – Backend quyết định xử lý.
     if spot_analyzer is not None:
         @app.post("/api/v1/spots/analyze", tags=["Spots"], response_model=ApiResponse[SpotsResult],
-                  response_model_by_alias=True, dependencies=[Depends(require_api_key)])
-        def analyze_spots(body: AnalyzeSpotsRequest):
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+                  summary="Ô đỗ nào có xe, có đúng xe đã đặt không (đỗ sai chỗ)",
+                  description="Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh). Trả trạng thái từng ô: Empty / "
+                              "ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. AI chỉ cảnh "
+                              "báo (`needsReview`), Backend quyết định xử lý.",
+                  responses=ex.responses(ex.SPOTS_200))
+        def analyze_spots(body: Annotated[AnalyzeSpotsRequest, Body(openapi_examples=ex.SPOTS_REQUEST)]):
             spots = [Spot(s.spot_id, tuple(s.polygon), s.expected_plate,
                           frozenset(VehicleType(t) for t in s.allowed_vehicle_types), s.reserved_only)
                      for s in body.spots]
@@ -123,8 +141,11 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
             return ApiResponse[SpotsResult](success=True, message="Phân tích ô đỗ thành công.", data=data)
 
     # ── Tương thích frontend cũ (python-ai/main.py) – giữ nguyên đường dẫn & khuôn response, thêm trường mới. ──
-    @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)])
-    def recognize_legacy(body: RecognizeRequest):
+    @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)],
+              summary="(Cũ) Đọc biển số 1 ảnh – khuôn response của python-ai",
+              description="Giữ cho frontend cũ. Code mới dùng `POST /api/v1/plates/recognize`.",
+              responses=ex.responses(ex.LEGACY_200, ex.LEGACY_422))
+    def recognize_legacy(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
         result = recognizer.execute(_decode(body.image, settings))
         common = {
             "vehicle_type_id": result.vehicle_type.legacy_id,
@@ -139,8 +160,11 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
                              "needs_review": result.needs_review, **common, "message": MESSAGES[result.error_code]},
                             status_code=STATUS[result.error_code])
 
-    @app.post("/api/v1/post_process", tags=["Legacy"], dependencies=[Depends(require_api_key)])
-    def post_process(body: PostProcessRequest):
+    @app.post("/api/v1/post_process", tags=["Legacy"], dependencies=[Depends(require_api_key)],
+              summary="(Cũ) Ghép chữ OCR có sẵn thành biển số VN hợp lệ",
+              description="Nhận các đoạn chữ từ bộ OCR khác, sửa lỗi hay nhầm (O/0, B/8...) theo mẫu biển VN.",
+              responses=ex.responses(ex.POST_PROCESS_200, upload=False))
+    def post_process(body: Annotated[PostProcessRequest, Body(openapi_examples=ex.POST_PROCESS_REQUEST)]):
         boxes = body.bounding_boxes or []
         segments = [TextSegment(text, body.confidence_scores[i] if i < len(body.confidence_scores) else 1.0,
                                 tuple(boxes[i]) if i < len(boxes) and len(boxes[i]) == 4 else None)
@@ -153,6 +177,20 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
                 "avg_conf": reading.average_confidence if reading.success else None,
                 "error_code": reading.error_code}
 
+    def openapi() -> dict:
+        if app.openapi_schema is None:
+            schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+            for path in schema.get("paths", {}).values():
+                for operation in path.values():
+                    error = operation.get("responses", {}).get("422", {})
+                    if "HTTPValidationError" in str(error):
+                        del operation["responses"]["422"]
+            for name in ("HTTPValidationError", "ValidationError"):
+                schema.get("components", {}).get("schemas", {}).pop(name, None)
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi
     return app
 
 

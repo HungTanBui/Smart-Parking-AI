@@ -78,3 +78,30 @@ def test_internal_errors_do_not_leak_details():
 class _Exploding:
     def execute(self, _):
         raise RuntimeError("chi tiết bí mật về server")
+
+
+def test_swagger_examples_match_the_response_schemas():
+    from app.api import examples as ex
+    from app.api.schemas import ApiResponse, BurstResult, PlateResult, SpotsResult
+
+    def values(block):
+        return [e["value"] for e in block["content"]["application/json"]["examples"].values()]
+
+    for model, blocks in ((ApiResponse[PlateResult], (ex.RECOGNIZE_200, ex.RECOGNIZE_422)),
+                          (ApiResponse[BurstResult], (ex.BURST_200, ex.BURST_422)),
+                          (ApiResponse[SpotsResult], (ex.SPOTS_200,)),
+                          (ApiResponse[dict], (ex.ERROR_400, ex.ERROR_401, ex.ERROR_413, ex.ERROR_500))):
+        for block in blocks:
+            for value in values(block):
+                model.model_validate(value)   # sai tên trường / kiểu dữ liệu → ValidationError
+    for value in values(ex.RECOGNIZE_422) + values(ex.BURST_422):
+        assert value["data"]["plate"] is None and value["errorCode"] in ("LOW_CONFIDENCE", "PLATE_NOT_READ")
+
+
+def test_openapi_documents_real_error_shapes_only():
+    spec = client().get("/openapi.json").json()
+    assert "HTTPValidationError" not in str(spec)   # request sai trả 400 INVALID_REQUEST, không phải detail/loc/msg
+    recognize = spec["paths"]["/api/v1/plates/recognize"]["post"]
+    assert {"200", "400", "401", "413", "422", "500"} <= set(recognize["responses"])
+    assert "low_confidence" in recognize["responses"]["422"]["content"]["application/json"]["examples"]
+    assert "data_url" in recognize["requestBody"]["content"]["application/json"]["examples"]
