@@ -16,10 +16,10 @@ def _envelope(success: bool, message: str, data: Any = None, error_code: str | N
     return {"success": success, "message": message, "errorCode": error_code, "data": data, "timestamp": TIMESTAMP}
 
 
-def _plate(plate: str | None, candidate: str | None, confidence: float, status: str, vehicle: str, vehicle_id: int,
+def _plate(plate: str | None, candidate: str | None, confidence: float, status: str, vehicle: str,
            body: str | None, fallback: bool = False, elapsed: int = 127, cropped: bool = True) -> dict:
     return {"plate": plate, "plateCandidate": candidate, "needsReview": plate is None and candidate is not None,
-            "confidence": confidence, "confidenceStatus": status, "vehicleType": vehicle, "vehicleTypeId": vehicle_id,
+            "confidence": confidence, "confidenceStatus": status, "vehicleType": vehicle,
             "bodyType": body, "usedFallbackRegion": fallback, "croppedImage": CROPPED if cropped else None,
             "elapsedMs": elapsed}
 
@@ -61,21 +61,14 @@ SPOTS_REQUEST = {
        "reservation / session assigned to the spot; null = free spot (no plate reading, faster)."),
 }
 
-POST_PROCESS_REQUEST = {
-    "two_line": _example("Two-line plate split into 2 OCR segments", {
-        "raw_ocr": ["51F", "888.38"], "confidence_scores": [0.98, 0.95],
-        "bounding_boxes": [[12, 4, 88, 40], [6, 44, 120, 82]], "image_meta": {"aspect_ratio": "square"}}),
-    "not_a_plate": _example("Text that is not a plate", {"raw_ocr": ["HELLO"], "confidence_scores": [0.9]}),
-}
-
 # ───────────────────────────── Response ─────────────────────────────
 OK_MESSAGE = "Nhận diện biển số thành công."
 LOW_MESSAGE = "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
 NOT_READ_MESSAGE = "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số."
 
-_ACCEPTED = _plate("51G-999.99", "51G-999.99", 1.0, "high", "Car", 2, "Sedan")
-_LOW = _plate(None, "36A-245.67", 0.62, "low", "Car", 2, "SUV", elapsed=118)
-_NOT_READ = _plate(None, None, 0.0, "low", "Car", 2, None, fallback=True, elapsed=99)
+_ACCEPTED = _plate("51G-999.99", "51G-999.99", 1.0, "high", "Car", "Sedan")
+_LOW = _plate(None, "36A-245.67", 0.62, "low", "Car", "SUV", elapsed=118)
+_NOT_READ = _plate(None, None, 0.0, "low", "Car", None, fallback=True, elapsed=99)
 
 ERROR_400 = _json({
     "invalid_image": _example("Broken file / not an image", _envelope(False, "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -103,15 +96,15 @@ RECOGNIZE_422 = _json({
 })
 
 BURST_200 = _json({"agreed": _example("3/3 frames agree", _envelope(True, OK_MESSAGE, {
-    **_plate("30V-5759", "30V-5759", 1.0, "high", "Car", 2, "Sedan", elapsed=135),
+    **_plate("30V-5759", "30V-5759", 1.0, "high", "Car", "Sedan", elapsed=135),
     "frames": 3, "agreeingFrames": 3, "conflict": False}))})
 BURST_422 = _json({
     "conflict": _example("A frame confidently read a different plate", _envelope(False, LOW_MESSAGE, {
-        **_plate(None, "51F-888.38", 0.97, "high", "Car", 2, "Sedan", elapsed=402),
+        **_plate(None, "51F-888.38", 0.97, "high", "Car", "Sedan", elapsed=402),
         "needsReview": True, "frames": 3, "agreeingFrames": 2, "conflict": True}, "LOW_CONFIDENCE"),
         "Usually a vehicle behind entered the frame → staff must review."),
     "not_enough_agreement": _example("Only 1 frame could be read", _envelope(False, LOW_MESSAGE, {
-        **_plate(None, "29A-061.31", 0.93, "high", "Car", 2, "Hatchback", elapsed=388),
+        **_plate(None, "29A-061.31", 0.93, "high", "Car", "Hatchback", elapsed=388),
         "needsReview": True, "frames": 3, "agreeingFrames": 1, "conflict": False}, "LOW_CONFIDENCE"),
         "At least 2 agreeing frames are needed for automatic acceptance."),
 })
@@ -136,25 +129,6 @@ SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, t
 })
 
 HEALTH_200 = _json({"ok": _example("Service is ready", {"status": "ok"})})
-
-LEGACY_200 = _json({"accepted": _example("Confident read (old python-ai response shape)", {
-    "success": True, "plate": "51G-999.99", "vehicle_type_id": 2, "vehicle_type_name": "Car", "confidence": 1.0,
-    "confidence_status": "high", "cropped_image": CROPPED,
-    "message": "AI single-image analysis completed successfully!"})})
-LEGACY_422 = _json({"low_confidence": _example("Not sure → staff confirms", {
-    "success": False, "error_code": "LOW_CONFIDENCE", "plate_candidate": "36A-245.67", "needs_review": True,
-    "vehicle_type_id": 2, "vehicle_type_name": "Car", "confidence": 0.62, "confidence_status": "low",
-    "cropped_image": CROPPED, "message": LOW_MESSAGE})})
-
-POST_PROCESS_200 = _json({
-    "success": _example("Valid plate built", {"status": "success", "confidence_status": "high",
-                                                   "formatted_plate": "51F-888.38", "avg_conf": 0.961,
-                                                   "error_code": None}),
-    "failed": _example("Does not match any Vietnamese plate format", {"status": "failed", "confidence_status": "low",
-                                                  "formatted_plate": "", "avg_conf": None,
-                                                  "error_code": "INVALID_PATTERN"}),
-})
-
 
 def responses(ok: dict, review: dict | None = None, model: Any = None, review_description: str | None = None,
               auth: bool = True, upload: bool = True) -> dict:

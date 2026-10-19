@@ -93,7 +93,3 @@ def test_spots_api_rejects_bad_polygon_and_vehicle_type():
     bad_type = {"image": "aW1n", "spots": [{"spotId": "B7", "polygon": [[0, 0], [1, 0], [1, 1]],
                                             "allowedVehicleTypes": ["Tank"]}]}
     assert client().post("/api/v1/spots/analyze", json=bad_type).json()["errorCode"] == "INVALID_REQUEST"
-
-
-def test_trucks_and_buses_are_cars_for_the_legacy_frontend():
-    assert [t.legacy_id for t in VehicleType] == [2, 1, 2, 2, 1]   # Car, Motorbike, Truck, Bus, Unknown

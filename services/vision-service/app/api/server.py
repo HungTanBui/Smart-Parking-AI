@@ -14,13 +14,12 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.api import examples as ex
-from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, BurstResult, PlateResult, PostProcessRequest,
-                             RecognizeBurstRequest, RecognizeRequest, SpotOut, SpotsResult)
+from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, BurstResult, PlateResult, RecognizeBurstRequest,
+                             RecognizeRequest, SpotOut, SpotsResult)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
 from app.application.recognize_burst import RecognizeBurst
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
-from app.domain.plate import TextSegment, parse_plate
 from app.domain.spot import Spot
 from app.domain.vehicle import VehicleType
 
@@ -142,44 +141,6 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
                                elapsed_ms=analysis.elapsed_ms)
             return ApiResponse[SpotsResult](success=True, message="Phân tích ô đỗ thành công.", data=data)
 
-    # ── Tương thích frontend cũ (python-ai/main.py) – giữ nguyên đường dẫn & khuôn response, thêm trường mới. ──
-    @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)],
-              summary="(Legacy) Read the plate in one image – python-ai response shape",
-              description="Kept for the old frontend. New code should use `POST /api/v1/plates/recognize`.",
-              responses=ex.responses(ex.LEGACY_200, ex.LEGACY_422))
-    def recognize_legacy(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
-        result = recognizer.execute(_decode(body.image, settings))
-        common = {
-            "vehicle_type_id": result.vehicle_type.legacy_id,
-            "vehicle_type_name": "Motorbike" if result.vehicle_type.value == "Unknown" else result.vehicle_type.value,
-            "confidence": result.confidence,
-            "confidence_status": result.confidence_status.value,
-            "cropped_image": _data_url(result.plate_image_jpeg),
-        }
-        if result.accepted:
-            return {"success": True, "plate": result.plate, **common, "message": "AI single-image analysis completed successfully!"}
-        return JSONResponse({"success": False, "error_code": result.error_code, "plate_candidate": result.plate_candidate,
-                             "needs_review": result.needs_review, **common, "message": MESSAGES[result.error_code]},
-                            status_code=STATUS[result.error_code])
-
-    @app.post("/api/v1/post_process", tags=["Legacy"], dependencies=[Depends(require_api_key)],
-              summary="(Legacy) Turn existing OCR text into a valid Vietnamese plate",
-              description="Takes text segments from another OCR engine and fixes common confusions (O/0, B/8...) using "
-                          "Vietnamese plate formats.",
-              responses=ex.responses(ex.POST_PROCESS_200, upload=False))
-    def post_process(body: Annotated[PostProcessRequest, Body(openapi_examples=ex.POST_PROCESS_REQUEST)]):
-        boxes = body.bounding_boxes or []
-        segments = [TextSegment(text, body.confidence_scores[i] if i < len(body.confidence_scores) else 1.0,
-                                tuple(boxes[i]) if i < len(boxes) and len(boxes[i]) == 4 else None)
-                    for i, text in enumerate(body.raw_ocr)]
-        aspect = body.image_meta.get("aspect_ratio")
-        reading = parse_plate(segments, square_plate={"square": True, "long": False}.get(aspect))
-        return {"status": "success" if reading.success else "failed",
-                "confidence_status": reading.confidence_status.value,
-                "formatted_plate": reading.formatted_plate,
-                "avg_conf": reading.average_confidence if reading.success else None,
-                "error_code": reading.error_code}
-
     def openapi() -> dict:
         if app.openapi_schema is None:
             schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
@@ -211,7 +172,7 @@ def _decode(image: str, settings: Settings) -> bytes:
 def _to_dto(r: PlateRecognition) -> PlateResult:
     return PlateResult(plate=r.plate, plate_candidate=r.plate_candidate, needs_review=r.needs_review,
                        confidence=r.confidence, confidence_status=r.confidence_status.value,
-                       vehicle_type=r.vehicle_type.value, vehicle_type_id=r.vehicle_type.legacy_id,
+                       vehicle_type=r.vehicle_type.value,
                        body_type=r.body_type.value if r.body_type else None,
                        used_fallback_region=r.used_fallback_region, cropped_image=_data_url(r.plate_image_jpeg),
                        elapsed_ms=r.elapsed_ms)

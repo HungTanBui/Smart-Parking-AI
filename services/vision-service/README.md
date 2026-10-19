@@ -72,10 +72,6 @@ HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL
 khi ≥ 2 khung đọc ra cùng một biển và không khung nào tự tin đọc ra biển khác (`conflict`) – một ảnh lẻ có thể đọc
 nhầm mà vẫn tự tin. Response như trên + `frames`, `agreeingFrames`, `conflict`.
 
-Endpoint cũ của `python-ai` (`/api/v1/stream/recognize_uploaded_image`, `/api/v1/post_process`) **vẫn giữ nguyên đường dẫn
-và khuôn response** để frontend cũ không phải sửa; khác biệt duy nhất: kết quả độ tin cậy thấp giờ trả `success: false`
-kèm `plate_candidate` thay vì báo thành công.
-
 ## Ô đỗ: có xe / đỗ sai chỗ – `POST /api/v1/spots/analyze`
 
 Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh, biển số đang được gán, loại xe được phép) → từng ô: có xe không,

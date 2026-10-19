@@ -22,7 +22,7 @@ def test_health():
 def test_recognize_returns_standard_envelope():
     body = client().post("/api/v1/plates/recognize", json={"image": "data:image/jpeg;base64," + IMAGE}).json()
     assert body["success"] is True and body["errorCode"] is None
-    assert body["data"]["plate"] == "51F-888.38" and body["data"]["vehicleTypeId"] == 2
+    assert body["data"]["plate"] == "51F-888.38" and body["data"]["vehicleType"] == "Car"
     assert body["data"]["croppedImage"].startswith("data:image/jpeg;base64,")
 
 
@@ -50,23 +50,6 @@ def test_api_key_is_enforced_when_configured(key, status):
     headers = {"X-Api-Key": key} if key else {}
     r = client(api_key="bi-mat").post("/api/v1/plates/recognize", json={"image": IMAGE}, headers=headers)
     assert r.status_code == status
-
-
-def test_legacy_endpoint_keeps_old_shape():
-    body = client().post("/api/v1/stream/recognize_uploaded_image", json={"image": IMAGE}).json()
-    assert body["success"] is True and body["plate"] == "51F-888.38"
-    assert body["vehicle_type_id"] == 2 and body["vehicle_type_name"] == "Car"
-
-
-def test_legacy_endpoint_no_longer_reports_success_for_low_confidence():
-    r = client(segments=(("31F-888.38", 0.47),)).post("/api/v1/stream/recognize_uploaded_image", json={"image": IMAGE})
-    assert r.status_code == 422 and r.json()["success"] is False and r.json()["plate_candidate"] == "31F-888.38"
-
-
-def test_legacy_post_process():
-    body = client().post("/api/v1/post_process", json={"raw_ocr": ["30E", "485.88"], "confidence_scores": [0.9, 0.9],
-                                                       "bounding_boxes": [[0, 0, 60, 20], [0, 25, 90, 45]]}).json()
-    assert body["status"] == "success" and body["formatted_plate"] == "30E-485.88"
 
 
 def test_internal_errors_do_not_leak_details():

@@ -33,7 +33,6 @@ class PlateResult(CamelModel):
     confidence: float
     confidence_status: str = Field(description="high | medium | low")
     vehicle_type: str = Field(description="Car | Motorbike | Truck | Bus | Unknown")
-    vehicle_type_id: int = Field(description="Legacy frontend code: 2 = car, 1 = motorbike")
     body_type: str | None = Field(None, description="Car body type: Sedan | SUV | Hatchback | Pickup | Van; "
                                                     "null when not a passenger car or the model is unsure")
     used_fallback_region: bool
@@ -50,13 +49,6 @@ class BurstResult(PlateResult):
     frames: int = Field(description="Number of valid frames read")
     agreeing_frames: int = Field(description="Number of frames that read the same plateCandidate")
     conflict: bool = Field(description="A frame confidently read a different plate → staff must review")
-
-
-class PostProcessRequest(BaseModel):
-    raw_ocr: list[str] = []
-    confidence_scores: list[float] = []
-    bounding_boxes: list[list[float]] | None = None
-    image_meta: dict = {}
 
 
 class SpotIn(CamelModel):

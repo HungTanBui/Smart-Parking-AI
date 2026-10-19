@@ -105,7 +105,6 @@
             "confidence": 1.0,
             "confidenceStatus": "high",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "bodyType": "Sedan",
             "usedFallbackRegion": false,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
@@ -136,7 +135,6 @@
             "confidence": 0.62,
             "confidenceStatus": "low",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "bodyType": "SUV",
             "usedFallbackRegion": false,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
@@ -157,7 +155,6 @@
             "confidence": 0.0,
             "confidenceStatus": "low",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "usedFallbackRegion": true,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
             "elapsedMs": 99
@@ -327,7 +324,6 @@
             "confidence": 1.0,
             "confidenceStatus": "high",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "bodyType": "Sedan",
             "usedFallbackRegion": false,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
@@ -360,7 +356,6 @@
             "confidence": 0.97,
             "confidenceStatus": "high",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "bodyType": "Sedan",
             "usedFallbackRegion": false,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
@@ -385,7 +380,6 @@
             "confidence": 0.93,
             "confidenceStatus": "high",
             "vehicleType": "Car",
-            "vehicleTypeId": 2,
             "bodyType": "Hatchback",
             "usedFallbackRegion": false,
             "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
@@ -747,363 +741,6 @@
      }
     }
    }
-  },
-  "/api/v1/stream/recognize_uploaded_image": {
-   "post": {
-    "tags": [
-     "Legacy"
-    ],
-    "summary": "(Legacy) Read the plate in one image – python-ai response shape",
-    "description": "Kept for the old frontend. New code should use `POST /api/v1/plates/recognize`.",
-    "operationId": "recognize_legacy_api_v1_stream_recognize_uploaded_image_post",
-    "parameters": [
-     {
-      "name": "x-api-key",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "X-Api-Key"
-      }
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/RecognizeRequest"
-       },
-       "examples": {
-        "data_url": {
-         "summary": "Gate camera image (data URL)",
-         "value": {
-          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
-         },
-         "description": "JPEG/PNG up to 8 MB. Resize the long side to ≤ 1600 px before sending."
-        },
-        "raw_base64": {
-         "summary": "Plain base64 (no data: prefix)",
-         "value": {
-          "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
-         }
-        }
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "Success",
-      "content": {
-       "application/json": {
-        "schema": {},
-        "examples": {
-         "accepted": {
-          "summary": "Confident read (old python-ai response shape)",
-          "value": {
-           "success": true,
-           "plate": "51G-999.99",
-           "vehicle_type_id": 2,
-           "vehicle_type_name": "Car",
-           "confidence": 1.0,
-           "confidence_status": "high",
-           "cropped_image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-           "message": "AI single-image analysis completed successfully!"
-          }
-         }
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
-      "content": {
-       "application/json": {
-        "examples": {
-         "low_confidence": {
-          "summary": "Not sure → staff confirms",
-          "value": {
-           "success": false,
-           "error_code": "LOW_CONFIDENCE",
-           "plate_candidate": "36A-245.67",
-           "needs_review": true,
-           "vehicle_type_id": 2,
-           "vehicle_type_name": "Car",
-           "confidence": 0.62,
-           "confidence_status": "low",
-           "cropped_image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
-          }
-         }
-        }
-       }
-      }
-     },
-     "400": {
-      "description": "Invalid image or JSON",
-      "content": {
-       "application/json": {
-        "examples": {
-         "invalid_image": {
-          "summary": "Broken file / not an image",
-          "value": {
-           "success": false,
-           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
-           "errorCode": "INVALID_IMAGE",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         },
-         "invalid_request": {
-          "summary": "Bad JSON (missing field, wrong type)",
-          "value": {
-           "success": false,
-           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
-           "errorCode": "INVALID_REQUEST",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "Missing / wrong X-Api-Key",
-      "content": {
-       "application/json": {
-        "examples": {
-         "unauthorized": {
-          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
-          "value": {
-           "success": false,
-           "message": "Thiếu hoặc sai X-Api-Key.",
-           "errorCode": "UNAUTHORIZED",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "413": {
-      "description": "Image too large",
-      "content": {
-       "application/json": {
-        "examples": {
-         "too_large": {
-          "summary": "Image over 8 MB",
-          "value": {
-           "success": false,
-           "message": "Ảnh tối đa 8 MB.",
-           "errorCode": "IMAGE_TOO_LARGE",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "500": {
-      "description": "Server error",
-      "content": {
-       "application/json": {
-        "examples": {
-         "internal": {
-          "summary": "Unexpected error (details only in the log)",
-          "value": {
-           "success": false,
-           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
-           "errorCode": "INTERNAL_ERROR",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/v1/post_process": {
-   "post": {
-    "tags": [
-     "Legacy"
-    ],
-    "summary": "(Legacy) Turn existing OCR text into a valid Vietnamese plate",
-    "description": "Takes text segments from another OCR engine and fixes common confusions (O/0, B/8...) using Vietnamese plate formats.",
-    "operationId": "post_process_api_v1_post_process_post",
-    "parameters": [
-     {
-      "name": "x-api-key",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "X-Api-Key"
-      }
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/PostProcessRequest"
-       },
-       "examples": {
-        "two_line": {
-         "summary": "Two-line plate split into 2 OCR segments",
-         "value": {
-          "raw_ocr": [
-           "51F",
-           "888.38"
-          ],
-          "confidence_scores": [
-           0.98,
-           0.95
-          ],
-          "bounding_boxes": [
-           [
-            12,
-            4,
-            88,
-            40
-           ],
-           [
-            6,
-            44,
-            120,
-            82
-           ]
-          ],
-          "image_meta": {
-           "aspect_ratio": "square"
-          }
-         }
-        },
-        "not_a_plate": {
-         "summary": "Text that is not a plate",
-         "value": {
-          "raw_ocr": [
-           "HELLO"
-          ],
-          "confidence_scores": [
-           0.9
-          ]
-         }
-        }
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "Success",
-      "content": {
-       "application/json": {
-        "schema": {},
-        "examples": {
-         "success": {
-          "summary": "Valid plate built",
-          "value": {
-           "status": "success",
-           "confidence_status": "high",
-           "formatted_plate": "51F-888.38",
-           "avg_conf": 0.961
-          }
-         },
-         "failed": {
-          "summary": "Does not match any Vietnamese plate format",
-          "value": {
-           "status": "failed",
-           "confidence_status": "low",
-           "formatted_plate": "",
-           "error_code": "INVALID_PATTERN"
-          }
-         }
-        }
-       }
-      }
-     },
-     "400": {
-      "description": "Invalid image or JSON",
-      "content": {
-       "application/json": {
-        "examples": {
-         "invalid_image": {
-          "summary": "Broken file / not an image",
-          "value": {
-           "success": false,
-           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
-           "errorCode": "INVALID_IMAGE",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         },
-         "invalid_request": {
-          "summary": "Bad JSON (missing field, wrong type)",
-          "value": {
-           "success": false,
-           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
-           "errorCode": "INVALID_REQUEST",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "Missing / wrong X-Api-Key",
-      "content": {
-       "application/json": {
-        "examples": {
-         "unauthorized": {
-          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
-          "value": {
-           "success": false,
-           "message": "Thiếu hoặc sai X-Api-Key.",
-           "errorCode": "UNAUTHORIZED",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "500": {
-      "description": "Server error",
-      "content": {
-       "application/json": {
-        "examples": {
-         "internal": {
-          "summary": "Unexpected error (details only in the log)",
-          "value": {
-           "success": false,
-           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
-           "errorCode": "INTERNAL_ERROR",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     }
-    }
-   }
   }
  },
  "components": {
@@ -1308,11 +945,6 @@
       "title": "Vehicletype",
       "description": "Car | Motorbike | Truck | Bus | Unknown"
      },
-     "vehicleTypeId": {
-      "type": "integer",
-      "title": "Vehicletypeid",
-      "description": "Legacy frontend code: 2 = car, 1 = motorbike"
-     },
      "bodyType": {
       "anyOf": [
        {
@@ -1369,7 +1001,6 @@
      "confidence",
      "confidenceStatus",
      "vehicleType",
-     "vehicleTypeId",
      "usedFallbackRegion",
      "croppedImage",
      "elapsedMs",
@@ -1423,11 +1054,6 @@
       "title": "Vehicletype",
       "description": "Car | Motorbike | Truck | Bus | Unknown"
      },
-     "vehicleTypeId": {
-      "type": "integer",
-      "title": "Vehicletypeid",
-      "description": "Legacy frontend code: 2 = car, 1 = motorbike"
-     },
      "bodyType": {
       "anyOf": [
        {
@@ -1469,57 +1095,11 @@
      "confidence",
      "confidenceStatus",
      "vehicleType",
-     "vehicleTypeId",
      "usedFallbackRegion",
      "croppedImage",
      "elapsedMs"
     ],
     "title": "PlateResult"
-   },
-   "PostProcessRequest": {
-    "properties": {
-     "raw_ocr": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "title": "Raw Ocr",
-      "default": []
-     },
-     "confidence_scores": {
-      "items": {
-       "type": "number"
-      },
-      "type": "array",
-      "title": "Confidence Scores",
-      "default": []
-     },
-     "bounding_boxes": {
-      "anyOf": [
-       {
-        "items": {
-         "items": {
-          "type": "number"
-         },
-         "type": "array"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bounding Boxes"
-     },
-     "image_meta": {
-      "additionalProperties": true,
-      "type": "object",
-      "title": "Image Meta",
-      "default": {}
-     }
-    },
-    "type": "object",
-    "title": "PostProcessRequest"
    },
    "RecognizeBurstRequest": {
     "properties": {

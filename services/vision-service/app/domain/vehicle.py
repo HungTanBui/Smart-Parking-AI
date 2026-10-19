@@ -8,11 +8,6 @@ class VehicleType(str, Enum):
     BUS = "Bus"
     UNKNOWN = "Unknown"
 
-    @property
-    def legacy_id(self) -> int:
-        """Mã frontend cũ đang dùng: 2 = ô tô, 1 = xe máy (ảnh cận cảnh không thấy xe cũng trả 1 như bản cũ)."""
-        return 1 if self in (VehicleType.MOTORBIKE, VehicleType.UNKNOWN) else 2
-
 
 class BodyType(str, Enum):
     """Kiểu thân xe ô tô con (chỉ phân loại khi YOLO thấy Car). Camera cổng chỉ thấy đầu / đuôi xe nên không tách
