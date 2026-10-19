@@ -3,7 +3,7 @@
 #   docker compose exec ollama ollama create smartparking-qwen-v6-step260 -f /models/Modelfile   # .gguf file goes in ./models
 #   docker compose --profile tunnel up -d                  # (optional) public HTTPS link via Cloudflare Tunnel
 # Full guide: docs/deploy-assistant.md
-# Secrets come from environment variables / the .env file (NEVER committed): AZURE_SPEECH_KEY, SERPAPI_API_KEY, JWT_PUBLIC_KEY_PEM / JWT_SIGNING_KEY, VISION_API_KEY.
+# Secrets come from environment variables / the .env file (NEVER committed): AZURE_SPEECH_KEY, SERPAPI_API_KEY, JWT_PUBLIC_KEY_PEM / JWT_SIGNING_KEY, VISION_API_KEY, LLM_API_KEY.
 services:
   assistant:
     build: ./services/assistant-service
@@ -13,7 +13,9 @@ services:
       # Production: API only. Demo: adds the /demo test page, Swagger, sample-user picker (ONLY with the mock Backend).
       ASPNETCORE_ENVIRONMENT: ${ASSISTANT_ENVIRONMENT:-Production}
       Llm__Providers__0: Local
-      LocalLlm__BaseUrl: http://ollama:11434/v1/
+      # Empty = the local ollama container. Cloud GPU (no model download): see docs/HUONG_DAN_AI.md section 12.
+      LocalLlm__BaseUrl: ${LOCAL_LLM_BASE_URL:-http://ollama:11434/v1/}
+      LocalLlm__ApiKey: ${LLM_API_KEY:-}
       LocalLlm__Model: ${LOCAL_LLM_MODEL:-smartparking-qwen-v6-step260}
       Assistant__ExtendedTools: ${ASSISTANT_EXTENDED_TOOLS:-true}   # v6+: account tools, lot sorting/filters; model v3 → false
       AzureSpeech__Key: ${AZURE_SPEECH_KEY:-}

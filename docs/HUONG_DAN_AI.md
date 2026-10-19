@@ -2,6 +2,7 @@
 
 > **Dành cho:** thành viên nhóm (FE, BE, AI) muốn chạy trợ lý AI trên máy mình, và các trợ lý AI lập trình (Claude, Copilot…) đang hỗ trợ họ.
 > **Đọc nhanh:** làm lần lượt mục 1 → 6. Gặp lỗi thì xem mục 9. Trợ lý AI đọc thêm mục 11.
+> **Máy yếu / không muốn tải model 4,4 GB?** Dùng model trên cloud (mục 12): bỏ qua mục 3 và 4, chỉ cần đặt 2 biến môi trường.
 
 ## Mục lục
 
@@ -16,6 +17,7 @@
 9. [Lỗi thường gặp](#9-lỗi-thường-gặp)
 10. [Bảng tra cứu cổng và cấu hình](#10-bảng-tra-cứu-cổng-và-cấu-hình)
 11. [Ghi chú cho trợ lý AI](#11-ghi-chú-cho-trợ-lý-ai)
+12. [Dùng model trên cloud (không cần Ollama)](#12-dùng-model-trên-cloud-không-cần-ollama)
 
 ---
 
@@ -34,6 +36,8 @@ assistant-service (repo AI)  :5006
    │  OpenAI-compatible API
    ▼
 Ollama  :11434  ── model fine-tune "smartparking-qwen-v6-step260"
+   hoặc
+Cloudflare Worker ─► GPU Kaggle  ── cùng model, không cần cài gì (mục 12)
 ```
 
 | Thành phần | Repo / nhánh | Ghi chú |
@@ -57,6 +61,8 @@ Ollama  :11434  ── model fine-tune "smartparking-qwen-v6-step260"
 | GPU NVIDIA ≥ 8 GB VRAM | Không bắt buộc, có thì nhanh hơn rất nhiều | `nvidia-smi` |
 
 ## 3. Tải model v6
+
+> Dùng model trên cloud (mục 12) thì **bỏ qua mục 3 và 4**.
 
 | | |
 |---|---|
@@ -222,6 +228,8 @@ FE và Gateway chờ tối đa **5 phút**. Mỗi lần gọi model chờ tối 
 | Cấu hình | Ở đâu | Giá trị |
 |---|---|---|
 | `LocalLlm:Model` | assistant `appsettings.json` | `smartparking-qwen-v6-step260` |
+| `LocalLlm:BaseUrl` | biến `LocalLlm__BaseUrl` (Docker: `LOCAL_LLM_BASE_URL`) | Mặc định Ollama `http://localhost:11434/v1/`; cloud: mục 12 |
+| `LocalLlm:ApiKey` | biến `LocalLlm__ApiKey` (Docker: `LLM_API_KEY`) | Trống với Ollama; khoá cloud xin nhóm AI |
 | `LocalLlm:TimeoutSeconds` | assistant `appsettings.json` | `270` |
 | `Jwt:SigningKey` | biến môi trường `Jwt__SigningKey` | Trùng `JwtSettings:Secret` của Identity |
 | `Piper:BaseUrl` | biến môi trường `Piper__BaseUrl` | `""` khi chạy cùng BE |
@@ -277,4 +285,70 @@ Mọi response bọc trong `{success, message, errorCode, data, timestamp}`. `ac
 - Coverage + SonarQube (giống BE): `services/assistant-service/test-coverage.bat` chạy unit + integration test, mở báo cáo HTML `CoverageReport/index.html` (2026-10-19: 76,1% lines, 60,6% branches). `services/assistant-service/sonar-scan.bat <token>` quét lên SonarQube local `http://localhost:9000`, project `SmartParkingAI-Assistant` (cần `docker start sonarqube`, token tạo ở My Account → Security). Chạy từ PowerShell bằng đường dẫn đầy đủ, tắt assistant đang chạy trước (khoá DLL). Không đếm coverage: `Program`, `DependencyInjection`, adapter chỉ gọi dịch vụ ngoài (Infrastructure `Llm`, `Speech`, `SerpApi`).
 - FE: `npx tsc -b --noEmit` và `npx oxlint <file>`.
 
+**Model chạy ở đâu:** `LocalLlm:BaseUrl` trỏ Ollama tại máy, hoặc Cloudflare Worker `https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/` (GPU Kaggle, mục 12). Đang dùng cloud thì bước đầu chẩn đoán là `GET <worker>/status`, không phải `ollama list`.
+
 **Khi người dùng báo lỗi, chẩn đoán theo thứ tự:** `ollama list` → `GET :5006/health` → `curl` chat thẳng 5006 → `curl` qua Gateway → biến `VITE_ASSISTANT_API_URL` → console trình duyệt. Thời gian trả lời 1–3 phút trên CPU là **bình thường**, không phải lỗi.
+
+## 12. Dùng model trên cloud (không cần Ollama)
+
+Cùng model v6, chạy trên **GPU miễn phí của Kaggle**, đi qua một **Cloudflare Worker** có URL cố định. Máy bạn **không cần cài Ollama, không tải file `.gguf`**, trả lời nhanh như máy có GPU.
+
+```
+assistant-service ─► Cloudflare Worker (kiểm tra khoá) ─► ngrok ─► notebook Kaggle (Ollama trên GPU T4)
+```
+
+| | |
+|---|---|
+| URL | `https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/` |
+| Khoá | `LLM_API_KEY`: **xin nhóm AI (Lộc) qua tin nhắn riêng**, không đưa lên git, README hay nhóm chat chung |
+| Tự bật | Có tin nhắn mà model đang tắt → Worker bật notebook, khoảng **5 phút** là sẵn sàng |
+| Tự tắt | Không có câu hỏi nào trong **30 phút** (tối đa 6 giờ mỗi lần bật) |
+| Tốc độ khi đã bật | Câu ngắn ~2 giây, câu cần tra dữ liệu 5–15 giây |
+
+**Cấu hình**
+
+`dotnet run` (PowerShell, chạy cùng các biến ở mục 5):
+
+```powershell
+$env:LocalLlm__BaseUrl = "https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/"
+$env:LocalLlm__ApiKey  = "<LLM_API_KEY>"
+dotnet run --launch-profile http
+```
+
+Docker (`docker compose` của repo AI) – trong file `.env`:
+
+```ini
+LOCAL_LLM_BASE_URL=https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/
+LLM_API_KEY=<LLM_API_KEY>
+```
+
+Container `ollama` vẫn được bật theo compose nhưng không dùng tới (không cần import model). Để trống 2 biến trên là quay về Ollama tại máy.
+
+**Khi model đang tắt**
+
+Câu hỏi đầu tiên nhận được câu trả lời soạn sẵn *"Trợ lý AI đang được khởi động (khoảng 5–10 phút). Bạn gửi lại câu hỏi sau ít phút nhé."* Khoảng 5 phút sau hỏi lại là có câu trả lời thật. 1–2 phút đầu ngay sau khi bật có thể còn chậm.
+
+Trước buổi demo nên bật sẵn (thay `<LLM_API_KEY>`):
+
+```powershell
+curl.exe -X POST https://smartparking-llm-gateway.smartparking-team.workers.dev/wake -H "Authorization: Bearer <LLM_API_KEY>"
+curl.exe https://smartparking-llm-gateway.smartparking-team.workers.dev/status
+```
+
+`/status` trả `"upstream":true` là model đã sẵn sàng; `"kaggle":"RUNNING"` mà `upstream` còn `false` là đang khởi động.
+
+**Lỗi thường gặp**
+
+| Hiện tượng | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| Câu trả lời "chế độ dự phòng", log assistant có `401` | Sai hoặc thiếu `LocalLlm__ApiKey` | Kiểm tra lại khoá (không có dấu cách thừa) |
+| Mãi báo "đang khởi động" quá 15 phút | Kaggle xếp hàng GPU lâu hoặc notebook lỗi | Xem `/status`; báo nhóm AI |
+| "Trợ lý AI tạm thời không khả dụng" | Worker không bật được notebook (hết quota GPU tuần, Kaggle lỗi) | Báo nhóm AI; tạm thời chuyển về Ollama tại máy |
+| Script Python gọi Worker bị `403 error code: 1010` | Cloudflare chặn User-Agent mặc định của Python | Đặt header `User-Agent` khác, ví dụ `smartparking-test/1.0` |
+
+**Giới hạn cần biết**
+
+- Quota GPU Kaggle: **30 giờ/tuần** cho cả nhóm (cùng một tài khoản). Dùng xong thì để nó tự tắt, đừng gửi câu hỏi chỉ để giữ máy chạy.
+- Gói miễn phí ngrok: 20.000 request/tháng; Cloudflare Worker: 100.000 request/ngày. Đủ cho test và demo, **không** dùng cho chạy thật lâu dài.
+- Câu hỏi đi qua Cloudflare, ngrok và Kaggle, không nằm trên máy của nhóm. Không nhập dữ liệu cá nhân thật khi thử.
+- Notebook Kaggle và Worker do nhóm AI (Lộc) quản lý; có sự cố thì báo nhóm AI.
