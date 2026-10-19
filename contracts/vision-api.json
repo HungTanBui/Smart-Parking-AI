@@ -3,7 +3,7 @@
  "info": {
   "title": "Smart Parking – Vision Service",
   "description": "Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
-  "version": "1.1.0"
+  "version": "2.0.0"
  },
  "paths": {
   "/health": {
@@ -39,7 +39,7 @@
      "Plates"
     ],
     "summary": "Read the plate in one image",
-    "description": "Detect vehicles → detect plates → read the text. Every processed image returns **200**: `autoAccepted = true` when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`, `PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until `autoAccepted = true`.",
+    "description": "Detect vehicles → detect plates → read the text. Every processed image returns **200**: `autoAccepted = true` when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`; `MULTIPLE_PLATES` – another clear plate with a different number is in the image, staff confirms which vehicle is at the gate; `PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until `autoAccepted = true`.",
     "operationId": "recognize_api_v1_plates_recognize_post",
     "parameters": [
      {
@@ -125,6 +125,23 @@
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
           "description": "Show plate + croppedImage to staff to confirm or correct."
+         },
+         "multiple_plates": {
+          "summary": "Several clear plates with different numbers → staff confirms which vehicle",
+          "value": {
+           "success": true,
+           "message": "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng.",
+           "errorCode": "MULTIPLE_PLATES",
+           "data": {
+            "plate": "30G-976.07",
+            "autoAccepted": false,
+            "vehicleType": "Car",
+            "bodyType": "Sedan",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "plate is the clearest plate on a vehicle, but another plate of similar size reads as a different valid plate, so the AI cannot tell which vehicle is at the gate."
          },
          "plate_not_read": {
           "summary": "Vehicle found but the plate could not be read → staff types it",
@@ -634,7 +651,7 @@
      "autoAccepted": {
       "type": "boolean",
       "title": "Autoaccepted",
-      "description": "true = confident enough to be processed automatically; false = staff must confirm / type the plate (see errorCode)"
+      "description": "true = confident enough to be processed automatically; false = staff must confirm / type the plate (errorCode: LOW_CONFIDENCE | MULTIPLE_PLATES | PLATE_NOT_READ)"
      },
      "vehicleType": {
       "type": "string",

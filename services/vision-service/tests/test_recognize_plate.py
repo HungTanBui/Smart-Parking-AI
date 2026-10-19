@@ -1,5 +1,5 @@
 from app.application.ports import Detection
-from app.domain.plate import ConfidenceStatus
+from app.domain.plate import ConfidenceStatus, TextSegment
 from app.domain.vehicle import VehicleType
 from tests.fakes import CAR, recognizer
 
@@ -90,3 +90,41 @@ def test_clearest_plate_wins_when_a_car_behind_also_shows_its_plate():
     clear_plate = Detection((500, 450, 700, 500), 0.9)
     r = recognizer([("30A-016.70", 0.95)], vehicles=(behind, at_gate), plates=(clear_plate, faint_plate)).execute(b"img")
     assert r.accepted and r.vehicle_type is VehicleType.CAR
+
+
+class _ReaderByCropWidth:
+    """Đọc ra chữ khác nhau tuỳ khung cắt: biển chính (rộng 260 sau khi nới, 244 / 228 khi cắt hẹp) và biển còn lại."""
+
+    def __init__(self, main: str, others: dict[int, tuple[str, float]]):
+        self.main, self.others = main, others
+
+    def read(self, plate_image):
+        return [TextSegment(*self.others.get(plate_image.width, (self.main, 0.95)))]
+
+
+def _with_second_plate(second: Detection, second_text: str, confidence: float = 0.95):
+    from app.application.recognize_plate import RecognizePlate
+    from tests.fakes import PLATE_ON_CAR, FakeDetector, FakeImages
+
+    width = round((second.box[2] - second.box[0]) * 1.3)   # khung YOLO được nới 15 % mỗi bên
+    reader = _ReaderByCropWidth("51F-888.38", {width: (second_text, confidence)})
+    return RecognizePlate(FakeDetector([CAR]), FakeDetector([PLATE_ON_CAR, second]), reader, FakeImages()).execute(b"img")
+
+
+SAME_SIZE_ELSEWHERE = Detection((150, 200, 330, 250), 0.7)
+
+
+def test_another_clear_plate_with_a_different_number_needs_staff():
+    r = _with_second_plate(SAME_SIZE_ELSEWHERE, "30G-976.07")
+    assert not r.accepted and r.error_code == "MULTIPLE_PLATES" and r.plate_candidate == "51F-888.38"
+
+
+def test_false_plate_boxes_that_do_not_read_as_a_plate_are_ignored():
+    r = _with_second_plate(SAME_SIZE_ELSEWHERE, "HELLO")                # lưới tản nhiệt, mã QR...
+    assert r.accepted and r.plate == "51F-888.38"
+    assert _with_second_plate(SAME_SIZE_ELSEWHERE, "77S-8498", confidence=0.01).accepted   # "biển" đọc bừa
+
+
+def test_same_number_twice_or_a_small_plate_behind_is_not_a_conflict():
+    assert _with_second_plate(SAME_SIZE_ELSEWHERE, "51F-888.38").accepted
+    assert _with_second_plate(Detection((150, 200, 230, 230), 0.5), "30G-976.07").accepted   # < 50 % diện tích

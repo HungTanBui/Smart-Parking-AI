@@ -29,7 +29,8 @@ class RecognizeRequest(BaseModel):
 class PlateResult(CamelModel):
     plate: str | None = Field(description="Plate as read (e.g. 51G-999.99); null when no plate could be read")
     auto_accepted: bool = Field(description="true = confident enough to be processed automatically; "
-                                            "false = staff must confirm / type the plate (see errorCode)")
+                                            "false = staff must confirm / type the plate (errorCode: LOW_CONFIDENCE | "
+                                            "MULTIPLE_PLATES | PLATE_NOT_READ)")
     vehicle_type: str = Field(description="Car | Motorbike | Truck | Bus | Unknown")
     body_type: str | None = Field(None, description="Car body type: Sedan | SUV | Hatchback | Pickup | Van; "
                                                     "null when not a passenger car or the model is unsure")

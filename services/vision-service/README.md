@@ -69,10 +69,16 @@ xe con) và `croppedImage` (ảnh biển cắt ra, JPEG data URL). Ảnh xử l�
 |---|---|---|---|---|---|
 | Đọc chắc chắn (≥ 90 %) | 200 | true | true | – | Backend kiểm tra đặt chỗ / phiên gửi xe rồi mới mở barrier |
 | Đọc được nhưng chưa chắc | 200 | true | false | `LOW_CONFIDENCE` | Hiện `plate` + `croppedImage` cho nhân viên xác nhận / sửa |
+| Ảnh có ≥ 2 biển rõ, khác số | 200 | true | false | `MULTIPLE_PLATES` | Không biết xe nào ở cổng: nhân viên xác nhận `plate` |
 | Thấy xe, không đọc được biển | 200 | true | false | `PLATE_NOT_READ` | `plate = null`, nhân viên nhập tay |
 | Ảnh hỏng / sai JSON / sai khoá / quá lớn / lỗi server | 400 / 400 / 401 / 413 / 500 | false | (`data = null`) | `INVALID_IMAGE` / `INVALID_REQUEST` / `UNAUTHORIZED` / `IMAGE_TOO_LARGE` / `INTERNAL_ERROR` | |
 
 Camera cổng: gửi một khung ~0,5 s/lần cho tới khi `autoAccepted = true` (hoặc hết thời gian → nhân viên xử lý).
+
+Mỗi ảnh trả **1 biển**: biển YOLO thấy rõ nhất có nằm trên một chiếc xe. Nếu ảnh còn biển khác to ≥ 50 % biển đó, đọc
+chắc ra một biển VN hợp lệ **khác số** → `MULTIPLE_PLATES` (xe phía sau ở cổng có biển nhỏ hơn hẳn nên không bị tính; khung
+"biển" nhầm của YOLO như lưới tản nhiệt / mã QR đọc không ra biển nên cũng không tính). Trên 2 bộ 1.000 biển VNLP mới
+(không trùng nhau, không có trong dataset) luật này không chặn nhầm ảnh nào.
 
 ## Ô đỗ: có xe / đỗ sai chỗ – `POST /api/v1/spots/analyze`
 

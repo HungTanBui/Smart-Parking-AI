@@ -56,6 +56,7 @@ SPOTS_REQUEST = {
 OK_MESSAGE = "Nhận diện biển số thành công."
 LOW_MESSAGE = "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
 NOT_READ_MESSAGE = "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số."
+MULTIPLE_MESSAGE = "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng."
 
 ERROR_400 = _json({
     "invalid_image": _example("Broken file / not an image", _envelope(False, "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -79,6 +80,10 @@ RECOGNIZE_200 = _json({
     "low_confidence": _example("Read but not sure → staff confirms", _envelope(
         True, LOW_MESSAGE, _plate("36A-434.30", False, "Car", "SUV"), "LOW_CONFIDENCE"),
         "Show plate + croppedImage to staff to confirm or correct."),
+    "multiple_plates": _example("Several clear plates with different numbers → staff confirms which vehicle", _envelope(
+        True, MULTIPLE_MESSAGE, _plate("30G-976.07", False, "Car", "Sedan"), "MULTIPLE_PLATES"),
+        "plate is the clearest plate on a vehicle, but another plate of similar size reads as a different valid "
+        "plate, so the AI cannot tell which vehicle is at the gate."),
     "plate_not_read": _example("Vehicle found but the plate could not be read → staff types it", _envelope(
         True, NOT_READ_MESSAGE, _plate(None, False, "Car", None), "PLATE_NOT_READ"),
         "plate = null; croppedImage is the area where the plate was expected."),

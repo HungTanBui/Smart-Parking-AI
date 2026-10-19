@@ -97,7 +97,7 @@ def test_swagger_examples_match_the_response_schemas():
     for value in values(ex.RECOGNIZE_200):
         assert value["success"] is True and set(value["data"]) == fields   # không thừa trường cũ
         if not value["data"]["autoAccepted"]:
-            assert value["errorCode"] in ("LOW_CONFIDENCE", "PLATE_NOT_READ")
+            assert value["errorCode"] in ("LOW_CONFIDENCE", "MULTIPLE_PLATES", "PLATE_NOT_READ")
 
 
 def test_openapi_documents_real_error_shapes_only():

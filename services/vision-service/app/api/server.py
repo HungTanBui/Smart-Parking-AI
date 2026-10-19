@@ -27,6 +27,7 @@ MESSAGES = {
     "INVALID_IMAGE": "Ảnh không hợp lệ hoặc không giải mã được.",
     "PLATE_NOT_READ": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
     "LOW_CONFIDENCE": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+    "MULTIPLE_PLATES": "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng.",
 }
 
 
@@ -40,7 +41,7 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
     settings = settings or Settings()
     app = FastAPI(title="Smart Parking – Vision Service",
                   description="Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
-                  version="1.1.0")
+                  version="2.0.0")
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                        allow_headers=["Content-Type", "X-Api-Key"])
     if not settings.api_key:
@@ -83,9 +84,10 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
               description="Detect vehicles → detect plates → read the text. Every processed image returns **200**: "
                           "`autoAccepted = true` when the reading is confident enough to be processed automatically "
                           "(≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = "
-                          "false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`, "
-                          "`PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest "
-                          "plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until "
+                          "false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`; `MULTIPLE_PLATES` – "
+                          "another clear plate with a different number is in the image, staff confirms which vehicle "
+                          "is at the gate; `PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: "
+                          "the clearest plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until "
                           "`autoAccepted = true`.",
               responses=ex.responses(ex.RECOGNIZE_200))
     def recognize(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
