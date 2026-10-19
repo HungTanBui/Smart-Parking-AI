@@ -116,8 +116,8 @@ Accidentally add an Application class using `HttpClient` → `dotnet test` repor
 ```
 services/vision-service/app/
 ├── domain/          # VN plate rules (patterns, province codes, series, confidence), parking spots (occupied / wrong spot,
-│                    # geometry), multi-frame voting – standard library only
-├── application/     # RecognizePlate, RecognizeBurst, AnalyzeSpots + ports VehicleDetector, PlateDetector, TextReader,
+│                    # geometry) – standard library only
+├── application/     # RecognizePlate, AnalyzeSpots + ports VehicleDetector, PlateDetector, TextReader,
 │                    # ImageProcessor (Protocol)
 ├── infrastructure/  # detection/ (YOLOv8 via ONNX Runtime | Ultralytics), ocr/ (own VN plate reader via ONNX | EasyOCR),
 │                    # imaging/ (OpenCV)
@@ -128,9 +128,9 @@ services/vision-service/app/
 
 ```mermaid
 flowchart LR
-    G[Gate camera<br/>3–5 frames] -->|recognize-burst| R[RecognizeBurst] --> P[RecognizePlate ×N]
-    P --> V[YOLO vehicle] & D[YOLO plate] --> O[CRNN reader] --> L[VN plate rules<br/>+ 90 % threshold] --> B[vote]
-    B -->|plate / plateCandidate| BE[Backend: checks the reservation<br/>before opening the barrier]
+    G[Gate camera<br/>1 frame / ~0.5 s] -->|plates/recognize| P[RecognizePlate]
+    P --> V[YOLO vehicle] & D[YOLO plate] --> O[CRNN reader] --> L[VN plate rules<br/>+ 90 % threshold]
+    L -->|plate + autoAccepted| BE[Backend: checks the reservation<br/>before opening the barrier]
     S[Spot camera] -->|spots/analyze| A[AnalyzeSpots] --> V2[YOLO vehicle 1280 px] --> J[spot rules] -->|Ok / WrongVehicle ...| BE
 ```
 

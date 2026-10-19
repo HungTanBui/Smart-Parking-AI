@@ -7,8 +7,8 @@ assistant-service – xem [docs/architecture.md](../../docs/architecture.md).
 ```
 services/vision-service/
 ├── app/
-│   ├── domain/            # luật biển số VN, ô đỗ (có xe / đỗ sai chỗ), bỏ phiếu nhiều khung – chỉ thư viện chuẩn
-│   ├── application/       # use case RecognizePlate, RecognizeBurst, AnalyzeSpots + cổng (VehicleDetector, TextReader...)
+│   ├── domain/            # luật biển số VN, ô đỗ (có xe / đỗ sai chỗ) – chỉ thư viện chuẩn
+│   ├── application/       # use case RecognizePlate, AnalyzeSpots + cổng (VehicleDetector, TextReader...)
 │   ├── infrastructure/    # detection/ (YOLO ONNX | Ultralytics), ocr/ (CRNN ONNX | EasyOCR), imaging/ (OpenCV)
 │   ├── api/               # FastAPI: route, schema, API key, giới hạn kích thước, xử lý lỗi
 │   ├── core/              # cấu hình từ biến môi trường
@@ -61,16 +61,18 @@ HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL
 
 `POST /api/v1/plates/recognize` – body `{"image": "<base64 hoặc data URL>"}`, khuôn response giống assistant:
 
-| Kết quả | HTTP | `success` | `errorCode` | Gợi ý xử lý ở cổng |
-|---|---|---|---|---|
-| Đọc chắc chắn (> 90 %) | 200 | true | – | Backend kiểm tra đặt chỗ / phiên gửi xe rồi mới mở barrier |
-| Đọc được nhưng chưa chắc | 422 | false | `LOW_CONFIDENCE` | Hiện `data.plateCandidate` + ảnh `croppedImage` cho nhân viên xác nhận |
-| Không đọc được | 422 | false | `PLATE_NOT_READ` | Nhân viên nhập tay |
-| Ảnh hỏng / quá lớn / sai khoá | 400 / 413 / 401 | false | `INVALID_IMAGE` / `IMAGE_TOO_LARGE` / `UNAUTHORIZED` | |
+`data` chỉ có 5 trường: `plate` (biển đọc được, `null` nếu không đọc được), `autoAccepted`, `vehicleType`
+(`Car` / `Motorbike` / `Truck` / `Bus` / `Unknown`), `bodyType` (`Sedan` / `SUV` / `Hatchback` / `Pickup` / `Van`, chỉ
+xe con) và `croppedImage` (ảnh biển cắt ra, JPEG data URL). Ảnh xử lý được luôn trả **200**:
 
-`POST /api/v1/plates/recognize-burst` – body `{"images": [3–5 khung liên tiếp]}`: **nên dùng ở cổng**. Chỉ chấp nhận
-khi ≥ 2 khung đọc ra cùng một biển và không khung nào tự tin đọc ra biển khác (`conflict`) – một ảnh lẻ có thể đọc
-nhầm mà vẫn tự tin. Response như trên + `frames`, `agreeingFrames`, `conflict`.
+| Kết quả | HTTP | `success` | `data.autoAccepted` | `errorCode` | Gợi ý xử lý ở cổng |
+|---|---|---|---|---|---|
+| Đọc chắc chắn (≥ 90 %) | 200 | true | true | – | Backend kiểm tra đặt chỗ / phiên gửi xe rồi mới mở barrier |
+| Đọc được nhưng chưa chắc | 200 | true | false | `LOW_CONFIDENCE` | Hiện `plate` + `croppedImage` cho nhân viên xác nhận / sửa |
+| Thấy xe, không đọc được biển | 200 | true | false | `PLATE_NOT_READ` | `plate = null`, nhân viên nhập tay |
+| Ảnh hỏng / sai JSON / sai khoá / quá lớn / lỗi server | 400 / 400 / 401 / 413 / 500 | false | (`data = null`) | `INVALID_IMAGE` / `INVALID_REQUEST` / `UNAUTHORIZED` / `IMAGE_TOO_LARGE` / `INTERNAL_ERROR` | |
+
+Camera cổng: gửi một khung ~0,5 s/lần cho tới khi `autoAccepted = true` (hoặc hết thời gian → nhân viên xử lý).
 
 ## Ô đỗ: có xe / đỗ sai chỗ – `POST /api/v1/spots/analyze`
 
@@ -242,10 +244,9 @@ hơn cho cùng kết quả (mục trên; thêm ~10–35 ms / ảnh, p50 trên te
 | **Đọc SAI nhưng vẫn tự động chấp nhận** | **0** | **0** |
 | Cần nhân viên xác nhận / không đọc được | 22 / 1 | 24 / 0 |
 
-Ở cổng dùng `POST /api/v1/plates/recognize-burst` (3–5 khung): chỉ chấp nhận khi ≥ 2 khung đọc giống nhau và không khung
-nào tự tin đọc ra biển khác. Đo bằng `python -m eval.burst` trên 21 xe có ≥ 3 ảnh trong val + test (ảnh chụp cùng xe ở
-các lúc khác nhau, thay cho video cổng): 46/46 cụm 3 ảnh được tự động chấp nhận đúng, 0 sai – đọc từng ảnh lẻ thì 133/138
-tự động chấp nhận, 5 ảnh phải xác nhận. Các ca khó nhất (biển nhỏ, mờ) là ảnh đơn nên chưa đo được với nhiều khung.
+Bỏ phiếu nhiều khung (`recognize-burst`) đã thử ở Sprint 5 rồi bỏ để API gọn: với OCR v5, đọc từng ảnh lẻ trên 21 xe có
+≥ 3 ảnh trong val + test được tự động chấp nhận đúng 134/138 ảnh, **0 sai** (bỏ phiếu 3 ảnh: 46/46) – tức chỉ đỡ ~3 %
+số lần phải chờ khung sau, không tăng độ an toàn. Camera cổng gọi `recognize` liên tục là đủ.
 (Bảng trên là OCR v3; số của OCR v5 trên test set 1.625 ảnh ở mục OCR v5 phía trên.)
 
 ## Ghi chú

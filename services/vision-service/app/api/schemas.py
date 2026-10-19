@@ -27,28 +27,13 @@ class RecognizeRequest(BaseModel):
 
 
 class PlateResult(CamelModel):
-    plate: str | None = Field(description="Confirmed plate – set only when confident enough to be processed automatically.")
-    plate_candidate: str | None = Field(description="Plate as read; when needsReview=true a staff member must confirm it.")
-    needs_review: bool
-    confidence: float
-    confidence_status: str = Field(description="high | medium | low")
+    plate: str | None = Field(description="Plate as read (e.g. 51G-999.99); null when no plate could be read")
+    auto_accepted: bool = Field(description="true = confident enough to be processed automatically; "
+                                            "false = staff must confirm / type the plate (see errorCode)")
     vehicle_type: str = Field(description="Car | Motorbike | Truck | Bus | Unknown")
     body_type: str | None = Field(None, description="Car body type: Sedan | SUV | Hatchback | Pickup | Van; "
                                                     "null when not a passenger car or the model is unsure")
-    used_fallback_region: bool
     cropped_image: str | None = Field(description="Cropped plate image (JPEG data URL) to show next to the result")
-    elapsed_ms: int
-
-
-class RecognizeBurstRequest(BaseModel):
-    images: list[str] = Field(min_length=1, max_length=10,
-                              description="3–5 consecutive frames of the same vehicle pass (base64 / data URL)")
-
-
-class BurstResult(PlateResult):
-    frames: int = Field(description="Number of valid frames read")
-    agreeing_frames: int = Field(description="Number of frames that read the same plateCandidate")
-    conflict: bool = Field(description="A frame confidently read a different plate → staff must review")
 
 
 class SpotIn(CamelModel):

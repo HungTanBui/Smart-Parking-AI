@@ -16,12 +16,9 @@ def _envelope(success: bool, message: str, data: Any = None, error_code: str | N
     return {"success": success, "message": message, "errorCode": error_code, "data": data, "timestamp": TIMESTAMP}
 
 
-def _plate(plate: str | None, candidate: str | None, confidence: float, status: str, vehicle: str,
-           body: str | None, fallback: bool = False, elapsed: int = 127, cropped: bool = True) -> dict:
-    return {"plate": plate, "plateCandidate": candidate, "needsReview": plate is None and candidate is not None,
-            "confidence": confidence, "confidenceStatus": status, "vehicleType": vehicle,
-            "bodyType": body, "usedFallbackRegion": fallback, "croppedImage": CROPPED if cropped else None,
-            "elapsedMs": elapsed}
+def _plate(plate: str | None, auto_accepted: bool, vehicle: str, body: str | None) -> dict:
+    return {"plate": plate, "autoAccepted": auto_accepted, "vehicleType": vehicle, "bodyType": body,
+            "croppedImage": CROPPED}
 
 
 def _example(summary: str, value: Any, description: str | None = None) -> dict:
@@ -42,12 +39,6 @@ RECOGNIZE_REQUEST = {
     "raw_base64": _example("Plain base64 (no data: prefix)", {"image": IMAGE.split(",", 1)[1]}),
 }
 
-BURST_REQUEST = {
-    "gate_3_frames": _example("3 consecutive frames of one vehicle at the gate", {"images": [IMAGE, IMAGE, IMAGE]},
-                              "Taken ~0.2–0.5 s apart while the vehicle stops at the line. Up to 10 frames, 3–5 "
-                              "recommended."),
-}
-
 SPOTS_REQUEST = {
     "two_spots": _example("Parking-area image + 2 spots (one booked, one free)", {
         "image": IMAGE,
@@ -66,10 +57,6 @@ OK_MESSAGE = "Nhận diện biển số thành công."
 LOW_MESSAGE = "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
 NOT_READ_MESSAGE = "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số."
 
-_ACCEPTED = _plate("51G-999.99", "51G-999.99", 1.0, "high", "Car", "Sedan")
-_LOW = _plate(None, "36A-245.67", 0.62, "low", "Car", "SUV", elapsed=118)
-_NOT_READ = _plate(None, None, 0.0, "low", "Car", None, fallback=True, elapsed=99)
-
 ERROR_400 = _json({
     "invalid_image": _example("Broken file / not an image", _envelope(False, "Ảnh không hợp lệ hoặc không giải mã được.",
                                                                     error_code="INVALID_IMAGE")),
@@ -84,29 +71,19 @@ ERROR_413 = _json({"too_large": _example("Image over 8 MB", _envelope(False, "�
 ERROR_500 = _json({"internal": _example("Unexpected error (details only in the log)", _envelope(
     False, "Đã xảy ra lỗi hệ thống, vui lòng thử lại.", error_code="INTERNAL_ERROR"))})
 
-RECOGNIZE_200 = _json({"accepted": _example(
-    "Confident read – may be processed automatically", _envelope(True, OK_MESSAGE, _ACCEPTED),
-    "plate is set only when confidence ≥ 0.90 and re-reads with tighter crops give the same plate.")})
-RECOGNIZE_422 = _json({
+RECOGNIZE_200 = _json({
+    "auto_accepted": _example("Confident read → may be processed automatically", _envelope(
+        True, OK_MESSAGE, _plate("51G-999.99", True, "Car", "Sedan")),
+        "autoAccepted = true only when confidence ≥ 0.90, nothing had to be guessed, the plate sits on a vehicle and "
+        "re-reads with tighter crops give the same plate."),
     "low_confidence": _example("Read but not sure → staff confirms", _envelope(
-        False, LOW_MESSAGE, _LOW, "LOW_CONFIDENCE"), "plate = null; show plateCandidate + croppedImage to staff."),
-    "plate_not_read": _example("Vehicle found but the plate could not be read", _envelope(
-        False, NOT_READ_MESSAGE, _NOT_READ, "PLATE_NOT_READ"),
-        "usedFallbackRegion = true: no plate detected, a region guessed from the vehicle position was tried."),
-})
-
-BURST_200 = _json({"agreed": _example("3/3 frames agree", _envelope(True, OK_MESSAGE, {
-    **_plate("30V-5759", "30V-5759", 1.0, "high", "Car", "Sedan", elapsed=135),
-    "frames": 3, "agreeingFrames": 3, "conflict": False}))})
-BURST_422 = _json({
-    "conflict": _example("A frame confidently read a different plate", _envelope(False, LOW_MESSAGE, {
-        **_plate(None, "51F-888.38", 0.97, "high", "Car", "Sedan", elapsed=402),
-        "needsReview": True, "frames": 3, "agreeingFrames": 2, "conflict": True}, "LOW_CONFIDENCE"),
-        "Usually a vehicle behind entered the frame → staff must review."),
-    "not_enough_agreement": _example("Only 1 frame could be read", _envelope(False, LOW_MESSAGE, {
-        **_plate(None, "29A-061.31", 0.93, "high", "Car", "Hatchback", elapsed=388),
-        "needsReview": True, "frames": 3, "agreeingFrames": 1, "conflict": False}, "LOW_CONFIDENCE"),
-        "At least 2 agreeing frames are needed for automatic acceptance."),
+        True, LOW_MESSAGE, _plate("36A-434.30", False, "Car", "SUV"), "LOW_CONFIDENCE"),
+        "Show plate + croppedImage to staff to confirm or correct."),
+    "plate_not_read": _example("Vehicle found but the plate could not be read → staff types it", _envelope(
+        True, NOT_READ_MESSAGE, _plate(None, False, "Car", None), "PLATE_NOT_READ"),
+        "plate = null; croppedImage is the area where the plate was expected."),
+    "motorbike": _example("Motorbike (bodyType only for passenger cars)", _envelope(
+        True, OK_MESSAGE, _plate("59X1-123.45", True, "Motorbike", None))),
 })
 
 SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, the next one is empty", _envelope(True, "Phân tích ô đỗ thành công.", {
@@ -130,15 +107,10 @@ SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, t
 
 HEALTH_200 = _json({"ok": _example("Service is ready", {"status": "ok"})})
 
-def responses(ok: dict, review: dict | None = None, model: Any = None, review_description: str | None = None,
-              auth: bool = True, upload: bool = True) -> dict:
-    """Bảng response cho decorator của FastAPI: 200 (+ 422 nếu có) + các lỗi chung."""
-    out: dict[int | str, dict] = {200: {"description": "Success", **ok}}
-    if review is not None:
-        out[422] = {"description": review_description or "Read but not confident enough / plate not read – "
-                                                          "data is still returned; NOT a request error", **review}
-        if model is not None:
-            out[422]["model"] = model
+
+def responses(ok: dict, auth: bool = True, upload: bool = True) -> dict:
+    """Bảng response cho decorator của FastAPI: 200 + các lỗi chung."""
+    out: dict[int | str, dict] = {200: {"description": "Image processed (check autoAccepted / errorCode)", **ok}}
     out[400] = {"description": "Invalid image or JSON", **ERROR_400}
     if auth:
         out[401] = {"description": "Missing / wrong X-Api-Key", **ERROR_401}

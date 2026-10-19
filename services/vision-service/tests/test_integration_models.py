@@ -39,14 +39,14 @@ def post(api, name: str):
 def test_clear_plates_are_read_end_to_end(api, name, plate):
     r = post(api, name)
     data = r.json()["data"]
-    assert r.status_code in (200, 422)
-    assert (data["plate"] or data["plateCandidate"]) == plate
+    assert r.status_code == 200
+    assert data["plate"] == plate
     assert data["vehicleType"] == "Car" and data["croppedImage"].startswith("data:image/jpeg;base64,")
 
 
 def test_two_line_plate_is_read_end_to_end(api):
     data = post(api, "corolla_blue_2line_29A06131.jpg").json()["data"]
-    assert (data["plate"] or data["plateCandidate"]) == "29A-061.31"
+    assert data["plate"] == "29A-061.31"
 
 
 def test_wrong_reading_is_never_auto_accepted_on_eval_images(api):
@@ -54,8 +54,9 @@ def test_wrong_reading_is_never_auto_accepted_on_eval_images(api):
 
     for row in csv.DictReader(open(SERVICE_ROOT / "eval" / "labels.csv", encoding="utf-8")):
         r = post(api, row["file"])
-        if r.status_code == 200:
-            assert r.json()["data"]["plate"] == row["expected_plate"], row["file"]
+        data = r.json()["data"]
+        if data and data["autoAccepted"]:
+            assert data["plate"] == row["expected_plate"], row["file"]
 
 
 def test_car_body_type_is_reported_end_to_end(api):

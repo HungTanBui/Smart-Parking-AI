@@ -39,7 +39,7 @@
      "Plates"
     ],
     "summary": "Read the plate in one image",
-    "description": "Detect vehicles → detect plates → read the text. `data.plate` is set only when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise **422** with `plateCandidate` for staff to confirm. One plate per image: the clearest plate that sits on a vehicle.",
+    "description": "Detect vehicles → detect plates → read the text. Every processed image returns **200**: `autoAccepted = true` when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`, `PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until `autoAccepted = true`.",
     "operationId": "recognize_api_v1_plates_recognize_post",
     "parameters": [
      {
@@ -86,315 +86,75 @@
     },
     "responses": {
      "200": {
-      "description": "Success",
+      "description": "Image processed (check autoAccepted / errorCode)",
       "content": {
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/ApiResponse_PlateResult_"
         },
         "examples": {
-         "accepted": {
-          "summary": "Confident read – may be processed automatically",
+         "auto_accepted": {
+          "summary": "Confident read → may be processed automatically",
           "value": {
            "success": true,
            "message": "Nhận diện biển số thành công.",
            "data": {
             "plate": "51G-999.99",
-            "plateCandidate": "51G-999.99",
-            "needsReview": false,
-            "confidence": 1.0,
-            "confidenceStatus": "high",
+            "autoAccepted": true,
             "vehicleType": "Car",
             "bodyType": "Sedan",
-            "usedFallbackRegion": false,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 127
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "plate is set only when confidence ≥ 0.90 and re-reads with tighter crops give the same plate."
-         }
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
-      "content": {
-       "application/json": {
-        "examples": {
+          "description": "autoAccepted = true only when confidence ≥ 0.90, nothing had to be guessed, the plate sits on a vehicle and re-reads with tighter crops give the same plate."
+         },
          "low_confidence": {
           "summary": "Read but not sure → staff confirms",
           "value": {
-           "success": false,
+           "success": true,
            "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
            "errorCode": "LOW_CONFIDENCE",
            "data": {
-            "plateCandidate": "36A-245.67",
-            "needsReview": true,
-            "confidence": 0.62,
-            "confidenceStatus": "low",
+            "plate": "36A-434.30",
+            "autoAccepted": false,
             "vehicleType": "Car",
             "bodyType": "SUV",
-            "usedFallbackRegion": false,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 118
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "plate = null; show plateCandidate + croppedImage to staff."
+          "description": "Show plate + croppedImage to staff to confirm or correct."
          },
          "plate_not_read": {
-          "summary": "Vehicle found but the plate could not be read",
+          "summary": "Vehicle found but the plate could not be read → staff types it",
           "value": {
-           "success": false,
+           "success": true,
            "message": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
            "errorCode": "PLATE_NOT_READ",
            "data": {
-            "needsReview": false,
-            "confidence": 0.0,
-            "confidenceStatus": "low",
+            "autoAccepted": false,
             "vehicleType": "Car",
-            "usedFallbackRegion": true,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 99
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "usedFallbackRegion = true: no plate detected, a region guessed from the vehicle position was tried."
-         }
-        },
-        "schema": {
-         "$ref": "#/components/schemas/ApiResponse_PlateResult_"
-        }
-       }
-      }
-     },
-     "400": {
-      "description": "Invalid image or JSON",
-      "content": {
-       "application/json": {
-        "examples": {
-         "invalid_image": {
-          "summary": "Broken file / not an image",
-          "value": {
-           "success": false,
-           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
-           "errorCode": "INVALID_IMAGE",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
+          "description": "plate = null; croppedImage is the area where the plate was expected."
          },
-         "invalid_request": {
-          "summary": "Bad JSON (missing field, wrong type)",
-          "value": {
-           "success": false,
-           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
-           "errorCode": "INVALID_REQUEST",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "401": {
-      "description": "Missing / wrong X-Api-Key",
-      "content": {
-       "application/json": {
-        "examples": {
-         "unauthorized": {
-          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
-          "value": {
-           "success": false,
-           "message": "Thiếu hoặc sai X-Api-Key.",
-           "errorCode": "UNAUTHORIZED",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "413": {
-      "description": "Image too large",
-      "content": {
-       "application/json": {
-        "examples": {
-         "too_large": {
-          "summary": "Image over 8 MB",
-          "value": {
-           "success": false,
-           "message": "Ảnh tối đa 8 MB.",
-           "errorCode": "IMAGE_TOO_LARGE",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     },
-     "500": {
-      "description": "Server error",
-      "content": {
-       "application/json": {
-        "examples": {
-         "internal": {
-          "summary": "Unexpected error (details only in the log)",
-          "value": {
-           "success": false,
-           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
-           "errorCode": "INTERNAL_ERROR",
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          }
-         }
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/v1/plates/recognize-burst": {
-   "post": {
-    "tags": [
-     "Plates"
-    ],
-    "summary": "Read the plate from 3–5 frames of one vehicle pass (voting)",
-    "description": "Reads every frame, then votes: accepted automatically only when **≥ 2 frames** read the same plate and **no** frame confidently read a different one (`conflict`). Use it for entry / exit gate cameras.",
-    "operationId": "recognize_burst_api_v1_plates_recognize_burst_post",
-    "parameters": [
-     {
-      "name": "x-api-key",
-      "in": "header",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "X-Api-Key"
-      }
-     }
-    ],
-    "requestBody": {
-     "required": true,
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/RecognizeBurstRequest"
-       },
-       "examples": {
-        "gate_3_frames": {
-         "summary": "3 consecutive frames of one vehicle at the gate",
-         "value": {
-          "images": [
-           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
-           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
-           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
-          ]
-         },
-         "description": "Taken ~0.2–0.5 s apart while the vehicle stops at the line. Up to 10 frames, 3–5 recommended."
-        }
-       }
-      }
-     }
-    },
-    "responses": {
-     "200": {
-      "description": "Success",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ApiResponse_BurstResult_"
-        },
-        "examples": {
-         "agreed": {
-          "summary": "3/3 frames agree",
+         "motorbike": {
+          "summary": "Motorbike (bodyType only for passenger cars)",
           "value": {
            "success": true,
            "message": "Nhận diện biển số thành công.",
            "data": {
-            "plate": "30V-5759",
-            "plateCandidate": "30V-5759",
-            "needsReview": false,
-            "confidence": 1.0,
-            "confidenceStatus": "high",
-            "vehicleType": "Car",
-            "bodyType": "Sedan",
-            "usedFallbackRegion": false,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 135,
-            "frames": 3,
-            "agreeingFrames": 3,
-            "conflict": false
+            "plate": "59X1-123.45",
+            "autoAccepted": true,
+            "vehicleType": "Motorbike",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           }
          }
-        }
-       }
-      }
-     },
-     "422": {
-      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
-      "content": {
-       "application/json": {
-        "examples": {
-         "conflict": {
-          "summary": "A frame confidently read a different plate",
-          "value": {
-           "success": false,
-           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
-           "errorCode": "LOW_CONFIDENCE",
-           "data": {
-            "plateCandidate": "51F-888.38",
-            "needsReview": true,
-            "confidence": 0.97,
-            "confidenceStatus": "high",
-            "vehicleType": "Car",
-            "bodyType": "Sedan",
-            "usedFallbackRegion": false,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 402,
-            "frames": 3,
-            "agreeingFrames": 2,
-            "conflict": true
-           },
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          },
-          "description": "Usually a vehicle behind entered the frame → staff must review."
-         },
-         "not_enough_agreement": {
-          "summary": "Only 1 frame could be read",
-          "value": {
-           "success": false,
-           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
-           "errorCode": "LOW_CONFIDENCE",
-           "data": {
-            "plateCandidate": "29A-061.31",
-            "needsReview": true,
-            "confidence": 0.93,
-            "confidenceStatus": "high",
-            "vehicleType": "Car",
-            "bodyType": "Hatchback",
-            "usedFallbackRegion": false,
-            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG...",
-            "elapsedMs": 388,
-            "frames": 3,
-            "agreeingFrames": 1,
-            "conflict": false
-           },
-           "timestamp": "2026-10-19T04:38:02.352Z"
-          },
-          "description": "At least 2 agreeing frames are needed for automatic acceptance."
-         }
-        },
-        "schema": {
-         "$ref": "#/components/schemas/ApiResponse_BurstResult_"
         }
        }
       }
@@ -583,7 +343,7 @@
     },
     "responses": {
      "200": {
-      "description": "Success",
+      "description": "Image processed (check autoAccepted / errorCode)",
       "content": {
        "application/json": {
         "schema": {
@@ -769,50 +529,6 @@
     ],
     "title": "AnalyzeSpotsRequest"
    },
-   "ApiResponse_BurstResult_": {
-    "properties": {
-     "success": {
-      "type": "boolean",
-      "title": "Success"
-     },
-     "message": {
-      "type": "string",
-      "title": "Message"
-     },
-     "errorCode": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Errorcode"
-     },
-     "data": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/BurstResult"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "timestamp": {
-      "type": "string",
-      "format": "date-time",
-      "title": "Timestamp"
-     }
-    },
-    "type": "object",
-    "required": [
-     "success",
-     "message"
-    ],
-    "title": "ApiResponse[BurstResult]"
-   },
    "ApiResponse_PlateResult_": {
     "properties": {
      "success": {
@@ -901,115 +617,6 @@
     ],
     "title": "ApiResponse[SpotsResult]"
    },
-   "BurstResult": {
-    "properties": {
-     "plate": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Plate",
-      "description": "Confirmed plate – set only when confident enough to be processed automatically."
-     },
-     "plateCandidate": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Platecandidate",
-      "description": "Plate as read; when needsReview=true a staff member must confirm it."
-     },
-     "needsReview": {
-      "type": "boolean",
-      "title": "Needsreview"
-     },
-     "confidence": {
-      "type": "number",
-      "title": "Confidence"
-     },
-     "confidenceStatus": {
-      "type": "string",
-      "title": "Confidencestatus",
-      "description": "high | medium | low"
-     },
-     "vehicleType": {
-      "type": "string",
-      "title": "Vehicletype",
-      "description": "Car | Motorbike | Truck | Bus | Unknown"
-     },
-     "bodyType": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Bodytype",
-      "description": "Car body type: Sedan | SUV | Hatchback | Pickup | Van; null when not a passenger car or the model is unsure"
-     },
-     "usedFallbackRegion": {
-      "type": "boolean",
-      "title": "Usedfallbackregion"
-     },
-     "croppedImage": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Croppedimage",
-      "description": "Cropped plate image (JPEG data URL) to show next to the result"
-     },
-     "elapsedMs": {
-      "type": "integer",
-      "title": "Elapsedms"
-     },
-     "frames": {
-      "type": "integer",
-      "title": "Frames",
-      "description": "Number of valid frames read"
-     },
-     "agreeingFrames": {
-      "type": "integer",
-      "title": "Agreeingframes",
-      "description": "Number of frames that read the same plateCandidate"
-     },
-     "conflict": {
-      "type": "boolean",
-      "title": "Conflict",
-      "description": "A frame confidently read a different plate → staff must review"
-     }
-    },
-    "type": "object",
-    "required": [
-     "plate",
-     "plateCandidate",
-     "needsReview",
-     "confidence",
-     "confidenceStatus",
-     "vehicleType",
-     "usedFallbackRegion",
-     "croppedImage",
-     "elapsedMs",
-     "frames",
-     "agreeingFrames",
-     "conflict"
-    ],
-    "title": "BurstResult"
-   },
    "PlateResult": {
     "properties": {
      "plate": {
@@ -1022,32 +629,12 @@
        }
       ],
       "title": "Plate",
-      "description": "Confirmed plate – set only when confident enough to be processed automatically."
+      "description": "Plate as read (e.g. 51G-999.99); null when no plate could be read"
      },
-     "plateCandidate": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Platecandidate",
-      "description": "Plate as read; when needsReview=true a staff member must confirm it."
-     },
-     "needsReview": {
+     "autoAccepted": {
       "type": "boolean",
-      "title": "Needsreview"
-     },
-     "confidence": {
-      "type": "number",
-      "title": "Confidence"
-     },
-     "confidenceStatus": {
-      "type": "string",
-      "title": "Confidencestatus",
-      "description": "high | medium | low"
+      "title": "Autoaccepted",
+      "description": "true = confident enough to be processed automatically; false = staff must confirm / type the plate (see errorCode)"
      },
      "vehicleType": {
       "type": "string",
@@ -1066,10 +653,6 @@
       "title": "Bodytype",
       "description": "Car body type: Sedan | SUV | Hatchback | Pickup | Van; null when not a passenger car or the model is unsure"
      },
-     "usedFallbackRegion": {
-      "type": "boolean",
-      "title": "Usedfallbackregion"
-     },
      "croppedImage": {
       "anyOf": [
        {
@@ -1081,44 +664,16 @@
       ],
       "title": "Croppedimage",
       "description": "Cropped plate image (JPEG data URL) to show next to the result"
-     },
-     "elapsedMs": {
-      "type": "integer",
-      "title": "Elapsedms"
      }
     },
     "type": "object",
     "required": [
      "plate",
-     "plateCandidate",
-     "needsReview",
-     "confidence",
-     "confidenceStatus",
+     "autoAccepted",
      "vehicleType",
-     "usedFallbackRegion",
-     "croppedImage",
-     "elapsedMs"
+     "croppedImage"
     ],
     "title": "PlateResult"
-   },
-   "RecognizeBurstRequest": {
-    "properties": {
-     "images": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array",
-      "maxItems": 10,
-      "minItems": 1,
-      "title": "Images",
-      "description": "3–5 consecutive frames of the same vehicle pass (base64 / data URL)"
-     }
-    },
-    "type": "object",
-    "required": [
-     "images"
-    ],
-    "title": "RecognizeBurstRequest"
    },
    "RecognizeRequest": {
     "properties": {

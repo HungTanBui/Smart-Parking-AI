@@ -14,10 +14,8 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.api import examples as ex
-from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, BurstResult, PlateResult, RecognizeBurstRequest,
-                             RecognizeRequest, SpotOut, SpotsResult)
+from app.api.schemas import AnalyzeSpotsRequest, ApiResponse, PlateResult, RecognizeRequest, SpotOut, SpotsResult
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
-from app.application.recognize_burst import RecognizeBurst
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
 from app.domain.spot import Spot
@@ -30,7 +28,6 @@ MESSAGES = {
     "PLATE_NOT_READ": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
     "LOW_CONFIDENCE": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
 }
-STATUS = {"INVALID_IMAGE": 400, "PLATE_NOT_READ": 422, "LOW_CONFIDENCE": 422}
 
 
 class ApiError(Exception):
@@ -83,43 +80,22 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
     @app.post("/api/v1/plates/recognize", tags=["Plates"], response_model=ApiResponse[PlateResult],
               response_model_by_alias=True, dependencies=[Depends(require_api_key)],
               summary="Read the plate in one image",
-              description="Detect vehicles → detect plates → read the text. `data.plate` is set only when the reading "
-                          "is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads "
-                          "with tighter crops); otherwise **422** with `plateCandidate` for staff to confirm. One "
-                          "plate per image: the clearest plate that sits on a vehicle.",
-              responses=ex.responses(ex.RECOGNIZE_200, ex.RECOGNIZE_422, ApiResponse[PlateResult]))
+              description="Detect vehicles → detect plates → read the text. Every processed image returns **200**: "
+                          "`autoAccepted = true` when the reading is confident enough to be processed automatically "
+                          "(≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = "
+                          "false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`, "
+                          "`PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest "
+                          "plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until "
+                          "`autoAccepted = true`.",
+              responses=ex.responses(ex.RECOGNIZE_200))
     def recognize(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
         result = recognizer.execute(_decode(body.image, settings))
-        data = _to_dto(result)
-        if result.accepted:
-            return ApiResponse[PlateResult](success=True, message="Nhận diện biển số thành công.", data=data)
-        payload = ApiResponse[PlateResult](success=False, message=MESSAGES[result.error_code],
-                                           error_code=result.error_code, data=data)
-        return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
-
-    burst = RecognizeBurst(recognizer)
-
-    @app.post("/api/v1/plates/recognize-burst", tags=["Plates"], response_model=ApiResponse[BurstResult],
-              response_model_by_alias=True, dependencies=[Depends(require_api_key)],
-              summary="Read the plate from 3–5 frames of one vehicle pass (voting)",
-              description="Reads every frame, then votes: accepted automatically only when **≥ 2 frames** read the "
-                          "same plate and **no** frame confidently read a different one (`conflict`). Use it for "
-                          "entry / exit gate cameras.",
-              responses=ex.responses(ex.BURST_200, ex.BURST_422, ApiResponse[BurstResult]))
-    def recognize_burst(body: Annotated[RecognizeBurstRequest, Body(openapi_examples=ex.BURST_REQUEST)]):
-        result = burst.execute([_decode(image, settings) for image in body.images])
-        if result.best_frame is None:
+        if result.error_code == "INVALID_IMAGE":
             raise ApiError(400, "INVALID_IMAGE", MESSAGES["INVALID_IMAGE"])
-        v = result.vote
-        base = _to_dto(result.best_frame).model_dump()
-        base.update(plate=v.plate, plate_candidate=v.plate_candidate, confidence=v.confidence,
-                    needs_review=not v.accepted and v.plate_candidate is not None)
-        data = BurstResult(**base, frames=v.frames, agreeing_frames=v.agreeing, conflict=v.conflict)
-        if v.accepted:
-            return ApiResponse[BurstResult](success=True, message="Nhận diện biển số thành công.", data=data)
-        payload = ApiResponse[BurstResult](success=False, message=MESSAGES[result.error_code],
-                                           error_code=result.error_code, data=data)
-        return JSONResponse(payload.model_dump(mode="json", by_alias=True), status_code=STATUS[result.error_code])
+        if result.accepted:
+            return ApiResponse[PlateResult](success=True, message="Nhận diện biển số thành công.", data=_to_dto(result))
+        return ApiResponse[PlateResult](success=True, message=MESSAGES[result.error_code],
+                                        error_code=result.error_code, data=_to_dto(result))
 
     # Camera khu đỗ: ô nào có xe, loại xe, đúng xe đã đặt hay đỗ sai chỗ. Chỉ cảnh báo – Backend quyết định xử lý.
     if spot_analyzer is not None:
@@ -170,12 +146,9 @@ def _decode(image: str, settings: Settings) -> bytes:
 
 
 def _to_dto(r: PlateRecognition) -> PlateResult:
-    return PlateResult(plate=r.plate, plate_candidate=r.plate_candidate, needs_review=r.needs_review,
-                       confidence=r.confidence, confidence_status=r.confidence_status.value,
-                       vehicle_type=r.vehicle_type.value,
+    return PlateResult(plate=r.plate_candidate, auto_accepted=r.accepted, vehicle_type=r.vehicle_type.value,
                        body_type=r.body_type.value if r.body_type else None,
-                       used_fallback_region=r.used_fallback_region, cropped_image=_data_url(r.plate_image_jpeg),
-                       elapsed_ms=r.elapsed_ms)
+                       cropped_image=_data_url(r.plate_image_jpeg))
 
 
 def _spot_dto(r: SpotResult) -> SpotOut:

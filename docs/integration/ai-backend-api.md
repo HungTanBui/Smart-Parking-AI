@@ -152,7 +152,7 @@ The two AI services **never call each other**: vision sends results to the Backe
 | # | Vision data | Backend stores / returns | Assistant uses | Status |
 |---|---|---|---|---|
 | V1 | `spots/analyze` → `SpotOut{spotId, plate, status}` | `camera = SpotObservation{slot_number, status, observed_at}` in reservations/sessions (`booking.proto`) | `find_my_car` returns the spot the camera sees the car in + a wrong-spot warning (`WrongVehicle`/`Unexpected`/`WrongType`) | ✅ assistant + mock + proto (11/10) |
-| V2 | `recognize-burst` → `needsReview` (plate < 90 %) | The latest gate event for the user's car: plate read, whether the barrier opened, why | "Why didn't the barrier open?" → explain it awaits staff confirmation / there's no reservation | Proposed – needs a new RPC + fine-tune data |
+| V2 | `plates/recognize` → `autoAccepted = false` (plate < 90 %) | The latest gate event for the user's car: plate read, whether the barrier opened, why | "Why didn't the barrier open?" → explain it awaits staff confirmation / there's no reservation | Proposed – needs a new RPC + fine-tune data |
 | V3 | `bodyType` | Stored per session | Checked against the registered vehicle (`get_my_vehicles`) | Proposed |
 
 Shared conventions already agreed: both sides display plates as `51F-888.38` and normalise the same way for matching (strip
