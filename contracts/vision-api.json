@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "Smart Parking – Vision Service",
-  "description": "Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
+  "description": "Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
   "version": "1.1.0"
  },
  "paths": {
@@ -11,17 +11,17 @@
     "tags": [
      "Health"
     ],
-    "summary": "Kiểm tra service còn chạy",
+    "summary": "Check that the service is up",
     "operationId": "health_health_get",
     "responses": {
      "200": {
-      "description": "Service sẵn sàng",
+      "description": "Service is ready",
       "content": {
        "application/json": {
         "schema": {},
         "examples": {
          "ok": {
-          "summary": "Service sẵn sàng",
+          "summary": "Service is ready",
           "value": {
            "status": "ok"
           }
@@ -38,8 +38,8 @@
     "tags": [
      "Plates"
     ],
-    "summary": "Đọc biển số từ 1 ảnh",
-    "description": "Tìm xe → tìm biển → đọc chữ. `data.plate` chỉ có khi đủ tin cậy để tự động xử lý (≥ 0,90 và đọc lại vẫn ra cùng biển); còn lại trả **422** kèm `plateCandidate` để nhân viên xác nhận. Mỗi ảnh trả về **một** biển: biển rõ nhất nằm trên một chiếc xe.",
+    "summary": "Read the plate in one image",
+    "description": "Detect vehicles → detect plates → read the text. `data.plate` is set only when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise **422** with `plateCandidate` for staff to confirm. One plate per image: the clearest plate that sits on a vehicle.",
     "operationId": "recognize_api_v1_plates_recognize_post",
     "parameters": [
      {
@@ -68,14 +68,14 @@
        },
        "examples": {
         "data_url": {
-         "summary": "Ảnh camera cổng (data URL)",
+         "summary": "Gate camera image (data URL)",
          "value": {
           "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
          },
-         "description": "Ảnh JPEG/PNG tối đa 8 MB. Nên thu nhỏ cạnh dài về ≤ 1600 px trước khi gửi."
+         "description": "JPEG/PNG up to 8 MB. Resize the long side to ≤ 1600 px before sending."
         },
         "raw_base64": {
-         "summary": "Chỉ chuỗi base64 (không có tiền tố data:)",
+         "summary": "Plain base64 (no data: prefix)",
          "value": {
           "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
          }
@@ -86,7 +86,7 @@
     },
     "responses": {
      "200": {
-      "description": "Thành công",
+      "description": "Success",
       "content": {
        "application/json": {
         "schema": {
@@ -94,7 +94,7 @@
         },
         "examples": {
          "accepted": {
-          "summary": "Đọc chắc chắn – được phép tự động xử lý",
+          "summary": "Confident read – may be processed automatically",
           "value": {
            "success": true,
            "message": "Nhận diện biển số thành công.",
@@ -113,19 +113,19 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "plate có giá trị chỉ khi độ tin cậy ≥ 0,90 và đọc lại với khung cắt hẹp hơn vẫn ra cùng biển."
+          "description": "plate is set only when confidence ≥ 0.90 and re-reads with tighter crops give the same plate."
          }
         }
        }
       }
      },
      "422": {
-      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
+      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
       "content": {
        "application/json": {
         "examples": {
          "low_confidence": {
-          "summary": "Đọc được nhưng chưa chắc → nhân viên xác nhận",
+          "summary": "Read but not sure → staff confirms",
           "value": {
            "success": false,
            "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
@@ -144,10 +144,10 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "plate = null; hiện plateCandidate + croppedImage cho nhân viên."
+          "description": "plate = null; show plateCandidate + croppedImage to staff."
          },
          "plate_not_read": {
-          "summary": "Thấy xe nhưng không đọc được biển",
+          "summary": "Vehicle found but the plate could not be read",
           "value": {
            "success": false,
            "message": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
@@ -164,7 +164,7 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "usedFallbackRegion = true: không tìm thấy biển, đã thử đọc vùng đoán theo vị trí xe."
+          "description": "usedFallbackRegion = true: no plate detected, a region guessed from the vehicle position was tried."
          }
         },
         "schema": {
@@ -174,12 +174,12 @@
       }
      },
      "400": {
-      "description": "Ảnh hoặc JSON không hợp lệ",
+      "description": "Invalid image or JSON",
       "content": {
        "application/json": {
         "examples": {
          "invalid_image": {
-          "summary": "Ảnh hỏng / không phải ảnh",
+          "summary": "Broken file / not an image",
           "value": {
            "success": false,
            "message": "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -188,7 +188,7 @@
           }
          },
          "invalid_request": {
-          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "summary": "Bad JSON (missing field, wrong type)",
           "value": {
            "success": false,
            "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
@@ -201,12 +201,12 @@
       }
      },
      "401": {
-      "description": "Thiếu / sai X-Api-Key",
+      "description": "Missing / wrong X-Api-Key",
       "content": {
        "application/json": {
         "examples": {
          "unauthorized": {
-          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
           "value": {
            "success": false,
            "message": "Thiếu hoặc sai X-Api-Key.",
@@ -219,12 +219,12 @@
       }
      },
      "413": {
-      "description": "Ảnh quá lớn",
+      "description": "Image too large",
       "content": {
        "application/json": {
         "examples": {
          "too_large": {
-          "summary": "Ảnh quá 8 MB",
+          "summary": "Image over 8 MB",
           "value": {
            "success": false,
            "message": "Ảnh tối đa 8 MB.",
@@ -237,12 +237,12 @@
       }
      },
      "500": {
-      "description": "Lỗi hệ thống",
+      "description": "Server error",
       "content": {
        "application/json": {
         "examples": {
          "internal": {
-          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "summary": "Unexpected error (details only in the log)",
           "value": {
            "success": false,
            "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
@@ -262,8 +262,8 @@
     "tags": [
      "Plates"
     ],
-    "summary": "Đọc biển số từ 3–5 khung hình của một lượt xe (bỏ phiếu)",
-    "description": "Đọc từng khung rồi bỏ phiếu: chỉ tự động chấp nhận khi **≥ 2 khung** đọc ra cùng biển và **không** khung nào tự tin đọc ra biển khác (`conflict`). Dùng cho camera cổng vào/ra.",
+    "summary": "Read the plate from 3–5 frames of one vehicle pass (voting)",
+    "description": "Reads every frame, then votes: accepted automatically only when **≥ 2 frames** read the same plate and **no** frame confidently read a different one (`conflict`). Use it for entry / exit gate cameras.",
     "operationId": "recognize_burst_api_v1_plates_recognize_burst_post",
     "parameters": [
      {
@@ -292,7 +292,7 @@
        },
        "examples": {
         "gate_3_frames": {
-         "summary": "3 khung liên tiếp của một lượt xe ở cổng",
+         "summary": "3 consecutive frames of one vehicle at the gate",
          "value": {
           "images": [
            "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
@@ -300,7 +300,7 @@
            "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
           ]
          },
-         "description": "Chụp cách nhau ~0,2–0,5 s khi xe dừng ở vạch. Tối đa 10 khung, khuyên dùng 3–5."
+         "description": "Taken ~0.2–0.5 s apart while the vehicle stops at the line. Up to 10 frames, 3–5 recommended."
         }
        }
       }
@@ -308,7 +308,7 @@
     },
     "responses": {
      "200": {
-      "description": "Thành công",
+      "description": "Success",
       "content": {
        "application/json": {
         "schema": {
@@ -316,7 +316,7 @@
         },
         "examples": {
          "agreed": {
-          "summary": "3/3 khung đọc giống nhau",
+          "summary": "3/3 frames agree",
           "value": {
            "success": true,
            "message": "Nhận diện biển số thành công.",
@@ -344,12 +344,12 @@
       }
      },
      "422": {
-      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
+      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
       "content": {
        "application/json": {
         "examples": {
          "conflict": {
-          "summary": "Có khung đọc chắc chắn ra biển khác",
+          "summary": "A frame confidently read a different plate",
           "value": {
            "success": false,
            "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
@@ -371,10 +371,10 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "Thường do xe phía sau lọt vào khung hình → bắt buộc nhân viên xem."
+          "description": "Usually a vehicle behind entered the frame → staff must review."
          },
          "not_enough_agreement": {
-          "summary": "Chỉ 1 khung đọc được",
+          "summary": "Only 1 frame could be read",
           "value": {
            "success": false,
            "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
@@ -396,7 +396,7 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "Cần ≥ 2 khung đọc giống nhau mới tự động chấp nhận."
+          "description": "At least 2 agreeing frames are needed for automatic acceptance."
          }
         },
         "schema": {
@@ -406,12 +406,12 @@
       }
      },
      "400": {
-      "description": "Ảnh hoặc JSON không hợp lệ",
+      "description": "Invalid image or JSON",
       "content": {
        "application/json": {
         "examples": {
          "invalid_image": {
-          "summary": "Ảnh hỏng / không phải ảnh",
+          "summary": "Broken file / not an image",
           "value": {
            "success": false,
            "message": "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -420,7 +420,7 @@
           }
          },
          "invalid_request": {
-          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "summary": "Bad JSON (missing field, wrong type)",
           "value": {
            "success": false,
            "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
@@ -433,12 +433,12 @@
       }
      },
      "401": {
-      "description": "Thiếu / sai X-Api-Key",
+      "description": "Missing / wrong X-Api-Key",
       "content": {
        "application/json": {
         "examples": {
          "unauthorized": {
-          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
           "value": {
            "success": false,
            "message": "Thiếu hoặc sai X-Api-Key.",
@@ -451,12 +451,12 @@
       }
      },
      "413": {
-      "description": "Ảnh quá lớn",
+      "description": "Image too large",
       "content": {
        "application/json": {
         "examples": {
          "too_large": {
-          "summary": "Ảnh quá 8 MB",
+          "summary": "Image over 8 MB",
           "value": {
            "success": false,
            "message": "Ảnh tối đa 8 MB.",
@@ -469,12 +469,12 @@
       }
      },
      "500": {
-      "description": "Lỗi hệ thống",
+      "description": "Server error",
       "content": {
        "application/json": {
         "examples": {
          "internal": {
-          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "summary": "Unexpected error (details only in the log)",
           "value": {
            "success": false,
            "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
@@ -494,8 +494,8 @@
     "tags": [
      "Spots"
     ],
-    "summary": "Ô đỗ nào có xe, có đúng xe đã đặt không (đỗ sai chỗ)",
-    "description": "Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh). Trả trạng thái từng ô: Empty / ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. AI chỉ cảnh báo (`needsReview`), Backend quyết định xử lý.",
+    "summary": "Which spots are occupied, and by the booked vehicle (wrong-spot parking)",
+    "description": "Parking-area camera image + list of spots (polygons on the image). Returns each spot's status: Empty / ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. The AI only warns (`needsReview`); the Backend decides what to do.",
     "operationId": "analyze_spots_api_v1_spots_analyze_post",
     "parameters": [
      {
@@ -524,7 +524,7 @@
        },
        "examples": {
         "two_spots": {
-         "summary": "Ảnh camera khu đỗ + 2 ô (1 ô đã đặt, 1 ô tự do)",
+         "summary": "Parking-area image + 2 spots (one booked, one free)",
          "value": {
           "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
           "spots": [
@@ -581,7 +581,7 @@
            }
           ]
          },
-         "description": "polygon: các góc của ô trên ảnh (pixel) theo thứ tự quanh ô. expectedPlate: biển của lượt đặt / phiên đang gán vào ô; null = ô tự do (không đọc biển, nhanh hơn)."
+         "description": "polygon: corners of the spot in the image (pixels), in order around the spot. expectedPlate: plate of the reservation / session assigned to the spot; null = free spot (no plate reading, faster)."
         }
        }
       }
@@ -589,7 +589,7 @@
     },
     "responses": {
      "200": {
-      "description": "Thành công",
+      "description": "Success",
       "content": {
        "application/json": {
         "schema": {
@@ -597,7 +597,7 @@
         },
         "examples": {
          "ok_and_free": {
-          "summary": "Ô đã đặt có đúng xe, ô bên cạnh trống",
+          "summary": "Booked spot has the right vehicle, the next one is empty",
           "value": {
            "success": true,
            "message": "Phân tích ô đỗ thành công.",
@@ -633,7 +633,7 @@
           }
          },
          "wrong_vehicle": {
-          "summary": "Đỗ sai chỗ: đọc chắc chắn biển khác biển đã đặt",
+          "summary": "Wrong-spot parking: a different plate than the booked one",
           "value": {
            "success": true,
            "message": "Phân tích ô đỗ thành công.",
@@ -658,19 +658,19 @@
            },
            "timestamp": "2026-10-19T04:38:02.352Z"
           },
-          "description": "AI chỉ cảnh báo – Backend quyết định ghi vi phạm. Không chắc biển thì status = Unverified."
+          "description": "The AI only warns – the Backend decides whether to record a violation. If the plate is uncertain, status = Unverified."
          }
         }
        }
       }
      },
      "400": {
-      "description": "Ảnh hoặc JSON không hợp lệ",
+      "description": "Invalid image or JSON",
       "content": {
        "application/json": {
         "examples": {
          "invalid_image": {
-          "summary": "Ảnh hỏng / không phải ảnh",
+          "summary": "Broken file / not an image",
           "value": {
            "success": false,
            "message": "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -679,7 +679,7 @@
           }
          },
          "invalid_request": {
-          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "summary": "Bad JSON (missing field, wrong type)",
           "value": {
            "success": false,
            "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
@@ -692,12 +692,12 @@
       }
      },
      "401": {
-      "description": "Thiếu / sai X-Api-Key",
+      "description": "Missing / wrong X-Api-Key",
       "content": {
        "application/json": {
         "examples": {
          "unauthorized": {
-          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
           "value": {
            "success": false,
            "message": "Thiếu hoặc sai X-Api-Key.",
@@ -710,12 +710,12 @@
       }
      },
      "413": {
-      "description": "Ảnh quá lớn",
+      "description": "Image too large",
       "content": {
        "application/json": {
         "examples": {
          "too_large": {
-          "summary": "Ảnh quá 8 MB",
+          "summary": "Image over 8 MB",
           "value": {
            "success": false,
            "message": "Ảnh tối đa 8 MB.",
@@ -728,12 +728,12 @@
       }
      },
      "500": {
-      "description": "Lỗi hệ thống",
+      "description": "Server error",
       "content": {
        "application/json": {
         "examples": {
          "internal": {
-          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "summary": "Unexpected error (details only in the log)",
           "value": {
            "success": false,
            "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
@@ -753,8 +753,8 @@
     "tags": [
      "Legacy"
     ],
-    "summary": "(Cũ) Đọc biển số 1 ảnh – khuôn response của python-ai",
-    "description": "Giữ cho frontend cũ. Code mới dùng `POST /api/v1/plates/recognize`.",
+    "summary": "(Legacy) Read the plate in one image – python-ai response shape",
+    "description": "Kept for the old frontend. New code should use `POST /api/v1/plates/recognize`.",
     "operationId": "recognize_legacy_api_v1_stream_recognize_uploaded_image_post",
     "parameters": [
      {
@@ -783,14 +783,14 @@
        },
        "examples": {
         "data_url": {
-         "summary": "Ảnh camera cổng (data URL)",
+         "summary": "Gate camera image (data URL)",
          "value": {
           "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
          },
-         "description": "Ảnh JPEG/PNG tối đa 8 MB. Nên thu nhỏ cạnh dài về ≤ 1600 px trước khi gửi."
+         "description": "JPEG/PNG up to 8 MB. Resize the long side to ≤ 1600 px before sending."
         },
         "raw_base64": {
-         "summary": "Chỉ chuỗi base64 (không có tiền tố data:)",
+         "summary": "Plain base64 (no data: prefix)",
          "value": {
           "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
          }
@@ -801,13 +801,13 @@
     },
     "responses": {
      "200": {
-      "description": "Thành công",
+      "description": "Success",
       "content": {
        "application/json": {
         "schema": {},
         "examples": {
          "accepted": {
-          "summary": "Đọc chắc chắn (khuôn response của python-ai cũ)",
+          "summary": "Confident read (old python-ai response shape)",
           "value": {
            "success": true,
            "plate": "51G-999.99",
@@ -824,12 +824,12 @@
       }
      },
      "422": {
-      "description": "Đọc được nhưng chưa đủ tin cậy / không đọc được biển – vẫn có data, KHÔNG phải lỗi request",
+      "description": "Read but not confident enough / plate not read – data is still returned; NOT a request error",
       "content": {
        "application/json": {
         "examples": {
          "low_confidence": {
-          "summary": "Chưa chắc → nhân viên xác nhận",
+          "summary": "Not sure → staff confirms",
           "value": {
            "success": false,
            "error_code": "LOW_CONFIDENCE",
@@ -848,12 +848,12 @@
       }
      },
      "400": {
-      "description": "Ảnh hoặc JSON không hợp lệ",
+      "description": "Invalid image or JSON",
       "content": {
        "application/json": {
         "examples": {
          "invalid_image": {
-          "summary": "Ảnh hỏng / không phải ảnh",
+          "summary": "Broken file / not an image",
           "value": {
            "success": false,
            "message": "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -862,7 +862,7 @@
           }
          },
          "invalid_request": {
-          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "summary": "Bad JSON (missing field, wrong type)",
           "value": {
            "success": false,
            "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
@@ -875,12 +875,12 @@
       }
      },
      "401": {
-      "description": "Thiếu / sai X-Api-Key",
+      "description": "Missing / wrong X-Api-Key",
       "content": {
        "application/json": {
         "examples": {
          "unauthorized": {
-          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
           "value": {
            "success": false,
            "message": "Thiếu hoặc sai X-Api-Key.",
@@ -893,12 +893,12 @@
       }
      },
      "413": {
-      "description": "Ảnh quá lớn",
+      "description": "Image too large",
       "content": {
        "application/json": {
         "examples": {
          "too_large": {
-          "summary": "Ảnh quá 8 MB",
+          "summary": "Image over 8 MB",
           "value": {
            "success": false,
            "message": "Ảnh tối đa 8 MB.",
@@ -911,12 +911,12 @@
       }
      },
      "500": {
-      "description": "Lỗi hệ thống",
+      "description": "Server error",
       "content": {
        "application/json": {
         "examples": {
          "internal": {
-          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "summary": "Unexpected error (details only in the log)",
           "value": {
            "success": false,
            "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
@@ -936,8 +936,8 @@
     "tags": [
      "Legacy"
     ],
-    "summary": "(Cũ) Ghép chữ OCR có sẵn thành biển số VN hợp lệ",
-    "description": "Nhận các đoạn chữ từ bộ OCR khác, sửa lỗi hay nhầm (O/0, B/8...) theo mẫu biển VN.",
+    "summary": "(Legacy) Turn existing OCR text into a valid Vietnamese plate",
+    "description": "Takes text segments from another OCR engine and fixes common confusions (O/0, B/8...) using Vietnamese plate formats.",
     "operationId": "post_process_api_v1_post_process_post",
     "parameters": [
      {
@@ -966,7 +966,7 @@
        },
        "examples": {
         "two_line": {
-         "summary": "Biển 2 dòng OCR tách thành 2 đoạn",
+         "summary": "Two-line plate split into 2 OCR segments",
          "value": {
           "raw_ocr": [
            "51F",
@@ -996,7 +996,7 @@
          }
         },
         "not_a_plate": {
-         "summary": "Chữ không phải biển số",
+         "summary": "Text that is not a plate",
          "value": {
           "raw_ocr": [
            "HELLO"
@@ -1012,13 +1012,13 @@
     },
     "responses": {
      "200": {
-      "description": "Thành công",
+      "description": "Success",
       "content": {
        "application/json": {
         "schema": {},
         "examples": {
          "success": {
-          "summary": "Ghép thành biển hợp lệ",
+          "summary": "Valid plate built",
           "value": {
            "status": "success",
            "confidence_status": "high",
@@ -1027,7 +1027,7 @@
           }
          },
          "failed": {
-          "summary": "Không khớp mẫu biển VN",
+          "summary": "Does not match any Vietnamese plate format",
           "value": {
            "status": "failed",
            "confidence_status": "low",
@@ -1040,12 +1040,12 @@
       }
      },
      "400": {
-      "description": "Ảnh hoặc JSON không hợp lệ",
+      "description": "Invalid image or JSON",
       "content": {
        "application/json": {
         "examples": {
          "invalid_image": {
-          "summary": "Ảnh hỏng / không phải ảnh",
+          "summary": "Broken file / not an image",
           "value": {
            "success": false,
            "message": "Ảnh không hợp lệ hoặc không giải mã được.",
@@ -1054,7 +1054,7 @@
           }
          },
          "invalid_request": {
-          "summary": "JSON sai (thiếu trường, sai kiểu)",
+          "summary": "Bad JSON (missing field, wrong type)",
           "value": {
            "success": false,
            "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
@@ -1067,12 +1067,12 @@
       }
      },
      "401": {
-      "description": "Thiếu / sai X-Api-Key",
+      "description": "Missing / wrong X-Api-Key",
       "content": {
        "application/json": {
         "examples": {
          "unauthorized": {
-          "summary": "Thiếu / sai X-Api-Key (khi service đặt VISION_API_KEY)",
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
           "value": {
            "success": false,
            "message": "Thiếu hoặc sai X-Api-Key.",
@@ -1085,12 +1085,12 @@
       }
      },
      "500": {
-      "description": "Lỗi hệ thống",
+      "description": "Server error",
       "content": {
        "application/json": {
         "examples": {
          "internal": {
-          "summary": "Lỗi không lường trước (chi tiết chỉ ghi log)",
+          "summary": "Unexpected error (details only in the log)",
           "value": {
            "success": false,
            "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
@@ -1113,7 +1113,7 @@
      "image": {
       "type": "string",
       "title": "Image",
-      "description": "Ảnh camera khu đỗ, base64 hoặc data URL"
+      "description": "Parking-area camera image, base64 or data URL"
      },
      "spots": {
       "items": {
@@ -1276,7 +1276,7 @@
        }
       ],
       "title": "Plate",
-      "description": "Biển số đã xác nhận – chỉ có khi đủ tin cậy để tự động xử lý."
+      "description": "Confirmed plate – set only when confident enough to be processed automatically."
      },
      "plateCandidate": {
       "anyOf": [
@@ -1288,7 +1288,7 @@
        }
       ],
       "title": "Platecandidate",
-      "description": "Kết quả đọc được; khi needsReview=true cần nhân viên xác nhận."
+      "description": "Plate as read; when needsReview=true a staff member must confirm it."
      },
      "needsReview": {
       "type": "boolean",
@@ -1311,7 +1311,7 @@
      "vehicleTypeId": {
       "type": "integer",
       "title": "Vehicletypeid",
-      "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
+      "description": "Legacy frontend code: 2 = car, 1 = motorbike"
      },
      "bodyType": {
       "anyOf": [
@@ -1323,7 +1323,7 @@
        }
       ],
       "title": "Bodytype",
-      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
+      "description": "Car body type: Sedan | SUV | Hatchback | Pickup | Van; null when not a passenger car or the model is unsure"
      },
      "usedFallbackRegion": {
       "type": "boolean",
@@ -1339,7 +1339,7 @@
        }
       ],
       "title": "Croppedimage",
-      "description": "Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu"
+      "description": "Cropped plate image (JPEG data URL) to show next to the result"
      },
      "elapsedMs": {
       "type": "integer",
@@ -1348,17 +1348,17 @@
      "frames": {
       "type": "integer",
       "title": "Frames",
-      "description": "Số khung hợp lệ đã đọc"
+      "description": "Number of valid frames read"
      },
      "agreeingFrames": {
       "type": "integer",
       "title": "Agreeingframes",
-      "description": "Số khung đọc ra cùng plateCandidate"
+      "description": "Number of frames that read the same plateCandidate"
      },
      "conflict": {
       "type": "boolean",
       "title": "Conflict",
-      "description": "Có khung tự tin đọc ra biển khác → bắt buộc nhân viên xem"
+      "description": "A frame confidently read a different plate → staff must review"
      }
     },
     "type": "object",
@@ -1391,7 +1391,7 @@
        }
       ],
       "title": "Plate",
-      "description": "Biển số đã xác nhận – chỉ có khi đủ tin cậy để tự động xử lý."
+      "description": "Confirmed plate – set only when confident enough to be processed automatically."
      },
      "plateCandidate": {
       "anyOf": [
@@ -1403,7 +1403,7 @@
        }
       ],
       "title": "Platecandidate",
-      "description": "Kết quả đọc được; khi needsReview=true cần nhân viên xác nhận."
+      "description": "Plate as read; when needsReview=true a staff member must confirm it."
      },
      "needsReview": {
       "type": "boolean",
@@ -1426,7 +1426,7 @@
      "vehicleTypeId": {
       "type": "integer",
       "title": "Vehicletypeid",
-      "description": "Mã cũ của frontend: 2 = ô tô, 1 = xe máy"
+      "description": "Legacy frontend code: 2 = car, 1 = motorbike"
      },
      "bodyType": {
       "anyOf": [
@@ -1438,7 +1438,7 @@
        }
       ],
       "title": "Bodytype",
-      "description": "Kiểu thân ô tô: Sedan | SUV | Hatchback | Pickup | Van; null khi không phải ô tô con hoặc model không chắc"
+      "description": "Car body type: Sedan | SUV | Hatchback | Pickup | Van; null when not a passenger car or the model is unsure"
      },
      "usedFallbackRegion": {
       "type": "boolean",
@@ -1454,7 +1454,7 @@
        }
       ],
       "title": "Croppedimage",
-      "description": "Ảnh vùng biển số (data URL JPEG) để hiển thị đối chiếu"
+      "description": "Cropped plate image (JPEG data URL) to show next to the result"
      },
      "elapsedMs": {
       "type": "integer",
@@ -1531,7 +1531,7 @@
       "maxItems": 10,
       "minItems": 1,
       "title": "Images",
-      "description": "3–5 khung hình liên tiếp của cùng một lượt xe (base64 / data URL)"
+      "description": "3–5 consecutive frames of the same vehicle pass (base64 / data URL)"
      }
     },
     "type": "object",
@@ -1545,7 +1545,7 @@
      "image": {
       "type": "string",
       "title": "Image",
-      "description": "Ảnh JPEG/PNG dạng base64 (chấp nhận cả data URL 'data:image/jpeg;base64,...')."
+      "description": "JPEG/PNG image as base64 (a data URL 'data:image/jpeg;base64,...' is also accepted)."
      }
     },
     "type": "object",
@@ -1580,7 +1580,7 @@
       "maxItems": 32,
       "minItems": 3,
       "title": "Polygon",
-      "description": "Các góc của ô trên ảnh camera (pixel), theo thứ tự quanh ô"
+      "description": "Corners of the spot in the camera image (pixels), in order around the spot"
      },
      "expectedPlate": {
       "anyOf": [
@@ -1592,7 +1592,7 @@
        }
       ],
       "title": "Expectedplate",
-      "description": "Biển của lượt đặt / phiên gửi xe đang gán vào ô"
+      "description": "Plate of the reservation / parking session assigned to the spot"
      },
      "allowedVehicleTypes": {
       "items": {
@@ -1610,7 +1610,7 @@
      "reservedOnly": {
       "type": "boolean",
       "title": "Reservedonly",
-      "description": "Ô chỉ dành cho xe đã đặt trước",
+      "description": "Spot reserved for pre-booked vehicles only",
       "default": false
      }
     },
@@ -1634,7 +1634,7 @@
      "occupancyScore": {
       "type": "number",
       "title": "Occupancyscore",
-      "description": "Tỉ lệ diện tích ô bị xe phủ (0..1)"
+      "description": "Share of the spot area covered by a vehicle (0..1)"
      },
      "vehicleType": {
       "anyOf": [
@@ -1646,7 +1646,7 @@
        }
       ],
       "title": "Vehicletype",
-      "description": "Car | Motorbike | Truck | Bus – loại xe trong ô"
+      "description": "Car | Motorbike | Truck | Bus – vehicle in the spot"
      },
      "vehicleScore": {
       "type": "number",
@@ -1662,7 +1662,7 @@
        }
       ],
       "title": "Bodytype",
-      "description": "Kiểu thân ô tô (Sedan | SUV | ...), null khi không rõ"
+      "description": "Car body type (Sedan | SUV | ...), null when unknown"
      },
      "plate": {
       "anyOf": [
@@ -1674,7 +1674,7 @@
        }
       ],
       "title": "Plate",
-      "description": "Biển đọc được đủ tin cậy"
+      "description": "Plate read with enough confidence"
      },
      "plateCandidate": {
       "anyOf": [
@@ -1695,7 +1695,7 @@
      "needsReview": {
       "type": "boolean",
       "title": "Needsreview",
-      "description": "Cần nhân viên kiểm tra – AI chỉ cảnh báo, không tự xử lý"
+      "description": "Staff should check – the AI only warns, it never acts on its own"
      },
      "message": {
       "type": "string",
@@ -1729,7 +1729,7 @@
      "vehicles": {
       "type": "integer",
       "title": "Vehicles",
-      "description": "Số xe phát hiện trong ảnh"
+      "description": "Number of vehicles detected in the image"
      },
      "elapsedMs": {
       "type": "integer",

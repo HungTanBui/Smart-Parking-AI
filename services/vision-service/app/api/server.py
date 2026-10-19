@@ -43,7 +43,7 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
                spot_analyzer: AnalyzeSpots | None = None) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Smart Parking – Vision Service",
-                  description="Nhận diện biển số xe Việt Nam và loại xe từ ảnh camera / ảnh tải lên.",
+                  description="Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
                   version="1.1.0")
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins), allow_methods=["GET", "POST"],
                        allow_headers=["Content-Type", "X-Api-Key"])
@@ -75,18 +75,19 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
         log.exception("Lỗi không lường trước", exc_info=exc)   # chi tiết chỉ ghi log, không trả cho client
         return _error(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống, vui lòng thử lại.")
 
-    @app.get("/health", tags=["Health"], summary="Kiểm tra service còn chạy",
-             responses={200: {"description": "Service sẵn sàng", **ex.HEALTH_200}})
+    @app.get("/health", tags=["Health"], summary="Check that the service is up",
+             responses={200: {"description": "Service is ready", **ex.HEALTH_200}})
     def health():
         return {"status": "ok"}
 
     # Hàm thường (không async): FastAPI chạy trong thread pool → suy luận CPU không chặn event loop.
     @app.post("/api/v1/plates/recognize", tags=["Plates"], response_model=ApiResponse[PlateResult],
               response_model_by_alias=True, dependencies=[Depends(require_api_key)],
-              summary="Đọc biển số từ 1 ảnh",
-              description="Tìm xe → tìm biển → đọc chữ. `data.plate` chỉ có khi đủ tin cậy để tự động xử lý "
-                          "(≥ 0,90 và đọc lại vẫn ra cùng biển); còn lại trả **422** kèm `plateCandidate` để nhân "
-                          "viên xác nhận. Mỗi ảnh trả về **một** biển: biển rõ nhất nằm trên một chiếc xe.",
+              summary="Read the plate in one image",
+              description="Detect vehicles → detect plates → read the text. `data.plate` is set only when the reading "
+                          "is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads "
+                          "with tighter crops); otherwise **422** with `plateCandidate` for staff to confirm. One "
+                          "plate per image: the clearest plate that sits on a vehicle.",
               responses=ex.responses(ex.RECOGNIZE_200, ex.RECOGNIZE_422, ApiResponse[PlateResult]))
     def recognize(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
         result = recognizer.execute(_decode(body.image, settings))
@@ -101,9 +102,10 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
 
     @app.post("/api/v1/plates/recognize-burst", tags=["Plates"], response_model=ApiResponse[BurstResult],
               response_model_by_alias=True, dependencies=[Depends(require_api_key)],
-              summary="Đọc biển số từ 3–5 khung hình của một lượt xe (bỏ phiếu)",
-              description="Đọc từng khung rồi bỏ phiếu: chỉ tự động chấp nhận khi **≥ 2 khung** đọc ra cùng biển "
-                          "và **không** khung nào tự tin đọc ra biển khác (`conflict`). Dùng cho camera cổng vào/ra.",
+              summary="Read the plate from 3–5 frames of one vehicle pass (voting)",
+              description="Reads every frame, then votes: accepted automatically only when **≥ 2 frames** read the "
+                          "same plate and **no** frame confidently read a different one (`conflict`). Use it for "
+                          "entry / exit gate cameras.",
               responses=ex.responses(ex.BURST_200, ex.BURST_422, ApiResponse[BurstResult]))
     def recognize_burst(body: Annotated[RecognizeBurstRequest, Body(openapi_examples=ex.BURST_REQUEST)]):
         result = burst.execute([_decode(image, settings) for image in body.images])
@@ -124,10 +126,10 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
     if spot_analyzer is not None:
         @app.post("/api/v1/spots/analyze", tags=["Spots"], response_model=ApiResponse[SpotsResult],
                   response_model_by_alias=True, dependencies=[Depends(require_api_key)],
-                  summary="Ô đỗ nào có xe, có đúng xe đã đặt không (đỗ sai chỗ)",
-                  description="Ảnh camera khu đỗ + danh sách ô (đa giác trên ảnh). Trả trạng thái từng ô: Empty / "
-                              "ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. AI chỉ cảnh "
-                              "báo (`needsReview`), Backend quyết định xử lý.",
+                  summary="Which spots are occupied, and by the booked vehicle (wrong-spot parking)",
+                  description="Parking-area camera image + list of spots (polygons on the image). Returns each "
+                              "spot's status: Empty / ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / "
+                              "Unverified. The AI only warns (`needsReview`); the Backend decides what to do.",
                   responses=ex.responses(ex.SPOTS_200))
         def analyze_spots(body: Annotated[AnalyzeSpotsRequest, Body(openapi_examples=ex.SPOTS_REQUEST)]):
             spots = [Spot(s.spot_id, tuple(s.polygon), s.expected_plate,
@@ -142,8 +144,8 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
 
     # ── Tương thích frontend cũ (python-ai/main.py) – giữ nguyên đường dẫn & khuôn response, thêm trường mới. ──
     @app.post("/api/v1/stream/recognize_uploaded_image", tags=["Legacy"], dependencies=[Depends(require_api_key)],
-              summary="(Cũ) Đọc biển số 1 ảnh – khuôn response của python-ai",
-              description="Giữ cho frontend cũ. Code mới dùng `POST /api/v1/plates/recognize`.",
+              summary="(Legacy) Read the plate in one image – python-ai response shape",
+              description="Kept for the old frontend. New code should use `POST /api/v1/plates/recognize`.",
               responses=ex.responses(ex.LEGACY_200, ex.LEGACY_422))
     def recognize_legacy(body: Annotated[RecognizeRequest, Body(openapi_examples=ex.RECOGNIZE_REQUEST)]):
         result = recognizer.execute(_decode(body.image, settings))
@@ -161,8 +163,9 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
                             status_code=STATUS[result.error_code])
 
     @app.post("/api/v1/post_process", tags=["Legacy"], dependencies=[Depends(require_api_key)],
-              summary="(Cũ) Ghép chữ OCR có sẵn thành biển số VN hợp lệ",
-              description="Nhận các đoạn chữ từ bộ OCR khác, sửa lỗi hay nhầm (O/0, B/8...) theo mẫu biển VN.",
+              summary="(Legacy) Turn existing OCR text into a valid Vietnamese plate",
+              description="Takes text segments from another OCR engine and fixes common confusions (O/0, B/8...) using "
+                          "Vietnamese plate formats.",
               responses=ex.responses(ex.POST_PROCESS_200, upload=False))
     def post_process(body: Annotated[PostProcessRequest, Body(openapi_examples=ex.POST_PROCESS_REQUEST)]):
         boxes = body.bounding_boxes or []
