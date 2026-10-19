@@ -351,4 +351,4 @@ curl.exe https://smartparking-llm-gateway.smartparking-team.workers.dev/status
 - Quota GPU Kaggle: **30 giờ/tuần** cho cả nhóm (cùng một tài khoản). Dùng xong thì để nó tự tắt, đừng gửi câu hỏi chỉ để giữ máy chạy.
 - Gói miễn phí ngrok: 20.000 request/tháng; Cloudflare Worker: 100.000 request/ngày. Đủ cho test và demo, **không** dùng cho chạy thật lâu dài.
 - Câu hỏi đi qua Cloudflare, ngrok và Kaggle, không nằm trên máy của nhóm. Không nhập dữ liệu cá nhân thật khi thử.
-- Notebook Kaggle và Worker do nhóm AI (Lộc) quản lý; có sự cố thì báo nhóm AI.
+- Notebook Kaggle và Worker do nhóm AI (Lộc) quản lý; có sự cố thì báo nhóm AI. Mã nguồn và cách cài lại: `deploy/llm-cloud/README.md`.
