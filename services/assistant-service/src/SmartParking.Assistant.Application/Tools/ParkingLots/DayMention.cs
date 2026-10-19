@@ -22,6 +22,10 @@ internal static partial class DayMention
     [GeneratedRegex(@"\b\d{1,2}\s*/\s*\d{1,2}\b|\bngay\s+\d{1,2}\b")]
     private static partial Regex NumericDateRegex();
 
+    // Folding turns "tối" (evening) and "tới" (coming) both into "toi": "thứ sáu tối" is checked on the text with diacritics.
+    [GeneratedRegex(@"(?:thứ\s*\w+|chủ\s*nhật|\bcn)\s+tối", RegexOptions.IgnoreCase)]
+    private static partial Regex WeekdayEveningRegex();
+
     private static readonly string[] WeekdayWords = ["", "", "hai", "ba", "tu", "nam", "sau", "bay"];
 
     public static Day? Find(string? userMessage, DateTimeOffset now)
@@ -30,15 +34,16 @@ internal static partial class DayMention
         if (NumericDateRegex().IsMatch(text)) return null;
 
         var today = DateOnly.FromDateTime(now.ToVietnam().DateTime);
+        var evening = WeekdayEveningRegex().IsMatch((userMessage ?? "").Normalize());
         var days = new List<Day>();
-        foreach (Match m in WeekdayRegex().Matches(text)) days.Add(Weekday(m, today));
+        foreach (Match m in WeekdayRegex().Matches(text)) days.Add(Weekday(m, today, evening));
         foreach (Match m in RelativeRegex().Matches(text))
             days.Add(new(today.AddDays(m.Groups["today"].Success ? 0 : m.Groups["tomorrow"].Success ? 1 : 2)));
 
         return days.Select(d => d.Date).Distinct().Count() == 1 ? days[0] : null;
     }
 
-    private static Day Weekday(Match m, DateOnly today)
+    private static Day Weekday(Match m, DateOnly today, bool evening)
     {
         var target = m.Groups["cn"].Success ? DayOfWeek.Sunday : Number(m.Groups["w"].Value) switch
         {
@@ -52,7 +57,7 @@ internal static partial class DayMention
 
         if (qualifier.StartsWith("tuan"))   // "thứ X tuần sau": day X of next week
             return new(today.AddDays(7 - Index(today.DayOfWeek) + Index(target)));
-        if (qualifier == "toi")             // "thứ X tới": the coming one, never today
+        if (qualifier == "toi" && !evening) // "thứ X tới": the coming one, never today
             return new(today.AddDays(ahead == 0 ? 7 : ahead));
         return new(today.AddDays(ahead), TodayIfNotPast: ahead == 0);   // bare "thứ X" / "thứ X này"
     }

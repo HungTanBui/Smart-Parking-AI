@@ -17,6 +17,8 @@ public class DayMentionTests
     [InlineData("CN 9h", "2026-10-18")]
     [InlineData("thứ năm", "2026-10-22")]
     [InlineData("thứ sáu tới", "2026-10-23")]          // "tới" on that very day = next week
+    [InlineData("thứ sáu tối 7h", "2026-10-16")]       // "tối" = this evening, not "tới" (both fold to "toi")
+    [InlineData("thu sau toi", "2026-10-23")]          // typed without diacritics: read as "tới"
     [InlineData("8h sáng mai", "2026-10-17")]
     [InlineData("mai 8h", "2026-10-17")]
     [InlineData("ngày mai", "2026-10-17")]
