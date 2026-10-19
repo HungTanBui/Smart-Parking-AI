@@ -104,11 +104,13 @@ public class ExtendedToolsTests
         Assert.All(data["lots"]!.AsArray(), l => Assert.True(l!["distance_km"]!.GetValue<double>() <= 5));
     }
 
-    [Fact]
-    public async Task A_place_a_lot_is_named_after_still_searches_around_the_place_not_the_users_gps()
+    [Theory]
+    [InlineData("bệnh viện Chợ Rẫy")]
+    [InlineData("Chợ Rẫy")]
+    public async Task A_place_a_lot_is_named_after_still_searches_around_the_place_not_the_users_gps(string keyword)
     {
         // Arrange: "Bãi giữ xe gần BV Chợ Rẫy" exists, and the user is in Hà Nội
-        var args = Args("""{"area_keyword":"bệnh viện Chợ Rẫy"}""");
+        var args = Args($$"""{"area_keyword":"{{keyword}}"}""");
 
         // Act
         var result = await new GetParkingLotsTool(Backend, Opt(true)).InvokeAsync(args, Context(new GeoPoint(21.0288, 105.8525)), CancellationToken.None);
@@ -120,6 +122,19 @@ public class ExtendedToolsTests
         Assert.True(lots.Count > 1);
         Assert.All(lots, l => Assert.True(l!["distance_km"]!.GetValue<double>() <= 5));
         Assert.Equal(lots.Count, result.Actions.Count);   // one "Chỉ đường" button per lot listed, motorbike-only lots included
+    }
+
+    [Theory]
+    [InlineData("Saigon Centre", 4)]   // scenario lot: full
+    [InlineData("Landmark 81", 5)]
+    [InlineData("Tao Đàn", 3)]         // scenario lot: not open 24/7
+    public async Task A_place_with_its_own_lot_returns_that_lot_not_the_lots_around_it(string keyword, int lotId)
+    {
+        var data = (await new GetParkingLotsTool(Backend, Opt(true)).InvokeAsync(
+            Args($$"""{"area_keyword":"{{keyword}}"}"""), Context(null), CancellationToken.None)).ToModelPayload()["data"]!;
+
+        Assert.Null(data["landmark"]);
+        Assert.Contains(data["lots"]!.AsArray(), l => l!["lot_id"]!.GetValue<int>() == lotId);
     }
 
     [Fact]

@@ -181,11 +181,21 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
             var folded = TextSearch.Abbreviate(TextSearch.Fold(keyword));
             string Key(string? text) => TextSearch.Abbreviate(TextSearch.Fold(text));
 
+            // "Bãi đỗ Saigon Centre" is that place's own lot; "Bãi giữ xe gần BV Chợ Rẫy" only sits near it.
+            bool IsPlacesOwnLot(ParkingLotInfo l)
+            {
+                var name = Key(l.Name);
+                var at = name.IndexOf(folded, StringComparison.Ordinal);
+                return at >= 0 && !TextSearch.ContainsTerm(name[..at], "gan", wholeWord: true);
+            }
+
             // "gần bệnh viện Chợ Rẫy" = lots around that place, not just the one lot whose name says so.
-            // Kept as a lot/area search when it names a district/city ("Thủ Đức" is also a landmark) or a whole lot name.
+            // Kept as a lot/area search when it names a district/city ("Thủ Đức" is also a landmark), a whole lot name,
+            // or a place with its own lot ("Saigon Centre").
             if (place is not null
                 && !lots.Any(l => TextSearch.ContainsTerm(Key(l.Area), folded))
-                && !lots.Any(l => TextSearch.ContainsTerm(folded, Key(l.Name))))
+                && !lots.Any(l => TextSearch.ContainsTerm(folded, Key(l.Name)))
+                && !lots.Any(IsPlacesOwnLot))
                 return await NearLandmarkAsync(place, args, ct);
 
             var matched = lots.Where(l => TextSearch.ContainsTerm(TextSearch.Abbreviate(TextSearch.Fold($"{l.Name} {l.Address} {l.Area}")), folded)).ToList();
