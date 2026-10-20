@@ -25,6 +25,10 @@ services:
       Jwt__PublicKeyPem: ${JWT_PUBLIC_KEY_PEM:-}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:-}
       Cors__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      # localhost inside the container is the container itself; the BE Gateway runs on the host (port 8080 on Sprint3)
+      Backend__BaseUrl: ${BACKEND_BASE_URL:-http://host.docker.internal:8080/}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Docker Desktop has it built in; Linux needs this line
     depends_on:
       - ollama
       - piper

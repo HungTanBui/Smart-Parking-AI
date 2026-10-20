@@ -231,6 +231,7 @@ FE và Gateway chờ tối đa **5 phút**. Mỗi lần gọi model chờ tối 
 | `LocalLlm:BaseUrl` | biến `LocalLlm__BaseUrl` (Docker: `LOCAL_LLM_BASE_URL`) | Mặc định Ollama `http://localhost:11434/v1/`; cloud: mục 12 |
 | `LocalLlm:ApiKey` | biến `LocalLlm__ApiKey` (Docker: `LLM_API_KEY`) | Trống với Ollama; khoá cloud xin nhóm AI |
 | `LocalLlm:TimeoutSeconds` | assistant `appsettings.json` | `270` |
+| `Backend:BaseUrl` | biến `Backend__BaseUrl` (Docker: `BACKEND_BASE_URL`) | `dotnet run`: `http://localhost:5169/` (Gateway `develop`) hoặc `http://localhost:8080/` (Gateway Sprint3); Docker: mặc định `http://host.docker.internal:8080/` |
 | `Jwt:SigningKey` | biến môi trường `Jwt__SigningKey` | Trùng `JwtSettings:Secret` của Identity |
 | `Piper:BaseUrl` | biến môi trường `Piper__BaseUrl` | `""` khi chạy cùng BE |
 | `AzureSpeech:Key` | biến môi trường hoặc user-secrets | Tuỳ chọn, giọng đọc server |
