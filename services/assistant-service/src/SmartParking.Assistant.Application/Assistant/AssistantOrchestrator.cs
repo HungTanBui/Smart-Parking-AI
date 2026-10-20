@@ -147,6 +147,7 @@ public sealed class AssistantOrchestrator
                         break;
                     }
 
+                    var roundResults = new List<ToolResult>();
                     foreach (var original in response.ToolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
@@ -163,10 +164,21 @@ public sealed class AssistantOrchestrator
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
+                        roundResults.Add(toolResult);
                     }
+
+                    if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
                 }
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
+
+                // shortcut: rewrites every spot claim of the reply, right while the Backend has one lot; match per lot name once it has several
+                if (!replyIsSynthetic && working.Skip(turnStart).Any(m => m.ToolResult?.ToJsonString().Contains("\"spots_note\"") == true)
+                    && ReplyGuard.WithoutSpotClaims(reply) is var withoutClaims && withoutClaims != reply)
+                {
+                    _logger.LogInformation("Reply claimed spots the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
+                    (reply, working[^1]) = (withoutClaims, LlmMessage.Assistant(withoutClaims));   // history keeps what the user saw
+                }
 
                 if (!replyIsSynthetic && ReplyGuard.LeaksInternals(reply))
                 {

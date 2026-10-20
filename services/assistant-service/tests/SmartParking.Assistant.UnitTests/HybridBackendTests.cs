@@ -13,6 +13,7 @@ using SmartParking.Assistant.Application.Llm;
 using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Prompts;
 using SmartParking.Assistant.Application.Tools;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
 using SmartParking.Assistant.Infrastructure;
 using SmartParking.Assistant.Infrastructure.Backend.Http;
 using SmartParking.Assistant.Infrastructure.Backend.Mock;
@@ -169,6 +170,30 @@ public class HybridBackendTests
         Assert.Equal(NguyenHueLot.Id, Assert.Single(nearby).Lot.Id);
         Assert.Null(other);
         Assert.Equal("LOT_NOT_FOUND", otherFee.ErrorCode);
+    }
+
+    [Fact]
+    public async Task With_only_the_backends_lot_a_search_with_no_result_names_that_lot()
+    {
+        // Arrange
+        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.OK, FacilityInfo)), new FakeToken(null),
+            NullLogger<HybridParkingBackendClient>.Instance);
+
+        var fptHcm = new GeoPoint(10.8411, 106.8099);
+
+        // Act
+        var hint = FewLots.Hint(await client.GetParkingLotsAsync(CancellationToken.None));
+        var mockHint = FewLots.Hint(await Mock.GetParkingLotsAsync(CancellationToken.None));
+        var farAway = await FewLots.AllWhenNoneNearAsync(client, fptHcm, CancellationToken.None);
+        var mockFarAway = await FewLots.AllWhenNoneNearAsync(Mock, fptHcm, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("Hiện hệ thống mới có Bãi xe Nguyễn Huệ (TP.HCM – Quận 1).", hint);
+        var only = Assert.Single(farAway!);
+        Assert.Equal(NguyenHueLot.Id, only.Lot.Id);
+        Assert.InRange(only.DistanceKm, 10, 20);   // FPT University HCMC → Nguyễn Huệ, as the crow flies
+        Assert.Null(mockHint);   // hundreds of lots: keep suggesting areas / a wider radius
+        Assert.Null(mockFarAway);
     }
 
     [Fact]

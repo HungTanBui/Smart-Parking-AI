@@ -20,7 +20,8 @@ public static class Landmarks
         L("KTX khu A ĐHQG-HCM", 10.8782, 106.8062, "ký túc xá khu A", "KTX khu A"),
         L("KTX khu B ĐHQG-HCM", 10.8823, 106.7826, "ký túc xá khu B", "KTX khu B"),
         L("Làng Đại học Quốc gia TP.HCM", 10.8700, 106.8030, "làng đại học", "ĐHQG-HCM", "ĐHQG TP.HCM", "đại học quốc gia TP.HCM"),
-        L("Trường Đại học FPT TP.HCM", 10.8411, 106.8099, "ĐH FPT TP.HCM", "FPT University HCM"),
+        L("Trường Đại học FPT TP.HCM", 10.8411, 106.8099, "ĐH FPT TP.HCM", "FPT University HCM",
+            "ĐH FPT quận 9", "ĐH FPT Thủ Đức", "FPT quận 9", "FPT Thủ Đức"),
         L("Khu Công nghệ cao TP.HCM", 10.8450, 106.7950, "khu công nghệ cao", "khu CNC", "SHTP"),
         // FPT Software campuses – coordinates from OpenStreetMap (plain buildings there, so the generator ranks them out)
         L("FPT Software F-Town 1", 10.8510, 106.7980, "F-Town 1", "FTown 1", "F Town 1"),

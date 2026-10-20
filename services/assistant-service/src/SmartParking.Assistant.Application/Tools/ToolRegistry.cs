@@ -8,6 +8,8 @@ namespace SmartParking.Assistant.Application.Tools;
 
 public sealed class ToolRegistry
 {
+    public const string NotAvailable = "NOT_AVAILABLE";
+
     private readonly Dictionary<string, AssistantTool> _tools;
     private readonly ILogger<ToolRegistry> _logger;
 
@@ -40,7 +42,7 @@ public sealed class ToolRegistry
         catch (BackendFeatureUnavailableException ex)
         {
             // Not a failure, so no "try again"; worded for the user because the model repeats it
-            return ToolResult.Error("NOT_AVAILABLE",
+            return ToolResult.Error(NotAvailable,
                 $"Xin lỗi bạn nhé, phần {ex.Feature} mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này. Bạn quay lại sau ít hôm nha!");
         }
         catch (Exception ex)

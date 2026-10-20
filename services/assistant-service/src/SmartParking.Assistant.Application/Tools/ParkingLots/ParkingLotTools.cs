@@ -103,6 +103,8 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
 
         var radius = Math.Clamp(args.GetDouble("radius_km") ?? _options.DefaultSearchRadiusKm, 0.5, _options.MaxSearchRadiusKm);
         var nearby = await backend.SearchNearbyLotsAsync(context.Location, radius, ct);
+        var onlyLots = nearby.Count == 0 ? await FewLots.AllWhenNoneNearAsync(backend, context.Location, ct) : null;
+        if (onlyLots is not null) nearby = onlyLots;
 
         var filtered = LotQuery.Filter(nearby, n => n.Lot, args).ToList();
         var sorted = LotQuery.Sort(filtered, n => n.Lot, n => n.DistanceKm, args)?.ToList() ?? filtered;   // default: nearest first
@@ -111,13 +113,13 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
         var data = new
         {
             radius_km = radius,
-            total_lots_in_radius = nearby.Count,
+            total_lots_in_radius = onlyLots is null ? nearby.Count : 0,
             bookable_for_cars_in_radius = nearby.Count(n => n.Lot.IsBookableForCars),
             excluded_by_user_filters = nearby.Count - filtered.Count,
             more_results_not_shown = filtered.Count - matches.Count,
             lots = matches.Select(n => LotView.From(n.Lot, n.DistanceKm)).ToList(),
-            note = nearby.Count == 0
-                ? $"Không có bãi nào trong bán kính {radius} km. Thông báo và đề nghị mở rộng bán kính."
+            note = onlyLots is not null ? $"Không có bãi nào trong bán kính {radius} km. {FewLots.OnlyLotsNote}"
+                : nearby.Count == 0 ? $"Không có bãi nào trong bán kính {radius} km. Thông báo và đề nghị mở rộng bán kính."
                 : null
         };
 
@@ -209,12 +211,15 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
             {
                 // Don't hand hundreds of lots to the model – only suggest the areas that exist.
                 var areas = lots.Select(l => l.Area).OfType<string>().Distinct().Order().ToList();
+                var few = FewLots.Hint(lots);
                 return ToolResult.Ok(new
                 {
                     total = 0,
                     // A sentence users can read: the fine-tuned model often reads the note verbatim to the user.
-                    note = $"Mình chưa biết '{keyword}' ở đâu. Bạn bật định vị để mình tìm bãi gần bạn, hoặc cho mình biết quận/thành phố nhé.",
-                    available_areas = areas
+                    note = few is null
+                        ? $"Mình chưa biết '{keyword}' ở đâu. Bạn bật định vị để mình tìm bãi gần bạn, hoặc cho mình biết quận/thành phố nhé."
+                        : $"Mình chưa biết '{keyword}' ở đâu. {few}",
+                    available_areas = few is null ? areas : null
                 });
             }
             query = matched;
@@ -244,6 +249,8 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
     {
         var radius = options.Value.DefaultSearchRadiusKm;
         var nearby = await backend.SearchNearbyLotsAsync(place.Point, radius, ct);
+        var onlyLots = nearby.Count == 0 ? await FewLots.AllWhenNoneNearAsync(backend, place.Point, ct) : null;
+        if (onlyLots is not null) nearby = onlyLots;
         var filtered = LotQuery.Filter(nearby, n => n.Lot, args).ToList();
         var shown = (LotQuery.Sort(filtered, n => n.Lot, n => n.DistanceKm, args)?.ToList() ?? filtered).Take(MaxResults).ToList();   // default: nearest first
         return ToolResult.Ok(
@@ -254,10 +261,33 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
                 more_results_not_shown = filtered.Count - shown.Count,
                 lots = shown.Select(n => LotView.From(n.Lot, n.DistanceKm)).ToList(),
                 distance_note = $"distance_km tính từ {place.Name}, KHÔNG phải từ vị trí người dùng – nói rõ \"cách {place.Name} … km\".",
-                note = nearby.Count == 0 ? $"Không có bãi nào trong bán kính {radius} km quanh {place.Name}." : null
+                note = onlyLots is not null ? $"Không có bãi nào trong bán kính {radius} km quanh {place.Name}. {FewLots.OnlyLotsNote}"
+                    : nearby.Count == 0 ? $"Không có bãi nào trong bán kính {radius} km quanh {place.Name}."
+                    : null
             },
             shown.Select(n => AssistantAction.Navigate(n.Lot)).ToList());
     }
+}
+
+/// <summary>
+/// With only a handful of lots (the real Backend has one today), name them: listing "areas with lots" or suggesting a
+/// wider radius reads like an error when the answer is simply "we only have these". Live test 20/10/2026: the model
+/// dropped a hint sentence and still offered a wider radius, so a search with nothing in range returns those lots instead.
+/// </summary>
+internal static class FewLots
+{
+    private const int Max = 3;
+    private const double AnyDistanceKm = 20_000;   // half the Earth's circumference: every lot
+
+    public const string OnlyLotsNote = "Đây là (các) bãi hệ thống đang có, kèm khoảng cách – nói rõ là ở xa, KHÔNG đề nghị mở rộng bán kính.";
+
+    public static string? Hint(IReadOnlyList<ParkingLotInfo> lots) => lots.Count is > 0 and <= Max
+        ? $"Hiện hệ thống mới có {string.Join(", ", lots.Select(l => l.Area is null ? l.Name : $"{l.Name} ({l.Area})"))}."
+        : null;
+
+    /// <summary>Nothing within the radius: every lot with its distance when only a few exist, null when there are many.</summary>
+    public static async Task<IReadOnlyList<NearbyLot>?> AllWhenNoneNearAsync(IParkingBackendClient backend, GeoPoint point, CancellationToken ct) =>
+        (await backend.GetParkingLotsAsync(ct)).Count is > 0 and <= Max ? await backend.SearchNearbyLotsAsync(point, AnyDistanceKm, ct) : null;
 }
 
 public sealed class EstimateParkingFeeTool(IParkingBackendClient backend) : AssistantTool

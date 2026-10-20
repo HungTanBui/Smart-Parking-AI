@@ -22,4 +22,26 @@ public static partial class ReplyGuard
             "Bạn muốn dùng xe nào? Bạn cho mình biển số xe đã đăng ký trong tài khoản nhé.",
         _ => "Xin lỗi, mình chưa xử lý được yêu cầu này. Bạn nói rõ hơn tên bãi, thời gian hoặc biển số giúp mình nhé."
     };
+
+    /// <summary>
+    /// Every call of the round hit a feature with no Backend API → its message word for word (null otherwise).
+    /// Live test 20/10/2026: the model dropped the feature name in 3 of 5 rephrasings; this also saves a model round.
+    /// </summary>
+    public static string? NotAvailableReply(IReadOnlyList<ToolResult> roundResults) =>
+        roundResults.Count > 0 && roundResults.All(r => r.ErrorCode == ToolRegistry.NotAvailable)
+            ? string.Join(" ", roundResults.Select(r => r.ErrorMessage).Distinct())
+            : null;
+
+    [GeneratedRegex(@"(?:còn|đã hết|hết)\s+(?:\*\*)?(?:\d+(?:/\d+)?(?:\*\*)?\s+)?chỗ(?:\s+trống)?|còn trống(?!\s+\d)", RegexOptions.IgnoreCase)]
+    private static partial Regex SpotClaim();
+
+    /// <summary>
+    /// For a turn whose lot results had no spot count (spots_note): the fine-tuned model ignores the note and still says
+    /// "còn chỗ" (live test 20/10/2026), so the claim is replaced here.
+    /// </summary>
+    public static string WithoutSpotClaims(string reply)
+    {
+        var fixedReply = SpotClaim().Replace(reply, "chưa rõ số chỗ trống");
+        return fixedReply == reply ? reply : fixedReply + " (Hệ thống tạm chưa lấy được số chỗ, bạn hỏi lại sau ít phút nhé.)";
+    }
 }
