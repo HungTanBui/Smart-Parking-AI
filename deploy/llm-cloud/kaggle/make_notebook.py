@@ -91,7 +91,8 @@ t0 = time.time()
 subprocess.run("nvidia-smi --query-gpu=name,memory.total --format=csv,noheader", shell=True, check=False)
 subprocess.run("apt-get -qq update && apt-get -qq install -y zstd > /dev/null", shell=True, check=True)
 subprocess.run("curl -fsSL https://ollama.com/install.sh | sh > /tmp/ollama-install.log 2>&1", shell=True, check=True)
-subprocess.run("pip -q install pyngrok gdown aiohttp", shell=True, check=True)
+# Ghim pyngrok: bản 9.0.0 (19/10/2026) đổi API endpoint của ngrok → connect(domain=...) báo "field domain not found".
+subprocess.run("pip -q install pyngrok==8.1.2 gdown aiohttp", shell=True, check=True)
 print(subprocess.run("ollama --version", shell=True, capture_output=True, text=True).stdout.strip(),
       f"– cài xong sau {time.time() - t0:.0f}s")
 """)
