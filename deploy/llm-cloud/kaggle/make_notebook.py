@@ -202,16 +202,21 @@ code("""
 from pyngrok import conf, ngrok
 conf.get_default().auth_token = NGROK_AUTHTOKEN
 conf.get_default().monitor_thread = False
-tunnel = ngrok.connect(PROXY_PORT, "http", domain=NGROK_DOMAIN)
+# 127.0.0.1 chứ không phải "localhost": agent ngrok mới có thể phân giải localhost sang IPv6 [::1], proxy chỉ nghe IPv4.
+UPSTREAM_ADDR = f"127.0.0.1:{PROXY_PORT}"
+tunnel = ngrok.connect(UPSTREAM_ADDR, "http", domain=NGROK_DOMAIN)
 PUBLIC = f"https://{NGROK_DOMAIN}"
 print("Tunnel:", PUBLIC)
 """)
 
 code("""
 # ── Tự kiểm tra qua URL công khai: thiếu khoá phải bị chặn, có khoá phải trả lời ──
-auth = {"Authorization": "Bearer " + LLM_API_KEY}
-no_key = requests.post(f"{PUBLIC}/v1/chat/completions", json={"model": MODEL_NAME, "messages": []}, timeout=30)
-assert no_key.status_code == 401, "Proxy KHÔNG chặn request thiếu khoá!"
+UA = {"User-Agent": "smartparking-notebook/1.0"}
+auth = {"Authorization": "Bearer " + LLM_API_KEY, **UA}
+print("Proxy trên máy, thiếu khoá:", requests.post(f"http://127.0.0.1:{PROXY_PORT}/v1/chat/completions", json={}, timeout=10).status_code)
+no_key = requests.post(f"{PUBLIC}/v1/chat/completions", json={"model": MODEL_NAME, "messages": []}, headers=UA, timeout=30)
+assert no_key.status_code == 401, (f"Qua ngrok, request thiếu khoá phải bị 401 nhưng nhận {no_key.status_code} "
+                                   f"(ngrok-error-code={no_key.headers.get('ngrok-error-code')}): {no_key.text[:300]!r}")
 models = requests.get(f"{PUBLIC}/v1/models", headers=auth, timeout=30).json()
 assert any(m["id"].startswith(MODEL_NAME) for m in models.get("data", [])), models
 
@@ -249,7 +254,7 @@ while time.time() < deadline:
     if proxy_proc.poll() is not None:
         print("Proxy dừng – khởi động lại"); proxy_proc = start_proxy()
     if not ngrok.get_tunnels():
-        print("Tunnel mất – mở lại"); tunnel = ngrok.connect(PROXY_PORT, "http", domain=NGROK_DOMAIN)
+        print("Tunnel mất – mở lại"); tunnel = ngrok.connect(UPSTREAM_ADDR, "http", domain=NGROK_DOMAIN)
     left = (deadline - time.time()) / 3600
     print(time.strftime("%H:%M"), f"đang chạy, rảnh {idle:.0f} phút, còn tối đa {left:.1f} giờ")
 ngrok.kill()
