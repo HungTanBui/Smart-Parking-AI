@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,6 +8,8 @@ using Microsoft.Extensions.Options;
 using SmartParking.Assistant.Application.Abstractions;
 using SmartParking.Assistant.Application.Abstractions.Backend;
 using SmartParking.Assistant.Domain.Enums;
+using SmartParking.Assistant.Domain.ValueObjects;
+using SmartParking.Assistant.Application.Llm;
 using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Prompts;
 using SmartParking.Assistant.Application.Tools;
@@ -116,18 +119,18 @@ public class HybridBackendTests
     }
 
     [Fact]
-    public async Task Demo_user_without_a_token_keeps_the_mock_vehicles()
+    public async Task A_user_without_a_token_gets_no_made_up_vehicles()
     {
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, "[]");
         var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
-        var vehicles = await client.GetUserVehiclesAsync("user001", CancellationToken.None);
+        var vehicles = await client.GetUserVehiclesAsync("user001", CancellationToken.None);   // user001 has cars in the mock data
 
         // Assert
         Assert.Empty(backend.Requests);
-        Assert.Equal(await Mock.GetUserVehiclesAsync("user001", CancellationToken.None), vehicles);
+        Assert.Empty(vehicles);
     }
 
     [Theory]
@@ -147,20 +150,76 @@ public class HybridBackendTests
     }
 
     [Fact]
-    public async Task What_the_backend_does_not_have_yet_comes_from_the_mock()
+    public async Task Only_the_backends_own_lot_exists()
     {
         // Arrange
-        var backend = new FakeBackend(HttpStatusCode.OK, "[]");
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var backend = new FakeBackend(HttpStatusCode.OK, FacilityInfo);
+        var client = new HybridParkingBackendClient(FreshMock(), new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
+        var mockLot = (await Mock.GetParkingLotsAsync(CancellationToken.None)).First(l => l.Id != NguyenHueLot.Id);
+        var nguyenHue = new GeoPoint(10.7740, 106.7038);
 
         // Act
         var lots = await client.GetParkingLotsAsync(CancellationToken.None);
-        var policies = await client.GetPoliciesAsync(CancellationToken.None);
+        var nearby = await client.SearchNearbyLotsAsync(nguyenHue, 50, CancellationToken.None);
+        var other = await client.GetParkingLotAsync(mockLot.Id, CancellationToken.None);
+        var otherFee = await client.EstimateFeeAsync(mockLot.Id, DateTimeOffset.Now.AddHours(1), 60, false, CancellationToken.None);
 
         // Assert
-        Assert.Equal((await Mock.GetParkingLotsAsync(CancellationToken.None)).Count, lots.Count);
-        Assert.NotEmpty(policies);
-        Assert.Equal("api/v1/slots/facility-info", Assert.Single(backend.Requests).RequestUri!.PathAndQuery.TrimStart('/'));   // the Backend's own lot
+        Assert.Equal(NguyenHueLot.Id, Assert.Single(lots).Id);
+        Assert.Equal(NguyenHueLot.Id, Assert.Single(nearby).Lot.Id);
+        Assert.Null(other);
+        Assert.Equal("LOT_NOT_FOUND", otherFee.ErrorCode);
+    }
+
+    [Fact]
+    public async Task What_the_backend_does_not_have_yet_is_reported_as_not_ready()
+    {
+        // Arrange
+        var backend = new FakeBackend(HttpStatusCode.OK, "{}");
+        var client = new HybridParkingBackendClient(FreshMock(), new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.Now.AddHours(2), 60);
+        Func<Task>[] calls =
+        [
+            () => client.GetPoliciesAsync(CancellationToken.None),
+            () => client.GetActiveSessionsAsync("u1", CancellationToken.None),
+            () => client.GetUserReservationsAsync("u1", CancellationToken.None),
+            () => client.GetAccountAsync("u1", CancellationToken.None),
+            () => client.ValidateReservationAsync("u1", request, CancellationToken.None),
+            () => client.CreateReservationAsync("u1", request, CancellationToken.None),
+            () => client.PreviewCancellationAsync("u1", 1, CancellationToken.None),
+            () => client.CancelReservationAsync("u1", 1, CancellationToken.None),
+        ];
+
+        // Act + Assert
+        foreach (var call in calls) await Assert.ThrowsAsync<BackendFeatureUnavailableException>(call);
+        Assert.Empty(backend.Requests);
+    }
+
+    private sealed class PoliciesTool(IParkingBackendClient backend) : AssistantTool
+    {
+        public override string Name => "get_parking_policies";
+        public override string Description => "";
+
+        public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct) =>
+            ToolResult.Ok(await backend.GetPoliciesAsync(ct));
+    }
+
+    [Fact]
+    public async Task A_feature_without_a_backend_api_tells_the_user_it_is_not_ready()
+    {
+        // Arrange
+        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.OK, "{}")), new FakeToken(null),
+            NullLogger<HybridParkingBackendClient>.Instance);
+        var registry = new ToolRegistry([new PoliciesTool(client)], NullLogger<ToolRegistry>.Instance);
+        var context = new ToolContext { ConversationId = "c1", UserId = null, Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+
+        // Act
+        var result = await registry.InvokeAsync(new LlmToolCall("call-1", "get_parking_policies", new JsonObject()), context, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("NOT_AVAILABLE", result.ErrorCode);
+        Assert.Contains("quy định chung của hệ thống", result.ErrorMessage);
+        Assert.DoesNotContain("thử lại", result.ErrorMessage);   // not a failure: retrying won't help
     }
 
     private const string Profile = """
@@ -261,19 +320,17 @@ public class HybridBackendTests
     }
 
     [Fact]
-    public async Task A_parking_service_failure_hides_the_count_but_keeps_every_lot()
+    public async Task A_parking_service_failure_hides_the_count_but_keeps_the_lot()
     {
         // Arrange
-        var mock = FreshMock();
-        var client = new HybridParkingBackendClient(mock, new Factory(new FakeBackend(HttpStatusCode.BadGateway, "")), new FakeToken(null),
+        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.BadGateway, "")), new FakeToken(null),
             NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var lots = await client.GetParkingLotsAsync(CancellationToken.None);
 
         // Assert
-        Assert.Equal((await mock.GetParkingLotsAsync(CancellationToken.None)).Count, lots.Count);
-        var lot = lots.Single(l => l.Id == NguyenHueLot.Id);
+        var lot = Assert.Single(lots);
         Assert.True(lot.SpotsUnknown);
         Assert.False(lot.IsFull);
         Assert.Empty(lot.Floors);

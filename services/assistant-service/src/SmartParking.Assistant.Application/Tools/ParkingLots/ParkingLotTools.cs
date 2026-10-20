@@ -11,8 +11,8 @@ internal sealed record LotView(
     string Address,
     double? DistanceKm,
     int? AvailableSpots,
-    int TotalCapacity,
-    bool IsFull,
+    int? TotalCapacity,
+    bool? IsFull,
     bool IsOpenNow,
     string OperatingHours,
     string HourlyRate,
@@ -54,7 +54,9 @@ internal sealed record LotView(
         return new LotView(
             lot.Id, lot.Name, lot.Address,
             distanceKm is null ? null : Math.Round(distanceKm.Value, 1),
-            lot.SpotsUnknown ? null : lot.AvailableSpots, lot.TotalCapacity, lot.IsFull, lot.IsOpenNow, lot.OperatingHours,
+            // unknown count: no capacity / full flag either, or the model presents capacity as free spots
+            lot.SpotsUnknown ? null : lot.AvailableSpots, lot.SpotsUnknown ? null : lot.TotalCapacity, lot.SpotsUnknown ? null : lot.IsFull,
+            lot.IsOpenNow, lot.OperatingHours,
             lot.PriceNote ?? (lot.HourlyRate == 0 ? "miễn phí" : Money.Format(lot.HourlyRate) + "/giờ"),
             lot.OvernightNote ?? (lot.HourlyRate == 0 ? "miễn phí"
                 : lot.OvernightRate > 0 ? Money.Format(lot.OvernightRate) + " (22:00–06:00, khách vãng lai)" : "không mở qua đêm"),

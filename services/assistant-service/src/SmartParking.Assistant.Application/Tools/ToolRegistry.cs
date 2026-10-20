@@ -37,6 +37,12 @@ public sealed class ToolRegistry
         {
             throw;
         }
+        catch (BackendFeatureUnavailableException ex)
+        {
+            // Not a failure, so no "try again"; worded for the user because the model repeats it
+            return ToolResult.Error("NOT_AVAILABLE",
+                $"Xin lỗi bạn nhé, phần {ex.Feature} mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này. Bạn quay lại sau ít hôm nha!");
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Tool {Tool} failed (conversation {ConversationId})", call.Name, context.ConversationId);

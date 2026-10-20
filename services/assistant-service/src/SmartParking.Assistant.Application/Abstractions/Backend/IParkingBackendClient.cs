@@ -6,8 +6,8 @@ namespace SmartParking.Assistant.Application.Abstractions.Backend;
 /// vehicle ownership, creating/cancelling reservations). The assistant only reads data and forwards user-confirmed requests.
 ///
 /// Implementations (picked by Backend:Mode in Infrastructure/DependencyInjection.cs – no tool/orchestrator changes):
-/// HybridParkingBackendClient (default: real Backend through the API Gateway where an API exists, mock for the rest) and
-/// MockParkingBackendClient (simulated data only).
+/// HybridParkingBackendClient (default: real Backend data only, through the API Gateway; no API yet → BackendFeatureUnavailableException) and
+/// MockParkingBackendClient (simulated data only: unit tests and the Demo page).
 /// Every method taking a userId must be authorised by the Backend (userId comes from the JWT, never from the model).
 /// </summary>
 public interface IParkingBackendClient
