@@ -43,7 +43,7 @@ public class HybridBackendTests
         }
     }
 
-    /// <summary>One response per path; any other path → 404 (like a Gateway without that route).</summary>
+    /// <summary>One response per path (with its query first, then without); any other path → 404 (like a Gateway without that route).</summary>
     private sealed class RoutedBackend(Dictionary<string, (HttpStatusCode Status, string Body)> routes) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
@@ -51,7 +51,10 @@ public class HybridBackendTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            var (status, body) = routes.GetValueOrDefault(request.RequestUri!.AbsolutePath.TrimStart('/'), (HttpStatusCode.NotFound, ""));
+            var uri = request.RequestUri!;
+            var (status, body) = routes.TryGetValue(uri.PathAndQuery.TrimStart('/'), out var exact)
+                ? exact
+                : routes.GetValueOrDefault(uri.AbsolutePath.TrimStart('/'), (HttpStatusCode.NotFound, ""));
             return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
         }
     }
@@ -173,12 +176,13 @@ public class HybridBackendTests
          "monthlyFee":1600000,"maxDynamicMultiplier":1.5}}
         """;
 
-    /// <summary>The Parking service of Sprint 3: two lots, a tariff for Nguyễn Huệ only (the other one answers 404), facility-info.</summary>
+    /// <summary>The Parking service of Sprint 3: two lots, a tariff for Nguyễn Huệ only (the other one answers 404), facility-info per lot.</summary>
     private static RoutedBackend ParkingService(HttpStatusCode facilityStatus = HttpStatusCode.OK) => new(new()
     {
         ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
         [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
-        ["api/v1/slots/facility-info"] = (facilityStatus, FacilityInfo)
+        [$"api/v1/slots/facility-info?lotId={NguyenHueGuid}"] = (facilityStatus, FacilityInfo),
+        [$"api/v1/slots/facility-info?lotId={OtherGuid}"] = (facilityStatus, ThaoDienFacilityInfo)
     });
 
     private static HybridParkingBackendClient LotClient(RoutedBackend backend) =>
@@ -196,7 +200,7 @@ public class HybridBackendTests
         await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);   // within 15 s: served from cache
 
         // Assert
-        Assert.Equal(4, backend.Requests.Count);   // lots, 2 tariffs, facility-info – once
+        Assert.Equal(5, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info – once
         var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
         Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
         Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
@@ -214,7 +218,7 @@ public class HybridBackendTests
         Assert.True(thaoDien.HasEvCharging);
         Assert.Contains(VehicleCategories.Motorbike, thaoDien.VehicleTypes);
         Assert.Equal("chưa có bảng giá", thaoDien.PriceNote);
-        Assert.Empty(thaoDien.Floors);
+        Assert.Equal(new FloorAvailability("Tầng 1", 0, 50), Assert.Single(thaoDien.Floors));   // any lot with slots, not only the seed lot
     }
 
     [Fact]
@@ -415,6 +419,11 @@ public class HybridBackendTests
         {"success":true,"message":"Success","data":{"code":"bai-xe-nguyen-hue","totalCapacity":401,"availableSlots":42,
          "floors":[{"floorNumber":0,"name":"Tầng G (Tầng trệt)","totalSlots":101,"availableSlots":12},
                    {"floorNumber":3,"name":"Tầng 3 (Sân thượng)","totalSlots":104,"availableSlots":30}]},"errors":null}
+        """;
+
+    private const string ThaoDienFacilityInfo = """
+        {"success":true,"message":"Success","data":{"code":"bai-xe-thao-dien","totalCapacity":50,"availableSlots":0,
+         "floors":[{"floorNumber":1,"name":"Tầng 1","totalSlots":50,"availableSlots":0}]},"errors":null}
         """;
 
     [Fact]

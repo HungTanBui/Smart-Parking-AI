@@ -24,6 +24,6 @@ public sealed class EstimatedDirectionsClient : IDirectionsService
         var route = new RouteInfo("ước tính theo khoảng cách (demo, không tính kẹt xe)", Seconds(mode), (int)Math.Round(km * 1000),
             null, ["Số liệu ước tính – chưa kết nối dịch vụ bản đồ thời gian thực."], []);
         var others = SpeedKmh.Keys.Where(m => m != mode).Select(m => new ModeDuration(m.ToString(), Seconds(m))).ToList();
-        return Task.FromResult(new DirectionsResult([route], others, FromCache: false));
+        return Task.FromResult(new DirectionsResult([route], others, FromCache: false, Source: "ước tính theo khoảng cách (demo), không tính kẹt xe"));
     }
 }

@@ -12,8 +12,8 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Http;
 /// Real data only: what the Backend (through the API Gateway) serves, nothing made up.
 /// Real today: the signed-in user's profile (Identity, GET /api/user/profile) and vehicles (Vehicle service, GET /api/vehicles, or the older
 /// GET /api/user/vehicle/my-vehicles),
-/// and the lots (Parking service: GET /api/v1/parking-lots with their spot counts, GET …/{id}/pricing for the tariff, the floors of
-/// Bãi xe Nguyễn Huệ from GET /api/v1/slots/facility-info).
+/// and the lots (Parking service: GET /api/v1/parking-lots with their spot counts, GET …/{id}/pricing for the tariff, the floors
+/// from GET /api/v1/slots/facility-info?lotId=).
 /// No Backend API yet (general policies, sessions, reservations, account) → BackendFeatureUnavailableException:
 /// ToolRegistry turns it into NOT_AVAILABLE and the assistant says the feature is not ready. Add the API call here when the Backend has it.
 /// A Backend failure is thrown too: ToolRegistry turns it into BACKEND_ERROR and the assistant tells the user to try again.
@@ -133,11 +133,12 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
                 if (page >= data.TotalPages || data.Items.Count == 0) break;
             }
 
-            var tariffs = await Task.WhenAll(backendLots.Select(l => PricingAsync(l.Id, ct)));
-            var floors = backendLots.Any(l => l.Code == NguyenHueLot.Code) ? await NguyenHueFloorsAsync(ct) : [];
+            var tariffsTask = Task.WhenAll(backendLots.Select(l => PricingAsync(l.Id, ct)));
+            var floorsTask = Task.WhenAll(backendLots.Select(l => FloorsAsync(l, ct)));
+            var tariffs = await tariffsTask;
+            var floors = await floorsTask;
             var now = DateTimeOffset.UtcNow;
-            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(
-                l, _ids.For(l), tariffs[i], l.Code == NguyenHueLot.Code ? floors : [], now)).ToList();
+            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now)).ToList();
             var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
                 .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
 
@@ -166,19 +167,20 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     }
 
     /// <summary>
-    /// Free spots per floor of Bãi xe Nguyễn Huệ (facility-info serves that lot only). A failure leaves the floors out instead of
-    /// failing the search: the lot's own count and price are still right.
+    /// Free spots per floor of a lot that has its slot layout. A failure leaves the floors out instead of failing the search:
+    /// the lot's own count and price are still right.
     /// </summary>
-    private async Task<IReadOnlyList<FloorAvailability>> NguyenHueFloorsAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<FloorAvailability>> FloorsAsync(BackendLot lot, CancellationToken ct)
     {
+        if (lot.Slots is not { Total: > 0 }) return [];
         try
         {
-            var info = (await GetAsync<ApiEnvelope<BackendFacility>>("api/v1/slots/facility-info", null, ct))?.Data;
+            var info = (await GetAsync<ApiEnvelope<BackendFacility>>($"api/v1/slots/facility-info?lotId={lot.Id}", null, ct))?.Data;
             return info?.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList() ?? [];
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Could not fetch the floors of {Lot} from the Backend; showing it without them", NguyenHueLot.Code);
+            logger.LogWarning(ex, "Could not fetch the floors of {Lot} from the Backend; showing it without them", lot.Code);
             return [];
         }
     }

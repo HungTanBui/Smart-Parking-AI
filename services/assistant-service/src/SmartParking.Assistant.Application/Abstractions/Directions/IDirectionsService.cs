@@ -19,7 +19,10 @@ public sealed record RouteInfo(
 
 public sealed record ModeDuration(string TravelMode, int DurationSeconds);
 
-public sealed record DirectionsResult(IReadOnlyList<RouteInfo> Routes, IReadOnlyList<ModeDuration> OtherModes, bool FromCache);
+/// <param name="Source">Where the figures come from, shown to the model so it does not present an estimate as live traffic.</param>
+public sealed record DirectionsResult(
+    IReadOnlyList<RouteInfo> Routes, IReadOnlyList<ModeDuration> OtherModes, bool FromCache,
+    string Source = "Google Maps (qua SerpApi), tính theo giao thông hiện tại");
 
 public sealed class DirectionsUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 

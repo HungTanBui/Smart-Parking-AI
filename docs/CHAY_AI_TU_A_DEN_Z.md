@@ -176,13 +176,14 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 |---|---|
 | Tên của tôi là gì? | Họ tên, SĐT, email trong hồ sơ tài khoản |
 | Hệ thống có những bãi nào? | Mọi bãi admin đã tạo (trang quản lý bãi), kèm số chỗ trống và giá |
-| Bãi Nguyễn Huệ còn chỗ không, tầng nào còn nhiều chỗ nhất? | Số chỗ trống thật của bãi và từng tầng |
+| Bãi Nguyễn Huệ còn chỗ không, tầng nào còn nhiều chỗ? | Số chỗ trống thật của bãi và từng tầng (mọi bãi đã có sơ đồ ô) |
+| Từ chỗ tôi tới bãi Nguyễn Huệ mất bao lâu? (bật định vị) | Thời gian, quãng đường từ ETA của BE; BE chưa có khoá Goong thì ghi "ước tính" |
 | Gửi ô tô ở bãi Nguyễn Huệ 3 tiếng bao nhiêu tiền? | 45.000đ (30.000đ cho 90 phút đầu + 90 phút × 10.000đ/giờ, tính theo từng 15 phút) |
 | Tìm bãi gần chợ Bến Thành | Bãi xe Nguyễn Huệ, cách khoảng 0,6 km, có nút **Chỉ đường** |
 | Xe của tôi có những xe nào? | Xe bạn đã thêm ở trang http://localhost:5173/vehicles (admin mới tạo thì chưa có xe) |
 | Đặt chỗ / Xe tôi đang đỗ ở đâu / Số dư tài khoản | *"Xin lỗi bạn nhé, phần … mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này…"* |
 
-> **Navi chỉ dùng dữ liệu thật.** Hiện BE có API cho: hồ sơ, xe, **bãi đỗ** (vị trí, giờ mở cửa, số chỗ, bảng giá; số chỗ từng tầng chỉ có ở bãi Nguyễn Huệ). Câu nào chưa có API (đặt chỗ, tìm xe đang đỗ, tài khoản…) thì Navi nói "chưa hỗ trợ": **đúng như thiết kế, không phải lỗi**. Admin tạo thêm bãi thì Navi biết ngay (chậm nhất 15 giây); bãi chưa có sơ đồ ô thì Navi nói "chưa rõ số chỗ trống".
+> **Navi chỉ dùng dữ liệu thật.** Hiện BE có API cho: hồ sơ, xe, **bãi đỗ** (vị trí, giờ mở cửa, số chỗ, bảng giá; số chỗ từng tầng, thời gian đi tới bãi). Câu nào chưa có API (đặt chỗ, tìm xe đang đỗ, tài khoản…) thì Navi nói "chưa hỗ trợ": **đúng như thiết kế, không phải lỗi**. Admin tạo thêm bãi thì Navi biết ngay (chậm nhất 15 giây); bãi chưa có sơ đồ ô thì Navi nói "chưa rõ số chỗ trống".
 
 ### Nút "Chỗ tối ưu (AI)" trên Map 2D
 

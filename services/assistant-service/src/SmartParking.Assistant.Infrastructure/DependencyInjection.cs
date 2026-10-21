@@ -34,13 +34,16 @@ public static class DependencyInjection
             http.BaseAddress = BaseUri(serp.BaseUrl);
             http.Timeout = TimeSpan.FromSeconds(serp.TimeoutSeconds);
         }).RemoveAllLoggers();
-        // Demo/eval without a key → offline estimate (MockData:EstimateDirections); otherwise get_directions stays hidden as before.
+        // No SerpApi key: Hybrid → the Backend's ETA API; Mock (demo/eval) → offline estimate with MockData:EstimateDirections,
+        // otherwise get_directions stays hidden.
         services.AddTransient<IDirectionsService>(sp =>
         {
             var serp = sp.GetRequiredService<SerpApiDirectionsClient>();
-            return serp.IsConfigured || !sp.GetRequiredService<IOptions<MockDataOptions>>().Value.EstimateDirections
-                ? serp
-                : new EstimatedDirectionsClient();
+            if (serp.IsConfigured) return serp;
+            if (!sp.GetRequiredService<IOptions<BackendOptions>>().Value.IsMock) return ActivatorUtilities.CreateInstance<BackendDirectionsClient>(sp);
+            return sp.GetRequiredService<IOptions<MockDataOptions>>().Value.EstimateDirections
+                ? new EstimatedDirectionsClient()
+                : serp;
         });
 
         // ── Server-side speech: Azure AI Speech + self-hosted Piper.
