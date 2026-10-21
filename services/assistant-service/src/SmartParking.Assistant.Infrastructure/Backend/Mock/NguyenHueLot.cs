@@ -1,16 +1,22 @@
 namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 /// <summary>
-/// "Bãi xe Nguyễn Huệ" – the one lot the real Backend has (Parking service seed, code bai-xe-nguyen-hue).
-/// The Backend serves only its spot counts (GET /api/v1/slots/facility-info, applied by the hybrid client); everything else
-/// is copied from the lot page the frontend shows (smart-parking-frontend LotDetailSidebar.tsx).
-/// shortcut: price, hours and rules are copied from the frontend, move them to the Backend once it has an API for them.
+/// "Bãi xe Nguyễn Huệ" as the frontend lot page shows it (smart-parking-frontend LotDetailSidebar.tsx), for the mock Backend.
+/// The real Backend seeds the same lot (code bai-xe-nguyen-hue); the hybrid client reads it from the lot API and only takes
+/// <see cref="Id"/>, <see cref="Phone"/> and <see cref="HouseRules"/> from here.
 /// </summary>
 internal static class NguyenHueLot
 {
     // Above the generated mock lots (ids 13 – ~500) so the id never moves when the catalogue changes.
     public const int Id = 100_000;
     public const string Code = "bai-xe-nguyen-hue";
+    public const string Phone = "1900 6868";
+
+    /// <summary>House rules from the lot page; the Backend's lot API has no field for them yet.</summary>
+    public const string HouseRules =
+        "Tốc độ tối đa trong bãi 10 km/h; tắt máy khi dừng đỗ quá 3 phút; không để tài sản có giá trị trên xe khi rời bãi. " +
+        "Vé tháng: ra vào không giới hạn 24/7. " +
+        "Tổng đài hỗ trợ 1900 6868 (kỹ thuật & bảo vệ trực 24/7). 4 tầng: G, F1, F2, sân thượng; xe cao tối đa 3,8 m.";
 
     private const decimal FirstBlockPrice = 30_000, NextHourPrice = 10_000, LongStayBlockPrice = 75_000, MonthlyPrice = 1_600_000;
     private const int FreeMinutes = 15, FirstBlockMinutes = 90, HourlyTicketMaxMinutes = 24 * 60, LongStayBlockMinutes = 12 * 60;
@@ -26,13 +32,11 @@ internal static class NguyenHueLot
         // Hourly-equivalent of 30.000đ / 90 minutes – only for "max price per hour" filters and sorting; PriceNote is what users see.
         HourlyRate = 20_000, OvernightRate = 0,
         HasCoveredRoof = true, HasElevator = true,
-        Phone = "1900 6868", Rating = 4.9, ReviewCount = 875,
+        Phone = Phone, Rating = 4.9, ReviewCount = 875,
         PriceNote = "dưới 15 phút miễn phí; 30.000đ cho 90 phút đầu, sau đó +10.000đ/giờ; " +
                     "giờ cao điểm 07:00–09:00 và 17:00–19:00 (T2–T6) +20%; khi bãi còn dưới 15% chỗ trống +30% (chỉ áp dụng vé lượt theo giờ)",
         OvernightNote = "gửi quá 24 giờ: +75.000đ mỗi 12 giờ",
-        Rules = "Tốc độ tối đa trong bãi 10 km/h; tắt máy khi dừng đỗ quá 3 phút; không để tài sản có giá trị trên xe khi rời bãi. " +
-                "Vé tháng: ra vào không giới hạn 24/7, không phụ thu giờ cao điểm. " +
-                "Tổng đài hỗ trợ 1900 6868 (kỹ thuật & bảo vệ trực 24/7). 4 tầng: G, F1, F2, sân thượng; xe cao tối đa 3,8 m.",
+        Rules = HouseRules,
         UsesNguyenHueTariff = true,
         FreeSlotCodes = new(Enumerable.Range(1, 20).Select(n => $"G-A{n:00}"))
     };

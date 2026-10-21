@@ -82,7 +82,7 @@ public class HybridBackendTests
     {
         // Arrange
         var backend = new RoutedBackend(new() { ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles) });
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var vehicles = await client.GetUserVehiclesAsync("b2c1e0f4-guid", CancellationToken.None);
@@ -101,7 +101,7 @@ public class HybridBackendTests
     {
         // Arrange: develop today – only the old route exists
         var backend = new RoutedBackend(new() { ["api/user/vehicle/my-vehicles"] = (HttpStatusCode.OK, TwoVehicles) });
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var vehicles = await client.GetUserVehiclesAsync("b2c1e0f4-guid", CancellationToken.None);
@@ -124,7 +124,7 @@ public class HybridBackendTests
     {
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, "[]");
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var vehicles = await client.GetUserVehiclesAsync("user001", CancellationToken.None);   // user001 has cars in the mock data
@@ -141,7 +141,7 @@ public class HybridBackendTests
     public async Task A_backend_failure_is_reported_not_replaced_by_mock_data(HttpStatusCode status)
     {
         // Arrange
-        var client = new HybridParkingBackendClient(Mock, new Factory(new FakeBackend(status, "{}")), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(new FakeBackend(status, "{}")), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var call = () => client.GetUserVehiclesAsync("b2c1e0f4-guid", CancellationToken.None);
@@ -150,35 +150,130 @@ public class HybridBackendTests
         await Assert.ThrowsAsync<HttpRequestException>(call);
     }
 
+    private const string NguyenHueGuid = "356ddfb6-8a11-469b-af6a-9f092b92c9a0", OtherGuid = "11111111-2222-3333-4444-555555555555";
+
+    private const string Lots = """
+        {"success":true,"data":{"items":[
+          {"id":"356ddfb6-8a11-469b-af6a-9f092b92c9a0","code":"bai-xe-nguyen-hue","name":"Bãi xe Nguyễn Huệ",
+           "address":"68A Đường Nguyễn Huệ, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh","description":"Bãi đỗ ô tô nhiều tầng.",
+           "latitude":10.774364,"longitude":106.70395,"status":"Open","isActive":true,"is24Hours":true,"openTime":null,"closeTime":null,
+           "contactPhone":null,"isCovered":true,"amenities":["AccessibleSlots","Camera"],"supportedVehicleTypes":["Car"],
+           "slots":{"total":401,"available":74,"reserved":100,"occupied":203,"maintenance":24,"occupancyRate":75.6}},
+          {"id":"11111111-2222-3333-4444-555555555555","code":"bai-xe-thao-dien","name":"Bãi xe Thảo Điền",
+           "address":"12 Quốc Hương, Phường Thảo Điền, TP. Thủ Đức, TP. Hồ Chí Minh","description":"Bãi ngoài trời.",
+           "latitude":10.8040,"longitude":106.7380,"status":"Open","isActive":true,"is24Hours":false,"openTime":"06:00","closeTime":"22:00",
+           "contactPhone":"0281234567","isCovered":false,"amenities":["EvCharging"],"supportedVehicleTypes":["Car","Motorbike"],
+           "slots":{"total":50,"available":0,"reserved":0,"occupied":50,"maintenance":0,"occupancyRate":100}}
+        ],"page":1,"pageSize":50,"totalCount":2,"totalPages":1}}
+        """;
+
+    private const string DefaultPricing = """
+        {"success":true,"data":{"graceMinutes":15,"roundingMinutes":15,"firstBlockMinutes":90,"firstBlockPrice":30000,"hourlyPrice":10000,
+         "extendedBlockMinutes":720,"extendedBlockPrice":75000,"overnightFee":50000,"overnightStart":"22:00","overnightEnd":"06:00",
+         "monthlyFee":1600000,"maxDynamicMultiplier":1.5}}
+        """;
+
+    /// <summary>The Parking service of Sprint 3: two lots, a tariff for Nguyễn Huệ only (the other one answers 404), facility-info.</summary>
+    private static RoutedBackend ParkingService(HttpStatusCode facilityStatus = HttpStatusCode.OK) => new(new()
+    {
+        ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+        ["api/v1/slots/facility-info"] = (facilityStatus, FacilityInfo)
+    });
+
+    private static HybridParkingBackendClient LotClient(RoutedBackend backend) =>
+        new(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
+
     [Fact]
-    public async Task Only_the_backends_own_lot_exists()
+    public async Task Lots_come_from_the_lot_api_with_their_tariff_and_floors()
     {
         // Arrange
-        var backend = new FakeBackend(HttpStatusCode.OK, FacilityInfo);
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
-        var mockLot = (await Mock.GetParkingLotsAsync(CancellationToken.None)).First(l => l.Id != NguyenHueLot.Id);
-        var nguyenHue = new GeoPoint(10.7740, 106.7038);
+        var backend = ParkingService();
+        var client = LotClient(backend);
 
         // Act
         var lots = await client.GetParkingLotsAsync(CancellationToken.None);
-        var nearby = await client.SearchNearbyLotsAsync(nguyenHue, 50, CancellationToken.None);
-        var other = await client.GetParkingLotAsync(mockLot.Id, CancellationToken.None);
-        var otherFee = await client.EstimateFeeAsync(mockLot.Id, DateTimeOffset.Now.AddHours(1), 60, false, CancellationToken.None);
+        await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);   // within 15 s: served from cache
 
         // Assert
-        Assert.Equal(NguyenHueLot.Id, Assert.Single(lots).Id);
-        Assert.Equal(NguyenHueLot.Id, Assert.Single(nearby).Lot.Id);
-        Assert.Null(other);
-        Assert.Equal("LOT_NOT_FOUND", otherFee.ErrorCode);
+        Assert.Equal(4, backend.Requests.Count);   // lots, 2 tariffs, facility-info – once
+        var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
+        Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
+        Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
+        Assert.Contains("30.000đ cho 90 phút đầu", nguyenHue.PriceNote);
+        Assert.Equal(NguyenHueLot.HouseRules, nguyenHue.Rules);
+        Assert.Equal(NguyenHueLot.Phone, nguyenHue.Phone);
+        Assert.Equal("TP. Hồ Chí Minh – Quận 1", nguyenHue.Area);
+        Assert.True(nguyenHue.IsOpenNow);
+
+        var thaoDien = Assert.Single(lots, l => l.Code == "bai-xe-thao-dien");
+        Assert.Equal(NguyenHueLot.Id + 1, thaoDien.Id);
+        Assert.Equal("06:00–22:00", thaoDien.OperatingHours);
+        Assert.True(thaoDien.IsFull);
+        Assert.False(nguyenHue.SpotsUnknown);
+        Assert.True(thaoDien.HasEvCharging);
+        Assert.Contains(VehicleCategories.Motorbike, thaoDien.VehicleTypes);
+        Assert.Equal("chưa có bảng giá", thaoDien.PriceNote);
+        Assert.Empty(thaoDien.Floors);
     }
 
     [Fact]
-    public async Task With_only_the_backends_lot_a_search_with_no_result_names_that_lot()
+    public async Task A_nearby_search_measures_from_the_lot_coordinates()
     {
         // Arrange
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.OK, FacilityInfo)), new FakeToken(null),
-            NullLogger<HybridParkingBackendClient>.Instance);
+        var client = LotClient(ParkingService());
+        var benThanh = new GeoPoint(10.7725, 106.6980);
 
+        // Act
+        var near = await client.SearchNearbyLotsAsync(benThanh, 2, CancellationToken.None);
+        var wide = await client.SearchNearbyLotsAsync(benThanh, 20, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(NguyenHueLot.Id, Assert.Single(near).Lot.Id);
+        Assert.InRange(near[0].DistanceKm, 0.4, 0.8);
+        Assert.Equal(["bai-xe-nguyen-hue", "bai-xe-thao-dien"], wide.Select(n => n.Lot.Code));   // nearest first
+    }
+
+    [Theory]
+    [InlineData("2026-10-21T08:00:00+07:00", 10, 0)]          // grace period
+    [InlineData("2026-10-21T08:00:00+07:00", 90, 30_000)]     // first block
+    [InlineData("2026-10-21T08:00:00+07:00", 180, 45_000)]    // + 90 min = 6 × 15 min × 10.000đ/h
+    [InlineData("2026-10-21T08:00:00+07:00", 100, 32_500)]    // + 10 min rounds up to one 15-min step
+    [InlineData("2026-10-21T21:00:00+07:00", 120, 85_000)]    // 35.000đ + one night
+    [InlineData("2026-10-21T08:00:00+07:00", 30 * 60, 380_000)]   // 255.000đ for 24 h + one 12-h block + one night
+    public async Task The_fee_follows_the_lot_tariff_from_the_backend(string start, int minutes, int expected)
+    {
+        // Arrange
+        var client = LotClient(ParkingService());
+
+        // Act
+        var quote = await client.EstimateFeeAsync(NguyenHueLot.Id, DateTimeOffset.Parse(start), minutes, isGuest: true, CancellationToken.None);
+
+        // Assert
+        Assert.True(quote.Success);
+        Assert.Equal(expected, quote.Value!.Amount);
+    }
+
+    [Fact]
+    public async Task A_fee_needs_a_known_lot_with_a_tariff()
+    {
+        // Arrange
+        var client = LotClient(ParkingService());
+
+        // Act
+        var unknown = await client.EstimateFeeAsync(999, DateTimeOffset.Now.AddHours(1), 60, false, CancellationToken.None);
+        var noTariff = await client.EstimateFeeAsync(NguyenHueLot.Id + 1, DateTimeOffset.Now.AddHours(1), 60, false, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("LOT_NOT_FOUND", unknown.ErrorCode);
+        Assert.Equal("NO_TARIFF", noTariff.ErrorCode);
+    }
+
+    [Fact]
+    public async Task With_few_lots_a_search_with_no_result_names_them()
+    {
+        // Arrange
+        var client = LotClient(ParkingService());
         var fptHcm = new GeoPoint(10.8411, 106.8099);
 
         // Act
@@ -188,10 +283,9 @@ public class HybridBackendTests
         var mockFarAway = await FewLots.AllWhenNoneNearAsync(Mock, fptHcm, CancellationToken.None);
 
         // Assert
-        Assert.Equal("Hiện hệ thống mới có Bãi xe Nguyễn Huệ (TP.HCM – Quận 1).", hint);
-        var only = Assert.Single(farAway!);
-        Assert.Equal(NguyenHueLot.Id, only.Lot.Id);
-        Assert.InRange(only.DistanceKm, 10, 20);   // FPT University HCMC → Nguyễn Huệ, as the crow flies
+        Assert.Equal("Hiện hệ thống mới có Bãi xe Nguyễn Huệ (TP. Hồ Chí Minh – Quận 1), " +
+                     "Bãi xe Thảo Điền (TP. Hồ Chí Minh – TP. Thủ Đức).", hint);
+        Assert.Equal(["bai-xe-thao-dien", "bai-xe-nguyen-hue"], farAway!.Select(n => n.Lot.Code));   // nearest first
         Assert.Null(mockHint);   // hundreds of lots: keep suggesting areas / a wider radius
         Assert.Null(mockFarAway);
     }
@@ -201,7 +295,7 @@ public class HybridBackendTests
     {
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, "{}");
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
         var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.Now.AddHours(2), 60);
         Func<Task>[] calls =
         [
@@ -233,7 +327,7 @@ public class HybridBackendTests
     public async Task A_feature_without_a_backend_api_tells_the_user_it_is_not_ready()
     {
         // Arrange
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.OK, "{}")), new FakeToken(null),
+        var client = new HybridParkingBackendClient(new Factory(new FakeBackend(HttpStatusCode.OK, "{}")), new FakeToken(null),
             NullLogger<HybridParkingBackendClient>.Instance);
         var registry = new ToolRegistry([new PoliciesTool(client)], NullLogger<ToolRegistry>.Instance);
         var context = new ToolContext { ConversationId = "c1", UserId = null, Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
@@ -257,7 +351,7 @@ public class HybridBackendTests
     {
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, Profile);
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var profile = await client.GetProfileAsync("b2c1e0f4-guid", CancellationToken.None);
@@ -274,7 +368,7 @@ public class HybridBackendTests
     {
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, Profile);
-        var client = new HybridParkingBackendClient(Mock, new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var profile = await client.GetProfileAsync("user001", CancellationToken.None);
@@ -288,7 +382,7 @@ public class HybridBackendTests
     public async Task An_identity_failure_leaves_the_turn_without_a_profile_instead_of_failing_it()
     {
         // Arrange
-        var client = new HybridParkingBackendClient(Mock, new Factory(new FakeBackend(HttpStatusCode.ServiceUnavailable, "{}")), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+        var client = new HybridParkingBackendClient(new Factory(new FakeBackend(HttpStatusCode.ServiceUnavailable, "{}")), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
 
         // Act
         var profile = await AssistantOrchestrator.LoadProfileAsync(client, "b2c1e0f4-guid", NullLogger.Instance, CancellationToken.None);
@@ -323,42 +417,49 @@ public class HybridBackendTests
                    {"floorNumber":3,"name":"Tầng 3 (Sân thượng)","totalSlots":104,"availableSlots":30}]},"errors":null}
         """;
 
-    private static MockParkingBackendClient FreshMock() =>
-        new(Options.Create(new MockDataOptions { Seed = 42 }), NullLogger<MockParkingBackendClient>.Instance);
-
     [Fact]
-    public async Task The_backends_own_lot_shows_its_real_spot_counts()
+    public async Task A_facility_info_failure_leaves_out_the_floors_but_keeps_the_lots()
     {
         // Arrange
-        var backend = new FakeBackend(HttpStatusCode.OK, FacilityInfo);
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
-
-        // Act
-        var lot = await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);
-        await client.GetParkingLotsAsync(CancellationToken.None);   // within 15 s: served from cache
-
-        // Assert
-        Assert.Equal("http://gateway.test/api/v1/slots/facility-info", Assert.Single(backend.Requests).RequestUri!.ToString());
-        Assert.Equal(42, lot!.AvailableSpots);
-        Assert.False(lot.SpotsUnknown);
-        Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), lot.Floors[0]);
-    }
-
-    [Fact]
-    public async Task A_parking_service_failure_hides_the_count_but_keeps_the_lot()
-    {
-        // Arrange
-        var client = new HybridParkingBackendClient(FreshMock(), new Factory(new FakeBackend(HttpStatusCode.BadGateway, "")), new FakeToken(null),
-            NullLogger<HybridParkingBackendClient>.Instance);
+        var client = LotClient(ParkingService(HttpStatusCode.BadGateway));
 
         // Act
         var lots = await client.GetParkingLotsAsync(CancellationToken.None);
 
         // Assert
-        var lot = Assert.Single(lots);
+        var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
+        Assert.Empty(nguyenHue.Floors);
+        Assert.Equal(74, nguyenHue.AvailableSpots);   // the count comes from the lot API
+    }
+
+    [Fact]
+    public async Task A_lot_without_slots_yet_has_an_unknown_count_not_zero_free()
+    {
+        // Arrange
+        var client = LotClient(new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots.Replace("\"slots\":{\"total\":50,\"available\":0", "\"slots\":{\"total\":0,\"available\":0"))
+        }));
+
+        // Act
+        var lot = (await client.GetParkingLotsAsync(CancellationToken.None)).Single(l => l.Code == "bai-xe-thao-dien");
+
+        // Assert
         Assert.True(lot.SpotsUnknown);
         Assert.False(lot.IsFull);
-        Assert.Empty(lot.Floors);
+    }
+
+    [Fact]
+    public async Task A_lot_api_failure_is_reported_not_replaced_by_mock_data()
+    {
+        // Arrange
+        var client = LotClient(new RoutedBackend(new() { ["api/v1/parking-lots"] = (HttpStatusCode.BadGateway, "") }));
+
+        // Act
+        var call = () => client.GetParkingLotsAsync(CancellationToken.None);
+
+        // Assert
+        await Assert.ThrowsAsync<HttpRequestException>(call);
     }
 
     [Theory]

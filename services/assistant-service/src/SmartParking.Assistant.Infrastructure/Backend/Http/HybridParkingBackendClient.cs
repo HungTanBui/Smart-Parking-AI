@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -11,19 +12,25 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Http;
 /// Real data only: what the Backend (through the API Gateway) serves, nothing made up.
 /// Real today: the signed-in user's profile (Identity, GET /api/user/profile) and vehicles (Vehicle service, GET /api/vehicles, or the older
 /// GET /api/user/vehicle/my-vehicles),
-/// and "Bãi xe Nguyễn Huệ", the one lot the Backend has: live spot counts from the Parking service (GET /api/v1/slots/facility-info),
-/// prices / hours / rules copied from its FE page (NguyenHueLot, kept in the mock store so it can carry the live counts).
-/// No Backend API yet (other lots, general policies, sessions, reservations, account) → BackendFeatureUnavailableException:
+/// and the lots (Parking service: GET /api/v1/parking-lots with their spot counts, GET …/{id}/pricing for the tariff, the floors of
+/// Bãi xe Nguyễn Huệ from GET /api/v1/slots/facility-info).
+/// No Backend API yet (general policies, sessions, reservations, account) → BackendFeatureUnavailableException:
 /// ToolRegistry turns it into NOT_AVAILABLE and the assistant says the feature is not ready. Add the API call here when the Backend has it.
 /// A Backend failure is thrown too: ToolRegistry turns it into BACKEND_ERROR and the assistant tells the user to try again.
 /// </summary>
-public sealed class HybridParkingBackendClient(
-    MockParkingBackendClient mock, IHttpClientFactory http, IUserAccessToken token, ILogger<HybridParkingBackendClient> logger)
+public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAccessToken token, ILogger<HybridParkingBackendClient> logger)
     : IParkingBackendClient
 {
-    private static readonly TimeSpan SpotsMaxAge = TimeSpan.FromSeconds(15);
-    private DateTimeOffset _spotsFetchedAt = DateTimeOffset.MinValue;
+    private static readonly TimeSpan LotsMaxAge = TimeSpan.FromSeconds(15);     // spot counts change all the time
+    private static readonly TimeSpan PricingMaxAge = TimeSpan.FromMinutes(5);   // a tariff change takes effect at a set time anyway
+    private const int MaxFeeEstimateMinutes = 72 * 60;
+    private const int LotsPageSize = 50;   // the lot API rejects more (GetParkingLotsQueryValidator.MaxPageSize)
     public const string HttpClientName = "backend";
+
+    private readonly LotIds _ids = new();
+    private readonly SemaphoreSlim _lotsGate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, BackendPricing? Pricing)> _pricing = new();
+    private (DateTimeOffset At, IReadOnlyList<ParkingLotInfo> Lots, Dictionary<int, BackendPricing> Pricing)? _lots;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct)
@@ -64,14 +71,15 @@ public sealed class HybridParkingBackendClient(
             v.EngineType is "ev" or "electric")).ToList();
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, string bearer, CancellationToken ct)
+    /// <param name="bearer">The user's JWT (the Backend reads the user from it); null for public data such as lots.</param>
+    private async Task<HttpResponseMessage> SendAsync(string path, string? bearer, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);   // the Backend reads the user from it
+        if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return await http.CreateClient(HttpClientName).SendAsync(request, ct);
     }
 
-    private async Task<T?> GetAsync<T>(string path, string bearer, CancellationToken ct)
+    private async Task<T?> GetAsync<T>(string path, string? bearer, CancellationToken ct)
     {
         using var response = await SendAsync(path, bearer, ct);
         response.EnsureSuccessStatusCode();
@@ -82,55 +90,97 @@ public sealed class HybridParkingBackendClient(
         string LicensePlate, string? EngineType, string? VehicleBrand, string? VehicleModel, string? VehicleColor, bool IsActive = true,
         string? VehicleType = null);
 
-    // ── Lots: only the Backend's own lot (the mock store holds it with its live spot counts) ──
-    public async Task<IReadOnlyList<NearbyLot>> SearchNearbyLotsAsync(GeoPoint origin, double radiusKm, CancellationToken ct)
-    {
-        await RefreshBackendLotAsync(ct);
-        return (await mock.SearchNearbyLotsAsync(origin, radiusKm, ct)).Where(n => n.Lot.Id == NguyenHueLot.Id).ToList();
-    }
+    // ── Lots: the Parking service's lot API ──
+    public async Task<IReadOnlyList<NearbyLot>> SearchNearbyLotsAsync(GeoPoint origin, double radiusKm, CancellationToken ct) =>
+        (await LotsAsync(ct)).Lots
+        .Select(l => new NearbyLot(l, GeoMath.DistanceKm(origin.Latitude, origin.Longitude, l.Latitude, l.Longitude)))
+        .Where(n => n.DistanceKm <= radiusKm)
+        .OrderBy(n => n.DistanceKm)
+        .ToList();
 
-    public async Task<IReadOnlyList<ParkingLotInfo>> GetParkingLotsAsync(CancellationToken ct)
-    {
-        await RefreshBackendLotAsync(ct);
-        return (await mock.GetParkingLotsAsync(ct)).Where(l => l.Id == NguyenHueLot.Id).ToList();
-    }
+    public async Task<IReadOnlyList<ParkingLotInfo>> GetParkingLotsAsync(CancellationToken ct) => (await LotsAsync(ct)).Lots;
 
-    public async Task<ParkingLotInfo?> GetParkingLotAsync(int lotId, CancellationToken ct)
-    {
-        if (lotId != NguyenHueLot.Id) return null;
-        await RefreshBackendLotAsync(ct);
-        return await mock.GetParkingLotAsync(lotId, ct);
-    }
+    public async Task<ParkingLotInfo?> GetParkingLotAsync(int lotId, CancellationToken ct) =>
+        (await LotsAsync(ct)).Lots.FirstOrDefault(l => l.Id == lotId);
 
     public async Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
     {
-        if (lotId != NguyenHueLot.Id) return BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
-        await RefreshBackendLotAsync(ct);   // its "under 15% free" surcharge needs the live count
-        return await mock.EstimateFeeAsync(lotId, start, durationMinutes, isGuest, ct);
+        var (lots, pricing) = await LotsAsync(ct);
+        if (lots.FirstOrDefault(l => l.Id == lotId) is not { } lot)
+            return BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
+        if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
+            return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ.");
+        return pricing.TryGetValue(lotId, out var tariff)
+            ? BackendResult<FeeQuote>.Ok(LotTariff.Calculate(lot, tariff, start, durationMinutes))
+            : BackendResult<FeeQuote>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
+    }
+
+    /// <summary>Every active lot with its tariff, cached for a few seconds: one chat turn asks for lots several times.</summary>
+    private async Task<(IReadOnlyList<ParkingLotInfo> Lots, Dictionary<int, BackendPricing> Pricing)> LotsAsync(CancellationToken ct)
+    {
+        if (_lots is { } cached && DateTimeOffset.UtcNow - cached.At < LotsMaxAge) return (cached.Lots, cached.Pricing);
+        await _lotsGate.WaitAsync(ct);
+        try
+        {
+            if (_lots is { } fresh && DateTimeOffset.UtcNow - fresh.At < LotsMaxAge) return (fresh.Lots, fresh.Pricing);
+
+            var backendLots = new List<BackendLot>();
+            for (var page = 1; ; page++)
+            {
+                var body = await GetAsync<ApiEnvelope<BackendPage<BackendLot>>>($"api/v1/parking-lots?page={page}&pageSize={LotsPageSize}", null, ct);
+                var data = body?.Data ?? throw new InvalidOperationException("parking-lots returned no data");
+                backendLots.AddRange(data.Items);
+                if (page >= data.TotalPages || data.Items.Count == 0) break;
+            }
+
+            var tariffs = await Task.WhenAll(backendLots.Select(l => PricingAsync(l.Id, ct)));
+            var floors = backendLots.Any(l => l.Code == NguyenHueLot.Code) ? await NguyenHueFloorsAsync(ct) : [];
+            var now = DateTimeOffset.UtcNow;
+            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(
+                l, _ids.For(l), tariffs[i], l.Code == NguyenHueLot.Code ? floors : [], now)).ToList();
+            var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
+                .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
+
+            _lots = (now, lots, pricing);
+            return (lots, pricing);
+        }
+        finally
+        {
+            _lotsGate.Release();
+        }
+    }
+
+    /// <summary>The tariff in force; null when the lot has none (404). Other failures are thrown like any Backend failure.</summary>
+    private async Task<BackendPricing?> PricingAsync(Guid lotId, CancellationToken ct)
+    {
+        if (_pricing.TryGetValue(lotId, out var cached) && DateTimeOffset.UtcNow - cached.At < PricingMaxAge) return cached.Pricing;
+        using var response = await SendAsync($"api/v1/parking-lots/{lotId}/pricing", null, ct);
+        BackendPricing? pricing = null;
+        if (response.StatusCode != HttpStatusCode.NotFound)
+        {
+            response.EnsureSuccessStatusCode();
+            pricing = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendPricing>>(Json, ct))?.Data;
+        }
+        _pricing[lotId] = (DateTimeOffset.UtcNow, pricing);
+        return pricing;
     }
 
     /// <summary>
-    /// A failure hides the count ("chưa lấy được số chỗ") instead of failing the search: one lot's live count must not
-    /// break answers about the hundreds of others, and its price/rules are still right.
+    /// Free spots per floor of Bãi xe Nguyễn Huệ (facility-info serves that lot only). A failure leaves the floors out instead of
+    /// failing the search: the lot's own count and price are still right.
     /// </summary>
-    private async Task RefreshBackendLotAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<FloorAvailability>> NguyenHueFloorsAsync(CancellationToken ct)
     {
-        if (DateTimeOffset.UtcNow - _spotsFetchedAt < SpotsMaxAge) return;
         try
         {
-            using var response = await http.CreateClient(HttpClientName).GetAsync("api/v1/slots/facility-info", ct);
-            response.EnsureSuccessStatusCode();
-            var info = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendFacility>>(Json, ct))?.Data
-                       ?? throw new InvalidOperationException("facility-info returned no data");
-            mock.ApplyLiveSpots(NguyenHueLot.Id, info.AvailableSlots,
-                info.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList());
+            var info = (await GetAsync<ApiEnvelope<BackendFacility>>("api/v1/slots/facility-info", null, ct))?.Data;
+            return info?.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList() ?? [];
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Could not fetch the spot counts of {Lot} from the Backend; showing it without them", NguyenHueLot.Code);
-            mock.ApplyLiveSpots(NguyenHueLot.Id, null, null);
+            logger.LogWarning(ex, "Could not fetch the floors of {Lot} from the Backend; showing it without them", NguyenHueLot.Code);
+            return [];
         }
-        _spotsFetchedAt = DateTimeOffset.UtcNow;
     }
 
     private sealed record BackendFacility(int AvailableSlots, List<BackendFloor>? Floors);
