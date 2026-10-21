@@ -3,7 +3,7 @@
 Hướng dẫn cho thành viên team chưa từng chạy AI. Làm lần lượt từ trên xuống, mỗi bước có cách **kiểm tra** xem đã đúng chưa.
 Mọi lệnh chạy trong **PowerShell** trên Windows.
 
-> Cập nhật 20/10/2026. Model AI giờ chạy trên **GPU Kaggle trên mạng**: máy bạn **không cần** cài Ollama, không cần tải model 4 GB.
+> Cập nhật 21/10/2026. Model AI giờ chạy trên **GPU Kaggle trên mạng**: máy bạn **không cần** cài Ollama, không cần tải model 4 GB.
 
 ---
 
@@ -54,12 +54,12 @@ mkdir D:\SmartParking
 cd D:\SmartParking
 
 git clone -b feature/assistant-gateway https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-backend.git
-git clone -b features/Implementation_NaviAssistant https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-frontend.git
+git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-frontend.git
 git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-ai.git
 ```
 
-> **Nhánh:** BE và FE đang dùng nhánh của Khôi vì MR !8 (BE) và !9 (FE) **chưa merge** vào Sprint3.
-> Khi 2 MR đó đã merge, đổi cả hai sang `features/Implementation_Sprint3`: `git switch features/Implementation_Sprint3`.
+> **Nhánh:** FE và AI dùng `features/Implementation_Sprint3`. BE dùng nhánh của Khôi vì MR !8 (route `/api/assistant` + sửa cổng Docker) **chưa merge** vào Sprint3; khi merge rồi thì BE cũng đổi sang Sprint3: `git switch features/Implementation_Sprint3`.
+> Nút **"Chỗ tối ưu (AI)"** trên Map 2D nằm ở nhánh FE `features/Implementation_NaviAssistant` cho tới khi MR của nó vào Sprint3.
 
 Kết quả:
 
@@ -83,33 +83,16 @@ copy .env.example .env
 
 Để nguyên giá trị mặc định là chạy được. Mail, Google, Supabase chỉ cần khi thử đăng ký, đăng nhập Google hay ảnh xe: hỏi BE (Tấn Hưng) nếu cần.
 
-### 3.2 Sửa tạm cổng Parking và Vehicle
-
-Hiện tại trong Docker, **Parking** nghe nhầm cổng 8080 và **Vehicle** chỉ nghe `localhost`, nên Gateway gọi không tới (lỗi 502). Chờ BE sửa, mình dùng một file vá tạm **đặt ngoài repo** để khỏi lỡ commit.
-
-Tạo file `D:\SmartParking\be-ports.yml` với nội dung:
-
-```yaml
-services:
-  parking-service:
-    environment:
-      - ASPNETCORE_HTTP_PORTS=5002
-  vehicle-service:
-    environment:
-      - Kestrel__Endpoints__Http__Url=http://+:5003
-      - Kestrel__Endpoints__gRpc__Url=http://+:5103
-```
-
-### 3.3 Chạy
+### 3.2 Chạy
 
 ```powershell
 cd D:\SmartParking\smart-parking-backend
-docker compose -f docker-compose.yml -f ..\be-ports.yml up -d --build
+docker compose up -d --build
 ```
 
 Lần đầu build mất khoảng 5–10 phút. Các lần sau nhanh hơn.
 
-### 3.4 Kiểm tra
+### 3.3 Kiểm tra
 
 Đợi khoảng 30 giây cho SQL Server khởi động xong, rồi mở trình duyệt:
 
@@ -117,6 +100,7 @@ Lần đầu build mất khoảng 5–10 phút. Các lần sau nhanh hơn.
 |---|---|
 | http://localhost:8080/health | `{"status":"Healthy","service":"ApiGateway"}` |
 | http://localhost:8080/api/v1/slots/facility-info | JSON có `"name":"Bãi xe Nguyễn Huệ"` và `availableSlots` |
+| http://localhost:8080/api/v1/parking-lots | JSON có danh sách bãi (`items`) |
 
 Thấy `502 Bad Gateway` ở link thứ hai → xem mục 8.
 
@@ -190,13 +174,19 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 
 | Câu hỏi | Navi trả lời đúng là |
 |---|---|
-| Bãi Nguyễn Huệ còn chỗ không? | Số chỗ trống thật, từng tầng (lấy từ Parking service) |
-| Gửi ô tô ở bãi Nguyễn Huệ 3 tiếng bao nhiêu tiền? | Khoảng 50.000đ |
+| Tên của tôi là gì? | Họ tên, SĐT, email trong hồ sơ tài khoản |
+| Hệ thống có những bãi nào? | Mọi bãi admin đã tạo (trang quản lý bãi), kèm số chỗ trống và giá |
+| Bãi Nguyễn Huệ còn chỗ không, tầng nào còn nhiều chỗ nhất? | Số chỗ trống thật của bãi và từng tầng |
+| Gửi ô tô ở bãi Nguyễn Huệ 3 tiếng bao nhiêu tiền? | 45.000đ (30.000đ cho 90 phút đầu + 90 phút × 10.000đ/giờ, tính theo từng 15 phút) |
 | Tìm bãi gần chợ Bến Thành | Bãi xe Nguyễn Huệ, cách khoảng 0,6 km, có nút **Chỉ đường** |
 | Xe của tôi có những xe nào? | Xe bạn đã thêm ở trang http://localhost:5173/vehicles (admin mới tạo thì chưa có xe) |
 | Đặt chỗ / Xe tôi đang đỗ ở đâu / Số dư tài khoản | *"Xin lỗi bạn nhé, phần … mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này…"* |
 
-> **Navi chỉ dùng dữ liệu thật.** Hiện BE mới có API cho: hồ sơ, xe, chỗ trống của **Bãi xe Nguyễn Huệ**. Câu nào chưa có API thì Navi nói "chưa hỗ trợ": **đúng như thiết kế, không phải lỗi**. BE thêm API nào thì Navi biết thêm phần đó.
+> **Navi chỉ dùng dữ liệu thật.** Hiện BE có API cho: hồ sơ, xe, **bãi đỗ** (vị trí, giờ mở cửa, số chỗ, bảng giá; số chỗ từng tầng chỉ có ở bãi Nguyễn Huệ). Câu nào chưa có API (đặt chỗ, tìm xe đang đỗ, tài khoản…) thì Navi nói "chưa hỗ trợ": **đúng như thiết kế, không phải lỗi**. Admin tạo thêm bãi thì Navi biết ngay (chậm nhất 15 giây); bãi chưa có sơ đồ ô thì Navi nói "chưa rõ số chỗ trống".
+
+### Nút "Chỗ tối ưu (AI)" trên Map 2D
+
+Ở trang bãi (http://localhost:5173/lots/lot-central, chế độ 2D), bấm **Chỗ tối ưu (AI)**: hệ thống chọn ô **thường** đang trống tốt nhất (ưu tiên gần thang máy → tầng thấp → gần lối vào), chuyển sang tầng đó và Navi đi từ lối vào tới ô. Hết chỗ thì báo "Hiện không còn chỗ trống phù hợp".
 
 ---
 
@@ -216,7 +206,7 @@ docker compose stop
 
 Không cần làm gì với model Kaggle: không ai hỏi trong 30 phút thì nó tự tắt.
 
-Lần sau chạy lại: mở Docker Desktop, chạy lại lệnh ở 3.3, 4.2 (bỏ `--build` cho nhanh nếu không kéo code mới) và `npm run dev`.
+Lần sau chạy lại: mở Docker Desktop, chạy lại lệnh ở 3.2, 4.2 (bỏ `--build` cho nhanh nếu không kéo code mới) và `npm run dev`.
 
 ---
 
@@ -225,14 +215,14 @@ Lần sau chạy lại: mở Docker Desktop, chạy lại lệnh ở 3.3, 4.2 (b
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 |---|---|---|
 | `docker` báo *cannot connect to the Docker daemon* | Docker Desktop chưa mở / chưa chạy xong | Mở Docker Desktop, chờ *Engine running* |
-| `facility-info` trả **502** | Thiếu file vá cổng ở 3.2 | Chạy lại 3.3 đúng lệnh có `-f ..\be-ports.yml` |
+| `facility-info` / `parking-lots` trả **502** | Bản BE cũ chưa sửa cổng Parking / Vehicle trong Docker | `git pull` trong `smart-parking-backend`, chạy lại 3.2 |
 | `port is already allocated` (5001, 5002, 8080, 6379…) | Có thứ khác đang giữ cổng: vision của repo AI, BE chạy `dotnet run`, Redis cũ… | Tắt thứ đó. Xem ai giữ cổng: `netstat -ano \| findstr :5001` |
-| Chat báo *Navi chưa kết nối được tới máy chủ trợ lý* ngay lập tức | assistant (5006) hoặc Gateway (8080) chưa chạy | Kiểm tra lại 3.4 và 4.3 |
+| Chat báo *Navi chưa kết nối được tới máy chủ trợ lý* ngay lập tức | assistant (5006) hoặc Gateway (8080) chưa chạy | Kiểm tra lại 3.3 và 4.3 |
 | Navi trả lời *đang khởi động* mãi | Model Kaggle chưa bật xong | Chờ 5 phút. Quá 15 phút → xem link `/status` ở 4.3 và báo Lộc |
 | Navi trả lời có nhãn *chế độ dự phòng*, hoặc log có `401` | Sai `LLM_API_KEY` | Kiểm tra lại khoá trong `smart-parking-ai\.env` (không có dấu cách thừa), rồi chạy lại 4.2 |
 | Đã đăng nhập mà Navi vẫn coi là khách, không thấy xe | `JWT_SIGNING_KEY` khác `JWT_SECRET` của BE | Sửa theo 4.1, rồi chạy lại 4.2 |
-| Navi nói *"chưa rõ số chỗ trống"* | Parking service không chạy hoặc lỗi | `docker ps` xem `parking-service` có `Up` không; kiểm tra 3.4 |
-| Hỏi "xe của tôi" thì Navi báo *hệ thống đang gặp sự cố* | Vehicle service không nhận request | Kiểm tra file vá ở 3.2 |
+| Navi nói *"chưa rõ số chỗ trống"* | Parking service không chạy hoặc lỗi | `docker ps` xem `parking-service` có `Up` không; kiểm tra 3.3 |
+| Hỏi "xe của tôi" thì Navi báo *hệ thống đang gặp sự cố* | Vehicle service không nhận request | `docker ps` xem `vehicle-service` có `Up` không; `git pull` BE rồi chạy lại 3.2 |
 | Navi hỏi lại *"Bạn muốn đặt chỗ hay chỉ đường?"* | Thói quen của model; đặt chỗ chưa có API | Bình thường. Chọn chỉ đường |
 
 Xem log khi cần báo lỗi cho Khôi:
@@ -252,7 +242,7 @@ cd D:\SmartParking\smart-parking-ai;       git pull
 cd D:\SmartParking\smart-parking-frontend; git pull; npm install
 ```
 
-Sau đó chạy lại 3.3 và 4.2 **có `--build`** để Docker dựng lại bản mới.
+Sau đó chạy lại 3.2 và 4.2 **có `--build`** để Docker dựng lại bản mới.
 
 ---
 
