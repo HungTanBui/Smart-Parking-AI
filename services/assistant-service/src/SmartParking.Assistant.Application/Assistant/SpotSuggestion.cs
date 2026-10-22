@@ -107,16 +107,21 @@ public static partial class SpotSuggestion
         if (candidates is not [var best, ..])
             return new ServerAnswer(Join(chargingNote, $"{lot.Name} hiện không còn ô trống phù hợp với xe của bạn. Bạn thử bãi khác nhé."), null);
 
-        var reasons = new List<string> { "đang trống" };
+        // Warm wording (Khôi asked for a caring, flattering tone), but every reason states a fact of the slot
+        var reasons = new List<string> { "ô đang trống sẵn chờ bạn" };
         if (best.Type == LotSlotType.EvCharging)
-            reasons.Add(ev is not null ? $"có trụ sạc cho xe điện {ev.PlateNumber}" : "có trụ sạc xe điện");
-        if (best.IsNearElevator) reasons.Add("gần thang máy");
+            reasons.Add(ev is not null
+                ? $"có trụ sạc để xe điện {ev.PlateNumber} của bạn vừa gửi vừa sạc đầy pin"
+                : "có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin");
+        if (best.IsNearElevator) reasons.Add("sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))
-            reasons.Add("ở tầng thấp nhất còn chỗ");
+            reasons.Add("ở tầng thấp nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng lên dốc");
+        else if (reasons.Count == 1 && best.Number == candidates.Where(s => s.ZoneName == best.ZoneName).Min(s => s.Number))
+            reasons.Add($"nằm đầu dãy {best.ZoneName} nên rất dễ tìm");
 
         // Floor names already carry parentheses ("Tầng G (Tầng trệt)"), so no parentheses around the location.
-        var reply = $"Mình gợi ý ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}: {string.Join(", ", reasons)}. " +
-                    "Mình đánh dấu ô này trên sơ đồ bãi cho bạn nhé.";
+        var reply = $"Mình đã chọn cho bạn ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}: {string.Join("; ", reasons)}. " +
+                    "Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!";
         if (vehicles.Count == 0 && !wantsCharging)
             reply += signedIn
                 ? " Bạn thêm xe ở trang Xe của tôi thì lần sau mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện)."

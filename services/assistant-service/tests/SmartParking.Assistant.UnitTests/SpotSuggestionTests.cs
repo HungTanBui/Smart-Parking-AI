@@ -38,8 +38,9 @@ public class SpotSuggestionTests
         Assert.Equal("G-D10", answer.Action?.SlotCode);
         Assert.Equal(("select_slot", "bai-xe-nguyen-hue", 0), (answer.Action!.Type, answer.Action.LotCode, answer.Action.FloorNumber));
         Assert.Contains("**G-D10** ở Khu D, Tầng G – Bãi xe nhiều tầng A", answer.Reply);
-        Assert.Contains("gần thang máy", answer.Reply);
-        Assert.Contains("tầng thấp nhất còn chỗ", answer.Reply);
+        Assert.Contains("sát thang máy nên bạn đi lại nhẹ nhàng", answer.Reply);
+        Assert.Contains("tầng thấp nhất còn chỗ nên vào ra nhanh", answer.Reply);
+        Assert.EndsWith("chúc bạn đỗ xe thật thuận lợi nhé!", answer.Reply);
     }
 
     [Fact]
@@ -53,7 +54,7 @@ public class SpotSuggestionTests
 
         // Assert
         Assert.Equal("2-E03", answer.Action?.SlotCode);
-        Assert.Contains("có trụ sạc cho xe điện 30A-999.99", answer.Reply);
+        Assert.Contains("có trụ sạc để xe điện 30A-999.99 của bạn vừa gửi vừa sạc đầy pin", answer.Reply);
     }
 
     [Fact]
@@ -85,6 +86,7 @@ public class SpotSuggestionTests
 
         // Assert
         Assert.Equal("G-B05", guest.Action?.SlotCode);
+        Assert.Contains("nằm đầu dãy Khu B nên rất dễ tìm", guest.Reply);   // a fact of the slot, not a made-up perk
         Assert.Contains("Bạn đăng nhập thì mình chọn theo xe", guest.Reply);
         Assert.Contains("Bạn thêm xe ở trang Xe của tôi", noVehicle.Reply);
     }
@@ -132,7 +134,7 @@ public class SpotSuggestionTests
         // Assert
         Assert.Equal("1-E03", answer.Action?.SlotCode);
         Assert.StartsWith("Bãi xe nhiều tầng A có 1 ô sạc xe điện, còn 1 ô trống.", answer.Reply);
-        Assert.Contains("có trụ sạc xe điện", answer.Reply);
+        Assert.Contains("có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin", answer.Reply);
     }
 
     [Fact]
