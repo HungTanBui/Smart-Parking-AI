@@ -101,8 +101,9 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            string? reply = null;
-            var replyIsSynthetic = false;
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
+            string? reply = profileAnswer;
+            var replyIsSynthetic = profileAnswer is not null;
             var turnStart = working.Count - 1;
             var directionsChecked = false;
 

@@ -8,7 +8,19 @@ internal static class TravelModes
 {
     public static readonly string[] Allowed = ["driving", "two_wheeler", "transit", "walking"];
 
-    public static string Normalize(string? value) => Allowed.Contains(value) ? value! : "driving";
+    /// <summary>
+    /// travel_mode from the tool call, else from the user's words: the model (trained on car trips only) and DirectionsGuard
+    /// leave it out, so "đi xe máy tới…" was answered for a car.
+    /// </summary>
+    public static string Resolve(string? argument, string? userMessage)
+    {
+        if (Allowed.Contains(argument)) return argument!;
+        var folded = TextSearch.Fold(userMessage);
+        return folded.Contains("xe may") ? "two_wheeler"
+            : folded.Contains("di bo") ? "walking"
+            : folded.Contains("xe buyt") || folded.Contains("metro") ? "transit"
+            : "driving";
+    }
 
     public static TravelMode ToDirections(string mode) => mode switch
     {
@@ -54,7 +66,7 @@ public sealed class GetDirectionsTool(
         if (lot is null)
             return ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.");
 
-        var mode = TravelModes.Normalize(args.GetString("travel_mode"));
+        var mode = TravelModes.Resolve(args.GetString("travel_mode"), context.UserMessage);
         var navigate = AssistantAction.Navigate(lot);
         var map = TravelModes.RouteMap(lot, context.Location, mode, maps.Value.EmbedApiKey);
 
@@ -89,10 +101,10 @@ public sealed class GetDirectionsTool(
         {
             destination = new { lot_id = lot.Id, lot.Name, lot.Address, AvailableSpots = lot.SpotsUnknown ? (int?)null : lot.AvailableSpots, lot.IsFull },
             travel_mode = mode,
-            source = "Google Maps (qua SerpApi), tính theo giao thông hiện tại",
+            source = result.Source,
             best_route = new
             {
-                via = best.Via,
+                via = best.Via is "" ? null : best.Via,   // the Backend ETA names no road; "đi qua <empty>" read badly
                 duration = TravelFormat.Duration(best.DurationSeconds),
                 distance = TravelFormat.Distance(best.DistanceMeters),
                 typical_duration_range = best.TypicalDurationRange,
@@ -111,7 +123,8 @@ public sealed class GetDirectionsTool(
                 travel_mode = m.TravelMode,
                 duration = TravelFormat.Duration(m.DurationSeconds)
             }).ToList(),
-            ui = "Màn hình đã hiện bản đồ tuyến đường và nút chỉ đường. Nếu người dùng muốn đi ngay, họ có thể nói 'dẫn đường'."
+            // Worded as the reply itself: model v6 sometimes copies this line verbatim.
+            ui = "Bản đồ tuyến đường đã hiện trên màn hình. Nếu muốn đi ngay, bạn nói 'dẫn đường' nhé."
         }, [map, navigate]);
     }
 }
@@ -143,7 +156,7 @@ public sealed class StartNavigationTool(IParkingBackendClient backend, IOptions<
         if (lot is null)
             return ToolResult.Error("LOT_NOT_FOUND", $"Không có bãi đỗ #{lotId}.");
 
-        var mode = TravelModes.Normalize(args.GetString("travel_mode"));
+        var mode = TravelModes.Resolve(args.GetString("travel_mode"), context.UserMessage);
         return ToolResult.Ok(new
         {
             opening_google_maps = true,
