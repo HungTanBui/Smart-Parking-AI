@@ -108,28 +108,39 @@ public static partial class SpotSuggestion
             return new ServerAnswer(Join(chargingNote, $"{lot.Name} hiện không còn ô trống phù hợp với xe của bạn. Bạn thử bãi khác nhé."), null);
 
         // Warm wording (Khôi asked for a caring, flattering tone), but every reason states a fact of the slot
-        var reasons = new List<string> { "ô đang trống sẵn chờ bạn" };
+        var reasons = new List<string> { "Ô đang trống sẵn chờ bạn" };
         if (best.Type == LotSlotType.EvCharging)
             reasons.Add(ev is not null
-                ? $"có trụ sạc để xe điện {ev.PlateNumber} của bạn vừa gửi vừa sạc đầy pin"
-                : "có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin");
-        if (best.IsNearElevator) reasons.Add("sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
+                ? $"Có trụ sạc để xe điện {ev.PlateNumber} của bạn vừa gửi vừa sạc đầy pin"
+                : "Có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin");
+        if (best.IsNearElevator) reasons.Add("Sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))
-            reasons.Add("ở tầng thấp nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng lên dốc");
+            reasons.Add("Ở tầng thấp nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng lên dốc");
         else if (reasons.Count == 1 && best.Number == candidates.Where(s => s.ZoneName == best.ZoneName).Min(s => s.Number))
-            reasons.Add($"nằm đầu dãy {best.ZoneName} nên rất dễ tìm");
+            reasons.Add($"Nằm đầu dãy {best.ZoneName} nên rất dễ tìm");
 
+        // Separate blocks (Khôi, 22/10: one long paragraph was hard to read); the chat renders lines, "-" lists and **bold**.
         // Floor names already carry parentheses ("Tầng G (Tầng trệt)"), so no parentheses around the location.
-        var reply = $"Mình đã chọn cho bạn ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}: {string.Join("; ", reasons)}. " +
-                    // the short tariff only; the monthly pass and surge cap are for a price question
-                    (lot.PriceNote is { } price and not "chưa có bảng giá" ? $"Giá gửi xe: {price.Split("; vé tháng")[0]}. " : "") +
-                    "Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!";
+        var lines = new List<string>
+        {
+            $"Mình đã chọn cho bạn ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}.",
+            "**Vì sao chọn ô này:**",
+        };
+        lines.AddRange(reasons.Select(r => $"- {r}"));
+        // the short tariff only; the monthly pass and surge cap are for a price question
+        if (lot.PriceNote is { } price and not "chưa có bảng giá")
+        {
+            lines.Add("**Giá gửi xe:**");
+            lines.AddRange(price.Split("; vé tháng")[0].Split("; ").Select(p => $"- {char.ToUpper(p[0])}{p[1..]}"));
+        }
+        lines.Add("Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!");
         if (vehicles.Count == 0 && !wantsCharging)
-            reply += signedIn
-                ? " Bạn thêm xe ở trang Xe của tôi thì lần sau mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện)."
-                : " Bạn đăng nhập thì mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện).";
+            lines.Add(signedIn
+                ? "Bạn thêm xe ở trang Xe của tôi thì lần sau mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện)."
+                : "Bạn đăng nhập thì mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện).");
+        var reply = string.Join("\n", lines);
         return new ServerAnswer(Join(chargingNote is null ? chargingYes : chargingNote + " Mình gợi ý ô thường thay thế.", reply), AssistantAction.SelectSlot(lot, best));
     }
 
-    private static string Join(string? first, string second) => first is null ? second : $"{first} {second}";
+    private static string Join(string? first, string second) => first is null ? second : $"{first}\n{second}";
 }
