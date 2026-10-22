@@ -59,7 +59,7 @@ public sealed class LlmResponse
     public IReadOnlyList<LlmToolCall> ToolCalls => Message.ToolCalls;
 }
 
-public enum LlmErrorKind { NotConfigured, RateLimited, Timeout, Unavailable, BadRequest, ModelUnavailable, InvalidResponse }
+public enum LlmErrorKind { NotConfigured, RateLimited, Timeout, Unavailable, BadRequest, ModelUnavailable, InvalidResponse, Starting }
 
 public sealed class LlmException(LlmErrorKind kind, string message, int? statusCode = null, Exception? inner = null)
     : Exception(message, inner)

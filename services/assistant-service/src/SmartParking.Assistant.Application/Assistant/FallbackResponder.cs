@@ -15,9 +15,12 @@ public sealed class FallbackResponder(IParkingBackendClient backend, IOptions<As
     private const int MaxLots = 3;
     private readonly AssistantOptions _options = options.Value;
 
-    public async Task<(string Reply, IReadOnlyList<AssistantAction> Actions)> BuildAsync(GeoPoint? location, AssistantChannel channel, CancellationToken ct)
+    public async Task<(string Reply, IReadOnlyList<AssistantAction> Actions)> BuildAsync(GeoPoint? location, AssistantChannel channel, CancellationToken ct,
+        LlmErrorKind? reason = null)
     {
-        var sb = new StringBuilder("Trợ lý AI đang tạm thời gián đoạn. ");
+        var sb = new StringBuilder(reason == LlmErrorKind.Starting
+            ? "Trợ lý AI đang khởi động (khoảng 5–10 phút), bạn bấm Thử lại sau ít phút nhé. "
+            : "Trợ lý AI đang tạm thời gián đoạn. ");
         var actions = new List<AssistantAction>();
 
         if (location is not null)

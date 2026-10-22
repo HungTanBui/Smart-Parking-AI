@@ -203,7 +203,7 @@ public sealed class AssistantOrchestrator
                 _logger.LogWarning(ex, "No LLM provider available ({Kind}) → fallback mode. Conversation {ConversationId}",
                     ex.Kind, conversation.Id);
 
-                var (fallbackReply, fallbackActions) = await _fallback.BuildAsync(input.Location, input.Channel, ct);
+                var (fallbackReply, fallbackActions) = await _fallback.BuildAsync(input.Location, input.Channel, ct, ex.Kind);
                 result.Reply = fallbackReply;
                 result.Degraded = true;
                 result.DegradedReason = ex.Kind.ToString();

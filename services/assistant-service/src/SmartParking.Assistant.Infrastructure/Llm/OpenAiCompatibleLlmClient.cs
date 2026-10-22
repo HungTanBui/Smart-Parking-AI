@@ -224,6 +224,11 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient, ILlmHealthCheck
             throw new LlmException(LlmErrorKind.InvalidResponse, "Could not parse the self-hosted LLM response.", inner: ex);
         }
 
+        // The cloud Worker (deploy/llm-cloud) answers "the model is starting" as a fake completion while the GPU boots; it is not
+        // a model reply, so it must not be shown or kept in history as one
+        if (root["id"]?.GetValue<string>() is { } completionId && completionId.StartsWith("chatcmpl-wake-", StringComparison.Ordinal))
+            throw new LlmException(LlmErrorKind.Starting, "The cloud model is still starting.");
+
         if ((root["choices"] as JsonArray)?.FirstOrDefault() is not JsonObject choice || choice["message"] is not JsonObject message)
             throw new LlmException(LlmErrorKind.InvalidResponse, "The response has no choices[0].message.");
 
