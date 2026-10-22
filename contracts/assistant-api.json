@@ -237,7 +237,8 @@
         "properties": {
           "type": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "navigate | start_navigation | route_map | contact_support | select_slot (frontend selects the slot on the lot's 2D/3D map)"
           },
           "label": {
             "type": "string",
@@ -255,6 +256,22 @@
           "detail": {
             "type": "string",
             "nullable": true
+          },
+          "lotCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "select_slot: Backend code of the lot (e.g. bai-xe-nguyen-hue, lot-outdoor)."
+          },
+          "slotCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "select_slot: code of the slot Navi picked (e.g. G-D10, A02)."
+          },
+          "floorNumber": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "description": "select_slot: floor number of the slot (0 = ground)."
           }
         },
         "additionalProperties": false

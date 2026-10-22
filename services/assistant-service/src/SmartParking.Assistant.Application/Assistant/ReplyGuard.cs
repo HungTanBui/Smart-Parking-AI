@@ -32,6 +32,21 @@ public static partial class ReplyGuard
             ? string.Join(" ", roundResults.Select(r => r.ErrorMessage).Distinct())
             : null;
 
+    private static readonly Dictionary<string, string> TravelModeWords = new()
+    {
+        ["two_wheeler"] = "xe máy", ["walking"] = "bộ", ["transit"] = "xe buýt"
+    };
+
+    [GeneratedRegex(@"\bĐi ô tô\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ByCar();
+
+    /// <summary>
+    /// get_directions ran for another travel mode but the reply says "Đi ô tô…": model v6 learned that sentence from car trips only
+    /// (live test 21/10/2026, a motorbike question). The figures are right, only the wording is fixed.
+    /// </summary>
+    public static string WithTravelMode(string reply, string travelMode) =>
+        TravelModeWords.TryGetValue(travelMode, out var word) ? ByCar().Replace(reply, m => m.Value[..3] + word) : reply;
+
     [GeneratedRegex(@"(?:còn|đã hết|hết)\s+(?:\*\*)?(?:\d+(?:/\d+)?(?:\*\*)?\s+)?chỗ(?:\s+trống)?|còn trống(?!\s+\d)", RegexOptions.IgnoreCase)]
     private static partial Regex SpotClaim();
 

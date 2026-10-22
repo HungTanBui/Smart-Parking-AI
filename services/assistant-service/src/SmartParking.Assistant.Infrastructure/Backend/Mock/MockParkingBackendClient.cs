@@ -116,6 +116,10 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<PolicyInfo>>(_policies);
 
+    // The mock lots have counts only, no slot layout to point at.
+    public Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct) =>
+        throw new BackendFeatureUnavailableException("gợi ý ô đỗ cụ thể");
+
     public Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
     {
         lock (_sync)

@@ -1,0 +1,186 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using SmartParking.Assistant.Application.Abstractions.Backend;
+using SmartParking.Assistant.Application.Assistant;
+using SmartParking.Assistant.Domain.Enums;
+
+namespace SmartParking.Assistant.UnitTests;
+
+/// <summary>"Chỗ tối ưu (AI)": the server picks a real free slot for the user's vehicle.</summary>
+public class SpotSuggestionTests
+{
+    private static readonly ParkingLotInfo LotA = new(100_000, "bai-xe-nguyen-hue", "Bãi xe nhiều tầng A", "332 Tô Hiến Thành", 10.77, 106.66,
+        401, 74, 30000, 50000, "24/7", true, false, true, true) { VehicleTypes = [VehicleCategories.Car] };
+
+    private static readonly VehicleInfo PetrolCar = new("51K-123.45", VehicleCategories.Car, "Toyota", "Vios", "Trắng", false);
+    private static readonly VehicleInfo ElectricCar = new("30A-999.99", VehicleCategories.Car, "VinFast", "VF8", "Xanh", true);
+    private static readonly VehicleInfo Motorbike = new("59X-000.00", VehicleCategories.Motorbike, "Honda", "Vision", "Đen", false);
+
+    private static LotSlot Slot(string code, int floor, LotSlotType type = LotSlotType.Standard, bool free = true, bool nearElevator = false) =>
+        new(code, floor, floor == 0 ? "Tầng G" : $"Tầng {floor}", $"Khu {code[2]}", int.Parse(code[3..]), type, free, nearElevator);
+
+    [Fact]
+    public void A_free_standard_slot_near_the_elevator_on_the_lowest_floor_is_picked()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots =
+        [
+            Slot("1-A01", 1, nearElevator: true),
+            Slot("G-B05", 0),
+            Slot("G-D10", 0, nearElevator: true),
+            Slot("G-D02", 0, free: false, nearElevator: true),
+            Slot("G-A01", 0, LotSlotType.Vip, nearElevator: true)
+        ];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal("G-D10", answer.Action?.SlotCode);
+        Assert.Equal(("select_slot", "bai-xe-nguyen-hue", 0), (answer.Action!.Type, answer.Action.LotCode, answer.Action.FloorNumber));
+        Assert.Contains("**G-D10** ở Khu D, Tầng G – Bãi xe nhiều tầng A", answer.Reply);
+        Assert.Contains("gần thang máy", answer.Reply);
+        Assert.Contains("tầng thấp nhất còn chỗ", answer.Reply);
+    }
+
+    [Fact]
+    public void An_electric_car_gets_a_charging_slot_first()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots = [Slot("G-D10", 0, nearElevator: true), Slot("2-E03", 2, LotSlotType.EvCharging)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots);
+
+        // Assert
+        Assert.Equal("2-E03", answer.Action?.SlotCode);
+        Assert.Contains("có trụ sạc cho xe điện 30A-999.99", answer.Reply);
+    }
+
+    [Fact]
+    public void Charging_slots_stay_for_electric_cars_and_vip_accessible_and_monthly_slots_for_their_users()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots =
+        [
+            Slot("G-A01", 0, LotSlotType.EvCharging, nearElevator: true),
+            Slot("G-A02", 0, LotSlotType.Vip, nearElevator: true),
+            Slot("G-A03", 0, LotSlotType.Accessible, nearElevator: true),
+            Slot("G-A04", 0, LotSlotType.MonthlyPass, nearElevator: true),
+            Slot("3-R20", 3)
+        ];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal("3-R20", answer.Action?.SlotCode);
+    }
+
+    [Fact]
+    public void A_guest_gets_a_standard_slot_and_is_told_signing_in_picks_by_vehicle()
+    {
+        // Act
+        var guest = SpotSuggestion.Choose(LotA, [], [Slot("G-B05", 0)], signedIn: false);
+        var noVehicle = SpotSuggestion.Choose(LotA, [], [Slot("G-B05", 0)], signedIn: true);
+
+        // Assert
+        Assert.Equal("G-B05", guest.Action?.SlotCode);
+        Assert.Contains("Bạn đăng nhập thì mình chọn theo xe", guest.Reply);
+        Assert.Contains("Bạn thêm xe ở trang Xe của tôi", noVehicle.Reply);
+    }
+
+    [Fact]
+    public void A_full_lot_suggests_nothing()
+    {
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], [Slot("G-D10", 0, free: false), Slot("G-A01", 0, LotSlotType.Vip)]);
+
+        // Assert
+        Assert.Null(answer.Action);
+        Assert.Contains("không còn ô trống phù hợp", answer.Reply);
+    }
+
+    [Fact]
+    public void A_lot_without_a_slot_layout_says_so()
+    {
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], []);
+
+        // Assert
+        Assert.Null(answer.Action);
+        Assert.Contains("chưa có sơ đồ ô", answer.Reply);
+    }
+
+    [Fact]
+    public void A_vehicle_the_lot_does_not_take_gets_no_slot()
+    {
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [Motorbike], [Slot("G-D10", 0)]);
+
+        // Assert
+        Assert.Null(answer.Action);
+        Assert.Equal("Bãi xe nhiều tầng A chỉ nhận ô tô 4–7 chỗ, chưa nhận xe máy như xe của bạn.", answer.Reply);
+    }
+
+    [Theory]
+    [InlineData("bãi nào gần đây còn chỗ?")]
+    [InlineData("gợi ý bãi đỗ gần chợ Bến Thành")]
+    [InlineData("tên của tôi là gì?")]
+    public async Task Other_questions_are_left_to_the_model(string message)
+    {
+        // Arrange: a backend that would fail the test if the question were taken
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync(message, context, null!, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.Null(answer);
+    }
+}
+
+public class FloorQuestionTests
+{
+    private static readonly ParkingLotInfo ThaoDien = new(100_001, "bai-xe-thao-dien", "Bãi xe Thảo Điền", "12 Quốc Hương", 10.80, 106.73,
+        32, 32, 20000, 0, "06:00–22:00", true, false, false, false)
+    {
+        Floors = [new FloorAvailability("Tầng trệt", 12, 12), new FloorAvailability("Tầng 1", 20, 20)]
+    };
+
+    private static readonly ParkingLotInfo NoFloors = ThaoDien with { Id = 100_002, Code = "bai-b", Name = "Bãi xe ngoài trời B", Floors = [] };
+
+    [Theory]
+    [InlineData("Bãi Thảo Điền tầng nào còn nhiều chỗ nhất?")]
+    [InlineData("bãi xe thảo điền tầng mấy còn chỗ")]
+    public void The_floor_with_the_most_free_spots_is_named_with_every_floor(string message)
+    {
+        // Act
+        var answer = FloorQuestion.Answer(message, [ThaoDien, NoFloors]);
+
+        // Assert
+        Assert.Equal("Ở Bãi xe Thảo Điền, **Tầng 1** còn nhiều chỗ trống nhất: 20/20 chỗ. Các tầng: Tầng trệt 12/12, Tầng 1 20/20.", answer);
+    }
+
+    [Fact]
+    public void A_full_lot_says_every_floor_is_full()
+    {
+        // Arrange
+        var full = ThaoDien with { Floors = [new FloorAvailability("Tầng trệt", 0, 12), new FloorAvailability("Tầng 1", 0, 20)] };
+
+        // Act
+        var answer = FloorQuestion.Answer("bãi Thảo Điền tầng nào còn chỗ", [full]);
+
+        // Assert
+        Assert.Equal("Bãi xe Thảo Điền hiện đã hết chỗ ở tất cả các tầng (Tầng trệt 0/12, Tầng 1 0/20).", answer);
+    }
+
+    [Theory]
+    [InlineData("bãi nào còn nhiều chỗ nhất?")]                    // no floor question
+    [InlineData("tầng nào còn nhiều chỗ nhất?")]                   // no lot named
+    [InlineData("bãi xe ngoài trời B tầng nào còn chỗ?")]          // lot without per-floor counts
+    public void Other_questions_are_left_to_the_model(string message) =>
+        Assert.Null(FloorQuestion.Answer(message, [ThaoDien, NoFloors]));
+}

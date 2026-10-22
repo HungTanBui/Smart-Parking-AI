@@ -202,7 +202,9 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
                 && !lots.Any(IsPlacesOwnLot))
                 return await NearLandmarkAsync(place, args, ct);
 
-            var matched = lots.Where(l => TextSearch.ContainsTerm(TextSearch.Abbreviate(TextSearch.Fold($"{l.Name} {l.Address} {l.Area}")), folded)).ToList();
+            // A one- or two-letter keyword ("A" for "Bãi xe nhiều tầng A") is a substring of nearly every lot: whole word only
+            var matched = lots.Where(l => TextSearch.ContainsTerm(TextSearch.Abbreviate(TextSearch.Fold($"{l.Name} {l.Address} {l.Area}")), folded,
+                wholeWord: folded.Length < 3)).ToList();
             if (matched.Count == 0)   // "bãi ô tô 24/24" → "Bãi giữ xe ô tô 24/24": match by distinctive words
                 matched = lots.Where(l => LotNameMatcher.MatchesKeyword(l, keyword)).ToList();
             if (matched.Count == 0 && place is not null)   // a district/city-named landmark no lot area mentions

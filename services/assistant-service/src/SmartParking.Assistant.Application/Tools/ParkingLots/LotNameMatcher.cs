@@ -51,12 +51,13 @@ public static partial class LotNameMatcher
         var said = Tokens(message).ToHashSet();
         if (said.Count == 0) return [];
 
+        var folded = TextSearch.Fold(message);
         var scored = lots
             .Select(lot =>
             {
                 var name = Distinctive(lot.Name);
                 var hit = name.Where(said.Contains).ToList();
-                var accepted = hit.Count >= 2 || (hit.Count == 1 && IsDistinctiveAlone(hit[0], name.Count));
+                var accepted = hit.Count >= 2 || (hit.Count == 1 && (IsDistinctiveAlone(hit[0], name.Count) || NamesLotLetter(folded, name)));
                 return (lot, hits: accepted ? hit.Count : 0, coverage: name.Count == 0 ? 0 : (double)hit.Count / name.Count);
             })
             .Where(x => x.hits > 0)
@@ -66,6 +67,14 @@ public static partial class LotNameMatcher
         var best = scored.Max(x => (x.hits, x.coverage));
         return scored.Where(x => (x.hits, x.coverage) == best).Select(x => x.lot).ToList();
     }
+
+    /// <summary>
+    /// Lots named by a letter ("Bãi xe nhiều tầng A", "Bãi xe ngoài trời B") are called "bãi A", "bãi xe B": a one-letter word is too
+    /// short to count alone, so it counts only right after "bãi (xe)" and only as the last word of the name.
+    /// </summary>
+    private static bool NamesLotLetter(string foldedMessage, IReadOnlyList<string> name) =>
+        name is [.., { Length: 1 } letter] && char.IsLetter(letter[0])
+        && Regex.IsMatch(foldedMessage, $@"\bbai (?:xe )?{letter}\b");
 
     // Numbers spelled in words count like bare numbers: "hai tiếng" doesn't name "Bãi Giữ Xe Hai Lục" (eval 11/10/2026, r083).
     private static readonly HashSet<string> NumberWords = ["mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin", "muoi"];

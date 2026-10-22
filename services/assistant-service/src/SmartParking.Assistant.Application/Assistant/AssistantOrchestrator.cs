@@ -101,9 +101,12 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
-            string? reply = profileAnswer;
-            var replyIsSynthetic = profileAnswer is not null;
+            var serverAnswer = ProfileQuestion.Answer(input.Message, context) is { } profileAnswer
+                ? new ServerAnswer(profileAnswer)
+                : await ServerAnswerAsync(input.Message, context, ct);
+            string? reply = serverAnswer?.Reply;
+            var replyIsSynthetic = serverAnswer is not null;
+            if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
             var directionsChecked = false;
 
@@ -181,6 +184,13 @@ public sealed class AssistantOrchestrator
                     (reply, working[^1]) = (withoutClaims, LlmMessage.Assistant(withoutClaims));   // history keeps what the user saw
                 }
 
+                if (!replyIsSynthetic
+                    && working.Skip(turnStart).LastOrDefault(m => m.ToolName == "get_directions")?.ToolResult?["data"]?["travel_mode"]?.GetValue<string>() is { } mode
+                    && ReplyGuard.WithTravelMode(reply, mode) is var withMode && withMode != reply)
+                {
+                    (reply, working[^1]) = (withMode, LlmMessage.Assistant(withMode));
+                }
+
                 if (!replyIsSynthetic && ReplyGuard.LeaksInternals(reply))
                 {
                     _logger.LogWarning("Reply leaked internal details, replaced. Conversation {ConversationId}: {Reply}", conversation.Id, reply);
@@ -224,6 +234,22 @@ public sealed class AssistantOrchestrator
         {
             conversation.Gate.Release();
         }
+    }
+
+    /// <summary>Questions the server answers from Backend data (spot suggestion, floors of a lot); a Backend failure leaves them to the model.</summary>
+    private async Task<ServerAnswer?> ServerAnswerAsync(string message, ToolContext context, CancellationToken ct)
+    {
+        try
+        {
+            if (await SpotSuggestion.AnswerAsync(message, context, _backend, _logger, ct) is { } spot) return spot;
+            if (FloorQuestion.IsAsked(message) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } floors)
+                return new ServerAnswer(floors);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Could not answer from Backend data; leaving the question to the model");
+        }
+        return null;
     }
 
     /// <summary>Replaces the call in the model's message with the repaired one – history matches the tool result that actually ran.</summary>

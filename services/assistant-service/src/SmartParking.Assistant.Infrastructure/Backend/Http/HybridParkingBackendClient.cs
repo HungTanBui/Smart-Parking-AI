@@ -188,6 +188,26 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     private sealed record BackendFacility(int AvailableSlots, List<BackendFloor>? Floors);
     private sealed record BackendFloor(string Name, int TotalSlots, int AvailableSlots);
 
+    /// <summary>Live slots (GET /api/v1/slots?lotId=) joined with the lot's floors for the floor number and name. Not cached: a spot suggestion must be current.</summary>
+    public async Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct)
+    {
+        await LotsAsync(ct);   // assigns the numeric ids
+        if (_ids.GuidOf(lotId) is not { } guid) return [];
+
+        var floorsTask = GetAsync<ApiEnvelope<List<BackendFloorRef>>>($"api/v1/parking-lots/{guid}/floors", null, ct);
+        var slotsTask = GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={guid}", null, ct);
+        var floors = ((await floorsTask)?.Data ?? []).ToDictionary(f => f.Id);
+        return ((await slotsTask)?.Data ?? [])
+            .Where(s => floors.ContainsKey(s.FloorId))
+            .Select(s => new LotSlot(s.SlotCode, floors[s.FloorId].FloorNumber, floors[s.FloorId].Name, s.ZoneName, s.SlotNumber,
+                (LotSlotType)s.SlotType, s.Status == SlotAvailable, s.IsNearElevator))
+            .ToList();
+    }
+
+    private const int SlotAvailable = 0;   // Backend SlotStatus.Available
+    private sealed record BackendFloorRef(Guid Id, int FloorNumber, string Name);
+    private sealed record BackendSlot(string SlotCode, Guid FloorId, string ZoneName, int SlotNumber, int Status, int SlotType, bool IsNearElevator);
+
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");
     public Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("tìm xe đang gửi");

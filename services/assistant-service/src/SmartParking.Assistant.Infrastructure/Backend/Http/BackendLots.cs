@@ -58,7 +58,8 @@ internal static class BackendLotMapper
         {
             SpotsUnknown = lot.Slots is not { Total: > 0 },   // a lot created without its slot layout yet has nothing to count
             PriceNote = pricing is null ? "chưa có bảng giá" : PriceNote(pricing),
-            OvernightNote = pricing is null ? null : OvernightNote(pricing),
+            // No tariff: say so, or the lot view reads HourlyRate 0 as "free overnight" (live test 22/10/2026, lot B)
+            OvernightNote = pricing is null ? "chưa có bảng giá" : OvernightNote(pricing),
             Rules = isNguyenHue ? NguyenHueLot.HouseRules : lot.Description,
             VehicleTypes = (lot.SupportedVehicleTypes ?? []).Select(VehicleCategories.FromVehicleType).Distinct().DefaultIfEmpty(VehicleCategories.Car).ToList(),
             Area = Area(lot.Address),
