@@ -103,7 +103,7 @@ public sealed class AssistantOrchestrator
 
             var serverAnswer = ProfileQuestion.Answer(input.Message, context) is { } profileAnswer
                 ? new ServerAnswer(profileAnswer)
-                : await ServerAnswerAsync(input.Message, context, ct);
+                : await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
@@ -237,11 +237,11 @@ public sealed class AssistantOrchestrator
     }
 
     /// <summary>Questions the server answers from Backend data (spot suggestion, floors of a lot); a Backend failure leaves them to the model.</summary>
-    private async Task<ServerAnswer?> ServerAnswerAsync(string message, ToolContext context, CancellationToken ct)
+    private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
     {
         try
         {
-            if (await SpotSuggestion.AnswerAsync(message, context, _backend, _logger, ct) is { } spot) return spot;
+            if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
             if (FloorQuestion.IsAsked(message) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } floors)
                 return new ServerAnswer(floors);
         }

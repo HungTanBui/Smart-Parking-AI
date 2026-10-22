@@ -135,10 +135,12 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
 
             var tariffsTask = Task.WhenAll(backendLots.Select(l => PricingAsync(l.Id, ct)));
             var floorsTask = Task.WhenAll(backendLots.Select(l => FloorsAsync(l, ct)));
+            var chargingTask = Task.WhenAll(backendLots.Select(l => ChargingSlotsAsync(l, ct)));
             var tariffs = await tariffsTask;
             var floors = await floorsTask;
+            var charging = await chargingTask;
             var now = DateTimeOffset.UtcNow;
-            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now)).ToList();
+            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now, charging[i])).ToList();
             var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
                 .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
 
@@ -182,6 +184,26 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         {
             logger.LogWarning(ex, "Could not fetch the floors of {Lot} from the Backend; showing it without them", lot.Code);
             return [];
+        }
+    }
+
+    /// <summary>
+    /// EV charging slots of a lot (total, free) from its slot layout: the amenity list can miss them (Lot2 seed: lot B has 10 charging
+    /// slots and no "EvCharging"), and the free count answers "còn ô sạc không". Null when unknown; a failure leaves it out.
+    /// </summary>
+    private async Task<(int Total, int Free)?> ChargingSlotsAsync(BackendLot lot, CancellationToken ct)
+    {
+        if (lot.Slots is not { Total: > 0 }) return null;
+        try
+        {
+            var slots = (await GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={lot.Id}", null, ct))?.Data ?? [];
+            var charging = slots.Where(s => (LotSlotType)s.SlotType == LotSlotType.EvCharging).ToList();
+            return (charging.Count, charging.Count(s => s.Status == SlotAvailable));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not fetch the slots of {Lot} from the Backend; EV charging from its amenities only", lot.Code);
+            return null;
         }
     }
 

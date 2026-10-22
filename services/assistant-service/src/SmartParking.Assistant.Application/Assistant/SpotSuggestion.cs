@@ -18,11 +18,23 @@ public static partial class SpotSuggestion
                     @"nen do (?:o )?(?:cho|o) nao|(?:cho|o) (?:do )?(?:nao )?tot nhat)\b")]
     private static partial Regex Asked();
 
-    /// <summary>The reply, or null when the message does not ask for a slot or does not name exactly one lot (the model handles it then).</summary>
-    public static async Task<ServerAnswer?> AnswerAsync(string message, ToolContext context, IParkingBackendClient backend, ILogger logger, CancellationToken ct)
+    // A charging slot: "tru sac", "o sac", "cho co sac", "sac xe dien", "sac ev" (live test 22/10/2026: "có trụ sạc ev" after a suggestion)
+    [GeneratedRegex(@"\b(?:tru sac|o sac|cho (?:co )?sac|co sac|sac (?:xe dien|ev|dien))\b")]
+    private static partial Regex AskedCharging();
+
+    /// <summary>
+    /// The reply, or null when the message does not ask for a slot or the lot is unclear (the model handles it then). A follow-up that names
+    /// no lot ("có trụ sạc ev không?") uses the lot of <paramref name="previousReply"/> when that reply names exactly one.
+    /// </summary>
+    public static async Task<ServerAnswer?> AnswerAsync(string message, string? previousReply, ToolContext context, IParkingBackendClient backend,
+        ILogger logger, CancellationToken ct)
     {
-        if (!Asked().IsMatch(TextSearch.Fold(message))) return null;
-        if (LotNameMatcher.FindMentioned(message, await backend.GetParkingLotsAsync(ct)) is not [var lot]) return null;
+        var folded = TextSearch.Fold(message);
+        var wantsCharging = AskedCharging().IsMatch(folded);
+        if (!(Asked().IsMatch(folded) || wantsCharging) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
+        var lots = await backend.GetParkingLotsAsync(ct);
+        var named = LotNameMatcher.FindMentioned(message, lots);
+        if ((named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named) is not [var lot]) return null;
 
         IReadOnlyList<LotSlot> slots;
         try
@@ -39,7 +51,7 @@ public static partial class SpotSuggestion
             return new ServerAnswer("Mình chưa lấy được tình trạng các ô của bãi, bạn thử lại sau ít phút nhé.", null);
         }
 
-        return Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated);
+        return Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging);
     }
 
     /// <summary>Vehicles only steer the choice (EV slot), so a Vehicle service failure falls back to a standard slot.</summary>
@@ -58,10 +70,11 @@ public static partial class SpotSuggestion
     }
 
     /// <summary>
-    /// Only standard slots, or an EV charging slot for an electric car (VIP, accessible and monthly-pass slots belong to their users).
-    /// Order: matching EV slot → near the elevator → lower floor → zone and slot number.
+    /// Only standard slots, or a charging slot for an electric car or when the user asks for one (VIP, accessible and monthly-pass
+    /// slots belong to their users). Order: charging slot when wanted → near the elevator → lower floor → zone and slot number.
     /// </summary>
-    internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots, bool signedIn = true)
+    internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots,
+        bool signedIn = true, bool wantsCharging = false)
     {
         if (slots.Count == 0)
             return new ServerAnswer($"{lot.Name} chưa có sơ đồ ô trên hệ thống nên mình chưa chỉ được ô cụ thể.", null);
@@ -72,8 +85,19 @@ public static partial class SpotSuggestion
                               $"chưa nhận {VehicleCategories.Label(vehicles[0].VehicleType)} như xe của bạn.", null);
 
         var ev = accepted.FirstOrDefault(v => v.IsElectric);
+        var chargingSlots = slots.Where(s => s.Type == LotSlotType.EvCharging).ToList();
+        string? chargingNote = null;
+        string? chargingYes = null;   // "bãi B có sạc xe điện không?" is answered before the slot
+        if (wantsCharging && chargingSlots.Any(s => s.IsFree))
+            chargingYes = $"{lot.Name} có {chargingSlots.Count} ô sạc xe điện, còn {chargingSlots.Count(s => s.IsFree)} ô trống.";
+        else if (wantsCharging && chargingSlots.Count == 0)
+            chargingNote = $"{lot.Name} không có ô sạc xe điện.";
+        else if (wantsCharging && !chargingSlots.Any(s => s.IsFree))
+            chargingNote = $"{lot.Name} có {chargingSlots.Count} ô sạc xe điện nhưng hiện đều đang có xe.";
+
+        var charging = ev is not null || wantsCharging;
         var candidates = slots
-            .Where(s => s.IsFree && (s.Type == LotSlotType.Standard || (ev is not null && s.Type == LotSlotType.EvCharging)))
+            .Where(s => s.IsFree && (s.Type == LotSlotType.Standard || (charging && s.Type == LotSlotType.EvCharging)))
             .OrderByDescending(s => s.Type == LotSlotType.EvCharging)
             .ThenByDescending(s => s.IsNearElevator)
             .ThenBy(s => s.FloorNumber)
@@ -81,10 +105,11 @@ public static partial class SpotSuggestion
             .ThenBy(s => s.Number)
             .ToList();
         if (candidates is not [var best, ..])
-            return new ServerAnswer($"{lot.Name} hiện không còn ô trống phù hợp với xe của bạn. Bạn thử bãi khác nhé.", null);
+            return new ServerAnswer(Join(chargingNote, $"{lot.Name} hiện không còn ô trống phù hợp với xe của bạn. Bạn thử bãi khác nhé."), null);
 
         var reasons = new List<string> { "đang trống" };
-        if (best.Type == LotSlotType.EvCharging) reasons.Add($"có trụ sạc cho xe điện {ev!.PlateNumber}");
+        if (best.Type == LotSlotType.EvCharging)
+            reasons.Add(ev is not null ? $"có trụ sạc cho xe điện {ev.PlateNumber}" : "có trụ sạc xe điện");
         if (best.IsNearElevator) reasons.Add("gần thang máy");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))
             reasons.Add("ở tầng thấp nhất còn chỗ");
@@ -92,10 +117,12 @@ public static partial class SpotSuggestion
         // Floor names already carry parentheses ("Tầng G (Tầng trệt)"), so no parentheses around the location.
         var reply = $"Mình gợi ý ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}: {string.Join(", ", reasons)}. " +
                     "Mình đánh dấu ô này trên sơ đồ bãi cho bạn nhé.";
-        if (vehicles.Count == 0)
+        if (vehicles.Count == 0 && !wantsCharging)
             reply += signedIn
                 ? " Bạn thêm xe ở trang Xe của tôi thì lần sau mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện)."
                 : " Bạn đăng nhập thì mình chọn theo xe của bạn (ví dụ ô có trụ sạc cho xe điện).";
-        return new ServerAnswer(reply, AssistantAction.SelectSlot(lot, best));
+        return new ServerAnswer(Join(chargingNote is null ? chargingYes : chargingNote + " Mình gợi ý ô thường thay thế.", reply), AssistantAction.SelectSlot(lot, best));
     }
+
+    private static string Join(string? first, string second) => first is null ? second : $"{first} {second}";
 }

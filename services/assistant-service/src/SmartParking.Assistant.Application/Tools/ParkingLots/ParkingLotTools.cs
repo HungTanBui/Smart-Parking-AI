@@ -48,7 +48,7 @@ internal sealed record LotView(
     {
         var amenities = new List<string>();
         if (lot.HasCoveredRoof) amenities.Add("có mái che");
-        if (lot.HasEvCharging) amenities.Add("sạc xe điện");
+        if (lot.HasEvCharging) amenities.Add(lot.FreeChargingSlots is { } freeCharging ? $"sạc xe điện (còn {freeCharging} ô sạc trống)" : "sạc xe điện");
         if (lot.HasElevator) amenities.Add("gần thang máy");
 
         return new LotView(

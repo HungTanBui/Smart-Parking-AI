@@ -200,7 +200,7 @@ public class HybridBackendTests
         await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);   // within 15 s: served from cache
 
         // Assert
-        Assert.Equal(5, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info – once
+        Assert.Equal(7, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info, 2 slot lists – once
         var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
         Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
         Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
@@ -540,11 +540,49 @@ public class HybridBackendTests
         var guest = new ToolContext { ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
 
         // Act
-        var answer = await SpotSuggestion.AnswerAsync(message, guest, client, NullLogger.Instance, CancellationToken.None);
+        var answer = await SpotSuggestion.AnswerAsync(message, null, guest, client, NullLogger.Instance, CancellationToken.None);
 
         // Assert
         Assert.NotNull(answer);
         Assert.Equal(("select_slot", "G-D10", NguyenHueLot.Id), (answer.Action?.Type, answer.Action?.SlotCode, answer.Action?.LotId));
+    }
+
+    [Fact]
+    public async Task A_lot_with_charging_slots_has_ev_charging_even_without_the_amenity()
+    {
+        // Arrange: Lot2 seed – lot B has charging slots but no "EvCharging" amenity
+        var withCharger = Slots.Replace("\"slotCode\":\"G-A01\",\"floorId\":\"aaaaaaaa-0000-0000-0000-000000000000\",\"zoneName\":\"Khu A\",\"slotNumber\":1,\"status\":0,\"slotType\":1",
+            "\"slotCode\":\"EV04\",\"floorId\":\"aaaaaaaa-0000-0000-0000-000000000000\",\"zoneName\":\"Khu EV\",\"slotNumber\":4,\"status\":0,\"slotType\":3");
+        var client = LotClient(new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, withCharger)
+        }));
+
+        // Act
+        var nguyenHue = (await client.GetParkingLotsAsync(CancellationToken.None)).Single(l => l.Id == NguyenHueLot.Id);
+
+        // Assert
+        Assert.True(nguyenHue.HasEvCharging);
+        Assert.Equal(1, nguyenHue.FreeChargingSlots);
+    }
+
+    [Fact]
+    public async Task A_follow_up_without_a_lot_name_uses_the_lot_of_the_previous_reply()
+    {
+        // Arrange
+        var client = LotClient(ParkingServiceWithSlots());
+        var guest = new ToolContext { ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+        const string previous = "Mình gợi ý ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ: đang trống.";
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync("có trụ sạc ev không?", previous, guest, client, NullLogger.Instance, CancellationToken.None);
+        var noContext = await SpotSuggestion.AnswerAsync("có trụ sạc ev không?", null, guest, client, NullLogger.Instance, CancellationToken.None);
+
+        // Assert: that lot has no charging slot in this fixture
+        Assert.NotNull(answer);
+        Assert.StartsWith("Bãi xe Nguyễn Huệ không có ô sạc xe điện.", answer.Reply);
+        Assert.Null(noContext);
     }
 
     [Theory]

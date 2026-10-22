@@ -39,7 +39,8 @@ internal sealed class LotIds
 
 internal static class BackendLotMapper
 {
-    public static ParkingLotInfo ToLotInfo(BackendLot lot, int id, BackendPricing? pricing, IReadOnlyList<FloorAvailability> floors, DateTimeOffset now)
+    public static ParkingLotInfo ToLotInfo(BackendLot lot, int id, BackendPricing? pricing, IReadOnlyList<FloorAvailability> floors, DateTimeOffset now,
+        (int Total, int Free)? chargingSlots = null)
     {
         var amenities = lot.Amenities ?? [];
         var hours = lot.Is24Hours || lot.OpenTime is null || lot.CloseTime is null ? "24/7" : $"{lot.OpenTime}–{lot.CloseTime}";
@@ -52,7 +53,7 @@ internal static class BackendLotMapper
             OvernightRate: pricing?.OvernightFee ?? 0,
             OperatingHours: hours,
             IsOpenNow: lot.IsActive && lot.Status == "Open" && IsWithinHours(lot, now),
-            HasEvCharging: amenities.Contains("EvCharging"),
+            HasEvCharging: amenities.Contains("EvCharging") || chargingSlots is { Total: > 0 },
             HasCoveredRoof: lot.IsCovered,
             HasElevator: isNguyenHue)
         {
@@ -64,7 +65,8 @@ internal static class BackendLotMapper
             VehicleTypes = (lot.SupportedVehicleTypes ?? []).Select(VehicleCategories.FromVehicleType).Distinct().DefaultIfEmpty(VehicleCategories.Car).ToList(),
             Area = Area(lot.Address),
             Phone = lot.ContactPhone ?? (isNguyenHue ? NguyenHueLot.Phone : null),
-            Floors = floors
+            Floors = floors,
+            FreeChargingSlots = chargingSlots is { Total: > 0 } c ? c.Free : null
         };
     }
 

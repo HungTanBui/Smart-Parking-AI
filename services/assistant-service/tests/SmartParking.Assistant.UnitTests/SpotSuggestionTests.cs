@@ -122,7 +122,35 @@ public class SpotSuggestionTests
         Assert.Equal("Bãi xe nhiều tầng A chỉ nhận ô tô 4–7 chỗ, chưa nhận xe máy như xe của bạn.", answer.Reply);
     }
 
+    [Fact]
+    public void Asking_for_a_charging_slot_gets_one_without_an_electric_car()
+    {
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], [Slot("G-D10", 0, nearElevator: true), Slot("1-E03", 1, LotSlotType.EvCharging)],
+            wantsCharging: true);
+
+        // Assert
+        Assert.Equal("1-E03", answer.Action?.SlotCode);
+        Assert.StartsWith("Bãi xe nhiều tầng A có 1 ô sạc xe điện, còn 1 ô trống.", answer.Reply);
+        Assert.Contains("có trụ sạc xe điện", answer.Reply);
+    }
+
+    [Fact]
+    public void Asking_for_a_charging_slot_where_there_is_none_says_so_and_offers_a_standard_slot()
+    {
+        // Act
+        var none = SpotSuggestion.Choose(LotA, [PetrolCar], [Slot("G-D10", 0)], wantsCharging: true);
+        var allTaken = SpotSuggestion.Choose(LotA, [PetrolCar], [Slot("G-D10", 0), Slot("1-E03", 1, LotSlotType.EvCharging, free: false)],
+            wantsCharging: true);
+
+        // Assert
+        Assert.StartsWith("Bãi xe nhiều tầng A không có ô sạc xe điện. Mình gợi ý ô thường thay thế.", none.Reply);
+        Assert.StartsWith("Bãi xe nhiều tầng A có 1 ô sạc xe điện nhưng hiện đều đang có xe.", allTaken.Reply);
+        Assert.Equal("G-D10", allTaken.Action?.SlotCode);
+    }
+
     [Theory]
+    [InlineData("bãi nào có trụ sạc xe điện?")]   // searches lots, not a slot
     [InlineData("bãi nào gần đây còn chỗ?")]
     [InlineData("gợi ý bãi đỗ gần chợ Bến Thành")]
     [InlineData("tên của tôi là gì?")]
@@ -135,7 +163,7 @@ public class SpotSuggestionTests
         };
 
         // Act
-        var answer = await SpotSuggestion.AnswerAsync(message, context, null!, NullLogger.Instance, CancellationToken.None);
+        var answer = await SpotSuggestion.AnswerAsync(message, null, context, null!, NullLogger.Instance, CancellationToken.None);
 
         // Assert
         Assert.Null(answer);

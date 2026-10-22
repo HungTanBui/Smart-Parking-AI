@@ -44,6 +44,9 @@ public sealed record ParkingLotInfo(
     /// <summary>[B2] Free spots per floor/zone – counts only Free spots (not Maintenance/Reserved).</summary>
     public IReadOnlyList<FloorAvailability> Floors { get; init; } = [];
 
+    /// <summary>Free EV charging slots from the slot layout; null when the lot has none or the layout is unknown.</summary>
+    public int? FreeChargingSlots { get; init; }
+
     /// <summary>[B3] Monthly passes the lot sells (capped at 30% of all spots – US-4.5).</summary>
     public IReadOnlyList<MonthlyPlan> MonthlyPlans { get; init; } = [];
 }
