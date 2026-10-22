@@ -179,6 +179,8 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 | Gợi ý chỗ đỗ tối ưu ở bãi A (hoặc bãi B) | Một ô trống thật (ví dụ **G-D10**, tầng G, gần thang máy) và nút **Xem ô G-D10** |
 | Từ chỗ tôi tới bãi A mất bao lâu? (bật định vị) | Thời gian, quãng đường từ ETA của BE; BE chưa có khoá Goong thì ghi "ước tính" |
 | Gửi ô tô ở bãi A 3 tiếng bao nhiêu tiền? | 45.000đ (30.000đ cho 90 phút đầu + 90 phút × 10.000đ/giờ, tính theo từng 15 phút) |
+| Bảng giá bãi B thế nào? / So sánh giá các bãi | Bảng giá thật từ trang quản trị (tab Bảng giá); so sánh phí 2 tiếng của các bãi. Bãi chưa có bảng giá thì Navi nói rõ |
+| Bãi B có sạc xe điện không? | Số ô sạc và số ô sạc còn trống, kèm một ô sạc gợi ý |
 | Bãi nào gần đây còn chỗ? (bật định vị) | Các bãi gần bạn nhất, kèm khoảng cách và nút **Chỉ đường** |
 | Xe của tôi có những xe nào? | Xe bạn đã thêm ở trang http://localhost:5173/vehicles (admin mới tạo thì chưa có xe) |
 | Đặt chỗ / Xe tôi đang đỗ ở đâu / Số dư tài khoản | *"Xin lỗi bạn nhé, phần … mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này…"* |

@@ -236,7 +236,7 @@ public sealed class AssistantOrchestrator
         }
     }
 
-    /// <summary>Questions the server answers from Backend data (spot suggestion, floors of a lot); a Backend failure leaves them to the model.</summary>
+    /// <summary>Questions the server answers from Backend data (spot suggestion, floors, prices of a lot); a Backend failure leaves them to the model.</summary>
     private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
     {
         try
@@ -244,6 +244,7 @@ public sealed class AssistantOrchestrator
             if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
             if (FloorQuestion.IsAsked(message) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } floors)
                 return new ServerAnswer(floors);
+            if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

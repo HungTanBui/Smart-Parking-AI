@@ -121,6 +121,8 @@ public static partial class SpotSuggestion
 
         // Floor names already carry parentheses ("Tầng G (Tầng trệt)"), so no parentheses around the location.
         var reply = $"Mình đã chọn cho bạn ô **{best.Code}** ở {best.ZoneName}, {best.FloorName} – {lot.Name}: {string.Join("; ", reasons)}. " +
+                    // the short tariff only; the monthly pass and surge cap are for a price question
+                    (lot.PriceNote is { } price and not "chưa có bảng giá" ? $"Giá gửi xe: {price.Split("; vé tháng")[0]}. " : "") +
                     "Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!";
         if (vehicles.Count == 0 && !wantsCharging)
             reply += signedIn

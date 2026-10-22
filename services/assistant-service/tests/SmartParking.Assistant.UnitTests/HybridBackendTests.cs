@@ -585,6 +585,55 @@ public class HybridBackendTests
         Assert.Null(noContext);
     }
 
+    private static readonly DateTimeOffset Morning = new(2026, 10, 22, 9, 0, 0, TimeSpan.FromHours(7));
+
+    [Theory]
+    [InlineData("Bảng giá bãi Nguyễn Huệ thế nào?", null, "Bảng giá Bãi xe Nguyễn Huệ: dưới 15 phút miễn phí; 30.000đ cho 90 phút đầu")]
+    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **45.000đ**")]
+    [InlineData("gửi 1 tiếng rưỡi thì hết bao nhiêu?", "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ.",
+        "Gửi xe 1 tiếng 30 phút ở Bãi xe Nguyễn Huệ khoảng **30.000đ**")]
+    [InlineData("Bãi Thảo Điền giá bao nhiêu?", null, "Bãi xe Thảo Điền chưa có bảng giá trên hệ thống")]
+    public async Task A_price_question_is_answered_from_the_backend_tariff(string message, string? previousReply, string expectedStart)
+    {
+        // Arrange
+        var client = LotClient(ParkingService());
+
+        // Act
+        var answer = await PriceQuestion.AnswerAsync(message, previousReply, client, Morning, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(answer);
+        Assert.StartsWith(expectedStart, answer.Reply);
+    }
+
+    [Fact]
+    public async Task The_tariff_states_the_dynamic_pricing_cap()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("bảng giá bãi Nguyễn Huệ", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert
+        Assert.Contains("giờ đông khách giá có thể tăng tối đa 1,5 lần", answer!.Reply);
+    }
+
+    [Fact]
+    public async Task Lots_are_compared_on_the_same_stay_and_a_lot_without_tariff_is_named()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert: 2 hours = 30.000đ for 90 minutes + 30 minutes × 10.000đ/hour
+        Assert.Equal(string.Join("\n",
+            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 35.000đ", " Bãi xe Thảo Điền chưa có bảng giá."), answer!.Reply);
+    }
+
+    [Theory]
+    [InlineData("số dư tài khoản của tôi bao nhiêu tiền?")]
+    [InlineData("xe của tôi đã gửi bao nhiêu tiền rồi")]
+    [InlineData("gửi 3 tiếng bao nhiêu tiền?")]   // no lot named, nothing before
+    public async Task Price_questions_about_the_users_own_stay_or_no_lot_are_left_to_the_model(string message) =>
+        Assert.Null(await PriceQuestion.AnswerAsync(message, null, LotClient(ParkingService()), Morning, CancellationToken.None));
+
     [Theory]
     [InlineData(null, typeof(HybridParkingBackendClient))]   // default
     [InlineData("Hybrid", typeof(HybridParkingBackendClient))]

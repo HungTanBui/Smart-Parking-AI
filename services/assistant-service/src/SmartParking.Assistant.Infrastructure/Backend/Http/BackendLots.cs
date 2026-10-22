@@ -15,7 +15,8 @@ internal sealed record BackendSlotStats(int Total, int Available);
 
 internal sealed record BackendPricing(
     int GraceMinutes, int RoundingMinutes, int FirstBlockMinutes, long FirstBlockPrice, long HourlyPrice,
-    int ExtendedBlockMinutes, long ExtendedBlockPrice, long OvernightFee, string OvernightStart, string OvernightEnd, long MonthlyFee);
+    int ExtendedBlockMinutes, long ExtendedBlockPrice, long OvernightFee, string OvernightStart, string OvernightEnd, long MonthlyFee,
+    decimal MaxDynamicMultiplier = 1m);
 
 /// <summary>
 /// The Backend's lots keep Guid ids; the model was trained on small integer lot_id values, so each Guid gets a number
@@ -86,7 +87,11 @@ internal static class BackendLotMapper
 
     private static string PriceNote(BackendPricing p) =>
         $"dưới {p.GraceMinutes} phút miễn phí; {Money.Format(p.FirstBlockPrice)} cho {p.FirstBlockMinutes} phút đầu, " +
-        $"sau đó {Money.Format(p.HourlyPrice)}/giờ (tính theo từng {p.RoundingMinutes} phút); vé tháng {Money.Format(p.MonthlyFee)}";
+        $"sau đó {Money.Format(p.HourlyPrice)}/giờ (tính theo từng {p.RoundingMinutes} phút); vé tháng {Money.Format(p.MonthlyFee)}" +
+        (p.MaxDynamicMultiplier > 1 ? $"; giờ đông khách giá có thể tăng tối đa {Surge(p)} lần" : "");
+
+    /// <summary>"1,5" – the Backend's dynamic pricing cap, Vietnamese decimal comma.</summary>
+    internal static string Surge(BackendPricing p) => p.MaxDynamicMultiplier.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
 
     private static string OvernightNote(BackendPricing p) =>
         $"qua đêm {p.OvernightStart}–{p.OvernightEnd}: +{Money.Format(p.OvernightFee)}; " +
@@ -127,7 +132,8 @@ internal static class LotTariff
         if (nights > 0)
             breakdown.Add($"Qua đêm ({p.OvernightStart}–{p.OvernightEnd}): {nights} × {Money.Format(p.OvernightFee)}");
 
-        breakdown.Add("Đây là ước tính theo bảng giá hiện hành của bãi; phí chính thức tính theo giờ vào/ra thực tế và có thể tăng khi bãi đông.");
+        breakdown.Add("Đây là ước tính theo bảng giá hiện hành của bãi; phí chính thức tính theo giờ vào/ra thực tế" +
+                      (p.MaxDynamicMultiplier > 1 ? $" và có thể tăng tối đa {BackendLotMapper.Surge(p)} lần khi bãi đông." : "."));
         return new FeeQuote(lot.Id, lot.Name, durationMinutes,
             p.FirstBlockPrice + hourly + extended * p.ExtendedBlockPrice + nights * p.OvernightFee, breakdown);
     }
