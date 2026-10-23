@@ -135,10 +135,12 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
 
             var tariffsTask = Task.WhenAll(backendLots.Select(l => PricingAsync(l.Id, ct)));
             var floorsTask = Task.WhenAll(backendLots.Select(l => FloorsAsync(l, ct)));
+            var chargingTask = Task.WhenAll(backendLots.Select(l => ChargingSlotsAsync(l, ct)));
             var tariffs = await tariffsTask;
             var floors = await floorsTask;
+            var charging = await chargingTask;
             var now = DateTimeOffset.UtcNow;
-            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now)).ToList();
+            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now, charging[i])).ToList();
             var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
                 .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
 
@@ -185,8 +187,48 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         }
     }
 
+    /// <summary>
+    /// EV charging slots of a lot (total, free) from its slot layout: the amenity list can miss them (Lot2 seed: lot B has 10 charging
+    /// slots and no "EvCharging"), and the free count answers "còn ô sạc không". Null when unknown; a failure leaves it out.
+    /// </summary>
+    private async Task<(int Total, int Free)?> ChargingSlotsAsync(BackendLot lot, CancellationToken ct)
+    {
+        if (lot.Slots is not { Total: > 0 }) return null;
+        try
+        {
+            var slots = (await GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={lot.Id}", null, ct))?.Data ?? [];
+            var charging = slots.Where(s => (LotSlotType)s.SlotType == LotSlotType.EvCharging).ToList();
+            return (charging.Count, charging.Count(s => s.Status == SlotAvailable));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not fetch the slots of {Lot} from the Backend; EV charging from its amenities only", lot.Code);
+            return null;
+        }
+    }
+
     private sealed record BackendFacility(int AvailableSlots, List<BackendFloor>? Floors);
     private sealed record BackendFloor(string Name, int TotalSlots, int AvailableSlots);
+
+    /// <summary>Live slots (GET /api/v1/slots?lotId=) joined with the lot's floors for the floor number and name. Not cached: a spot suggestion must be current.</summary>
+    public async Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct)
+    {
+        await LotsAsync(ct);   // assigns the numeric ids
+        if (_ids.GuidOf(lotId) is not { } guid) return [];
+
+        var floorsTask = GetAsync<ApiEnvelope<List<BackendFloorRef>>>($"api/v1/parking-lots/{guid}/floors", null, ct);
+        var slotsTask = GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={guid}", null, ct);
+        var floors = ((await floorsTask)?.Data ?? []).ToDictionary(f => f.Id);
+        return ((await slotsTask)?.Data ?? [])
+            .Where(s => floors.ContainsKey(s.FloorId))
+            .Select(s => new LotSlot(s.SlotCode, floors[s.FloorId].FloorNumber, floors[s.FloorId].Name, s.ZoneName, s.SlotNumber,
+                (LotSlotType)s.SlotType, s.Status == SlotAvailable, s.IsNearElevator))
+            .ToList();
+    }
+
+    private const int SlotAvailable = 0;   // Backend SlotStatus.Available
+    private sealed record BackendFloorRef(Guid Id, int FloorNumber, string Name);
+    private sealed record BackendSlot(string SlotCode, Guid FloorId, string ZoneName, int SlotNumber, int Status, int SlotType, bool IsNearElevator);
 
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");

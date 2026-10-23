@@ -44,6 +44,9 @@ public sealed record ParkingLotInfo(
     /// <summary>[B2] Free spots per floor/zone – counts only Free spots (not Maintenance/Reserved).</summary>
     public IReadOnlyList<FloorAvailability> Floors { get; init; } = [];
 
+    /// <summary>Free EV charging slots from the slot layout; null when the lot has none or the layout is unknown.</summary>
+    public int? FreeChargingSlots { get; init; }
+
     /// <summary>[B3] Monthly passes the lot sells (capped at 30% of all spots – US-4.5).</summary>
     public IReadOnlyList<MonthlyPlan> MonthlyPlans { get; init; } = [];
 }
@@ -64,6 +67,12 @@ public sealed record OutstandingPaymentInfo(decimal Amount, string Reason, DateT
 public sealed record ReceiptInfo(string LotName, decimal Amount, string PaymentMethod, DateTimeOffset PaidAt, string Description);
 
 public sealed record FloorAvailability(string Floor, int AvailableSpots, int TotalSpots);
+
+/// <summary>One slot of a lot as the Parking service reports it; <see cref="IsFree"/> = status Available.</summary>
+public sealed record LotSlot(string Code, int FloorNumber, string FloorName, string ZoneName, int Number, LotSlotType Type, bool IsFree, bool IsNearElevator);
+
+/// <summary>Same order as the Backend's SlotType (Standard, VIP, Handicap, EV, SubscriptionOnly).</summary>
+public enum LotSlotType { Standard, Vip, Accessible, EvCharging, MonthlyPass }
 
 /// <summary>Type: "random" (any free spot) | "reserved_24_7" (fixed spot 24/7).</summary>
 public sealed record MonthlyPlan(string Type, decimal PricePerMonth, int Remaining);

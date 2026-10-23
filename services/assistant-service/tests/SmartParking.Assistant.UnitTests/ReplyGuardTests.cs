@@ -58,4 +58,13 @@ public class ReplyGuardTests
         Assert.Null(ReplyGuard.NotAvailableReply([notReady, ToolResult.Error("BACKEND_ERROR", "Hệ thống đang gặp sự cố…")]));
         Assert.Null(ReplyGuard.NotAvailableReply([]));
     }
+
+    [Theory]
+    [InlineData("two_wheeler", "Đi ô tô tới Bãi xe Thảo Điền mất khoảng 14 phút.", "Đi xe máy tới Bãi xe Thảo Điền mất khoảng 14 phút.")]
+    [InlineData("walking", "Nếu đi ô tô thì mất 2 phút.", "Nếu đi bộ thì mất 2 phút.")]
+    [InlineData("transit", "Đi ô tô tới bãi mất 20 phút.", "Đi xe buýt tới bãi mất 20 phút.")]
+    [InlineData("driving", "Đi ô tô tới bãi mất 2 phút.", "Đi ô tô tới bãi mất 2 phút.")]
+    [InlineData("two_wheeler", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.")]
+    public void A_route_reply_names_the_travel_mode_that_was_looked_up(string mode, string reply, string expected) =>
+        Assert.Equal(expected, ReplyGuard.WithTravelMode(reply, mode));
 }

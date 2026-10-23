@@ -200,7 +200,7 @@ public class HybridBackendTests
         await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);   // within 15 s: served from cache
 
         // Assert
-        Assert.Equal(5, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info – once
+        Assert.Equal(7, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info, 2 slot lists – once
         var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
         Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
         Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
@@ -218,6 +218,7 @@ public class HybridBackendTests
         Assert.True(thaoDien.HasEvCharging);
         Assert.Contains(VehicleCategories.Motorbike, thaoDien.VehicleTypes);
         Assert.Equal("chưa có bảng giá", thaoDien.PriceNote);
+        Assert.Equal("chưa có bảng giá", thaoDien.OvernightNote);   // not "free overnight"
         Assert.Equal(new FloorAvailability("Tầng 1", 0, 50), Assert.Single(thaoDien.Floors));   // any lot with slots, not only the seed lot
     }
 
@@ -292,6 +293,22 @@ public class HybridBackendTests
         Assert.Equal(["bai-xe-thao-dien", "bai-xe-nguyen-hue"], farAway!.Select(n => n.Lot.Code));   // nearest first
         Assert.Null(mockHint);   // hundreds of lots: keep suggesting areas / a wider radius
         Assert.Null(mockFarAway);
+    }
+
+    [Fact]
+    public async Task A_one_letter_keyword_finds_only_the_lot_named_by_that_letter()
+    {
+        // Arrange: the Backend Lot2 seed names its lots "Bãi xe nhiều tầng A" / "… B"
+        var client = LotClient(new RoutedBackend(new() { ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots.Replace("Bãi xe Nguyễn Huệ", "Bãi xe nhiều tầng A")) }));
+        var tool = new GetParkingLotsTool(client, Options.Create(new SmartParking.Assistant.Application.Configuration.AssistantOptions()));
+        var context = new ToolContext { ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+
+        // Act
+        var result = await tool.InvokeAsync(new ToolArguments(new JsonObject { ["area_keyword"] = "A" }), context, CancellationToken.None);
+
+        // Assert: "a" is in nearly every name and address; before 22/10 all lots came back
+        var lots = result.ToModelPayload()["data"]!["lots"]!.AsArray();
+        Assert.Equal("Bãi xe nhiều tầng A", (string?)Assert.Single(lots)!["name"]);
     }
 
     [Fact]
@@ -470,6 +487,152 @@ public class HybridBackendTests
         // Assert
         await Assert.ThrowsAsync<HttpRequestException>(call);
     }
+
+    private const string Floors = """
+        {"success":true,"data":[{"id":"aaaaaaaa-0000-0000-0000-000000000000","floorNumber":0,"name":"Tầng G (Tầng trệt)"},
+                                {"id":"bbbbbbbb-0000-0000-0000-000000000000","floorNumber":1,"name":"Tầng 1 (Tầng F1)"}]}
+        """;
+
+    // Status / slotType are the Backend enums as numbers: Available = 0, Occupied = 2; Standard = 0, VIP = 1, EV = 3.
+    private const string Slots = """
+        {"success":true,"data":[
+          {"slotCode":"1-A01","floorId":"bbbbbbbb-0000-0000-0000-000000000000","zoneName":"Khu A","slotNumber":1,"status":0,"slotType":0,"isNearElevator":true},
+          {"slotCode":"G-D10","floorId":"aaaaaaaa-0000-0000-0000-000000000000","zoneName":"Khu D","slotNumber":10,"status":0,"slotType":0,"isNearElevator":true},
+          {"slotCode":"G-D09","floorId":"aaaaaaaa-0000-0000-0000-000000000000","zoneName":"Khu D","slotNumber":9,"status":2,"slotType":0,"isNearElevator":true},
+          {"slotCode":"G-A01","floorId":"aaaaaaaa-0000-0000-0000-000000000000","zoneName":"Khu A","slotNumber":1,"status":0,"slotType":1,"isNearElevator":true}
+        ]}
+        """;
+
+    private static RoutedBackend ParkingServiceWithSlots() => new(new()
+    {
+        ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/floors"] = (HttpStatusCode.OK, Floors),
+        [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, Slots)
+    });
+
+    [Fact]
+    public async Task Slots_come_from_the_slot_api_with_their_floor()
+    {
+        // Arrange
+        var client = LotClient(ParkingServiceWithSlots());
+
+        // Act
+        var slots = await client.GetLotSlotsAsync(NguyenHueLot.Id, CancellationToken.None);
+        var unknownLot = await client.GetLotSlotsAsync(42, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(4, slots.Count);
+        Assert.Equal(new LotSlot("G-D10", 0, "Tầng G (Tầng trệt)", "Khu D", 10, LotSlotType.Standard, true, true), slots[1]);
+        Assert.False(slots[2].IsFree);
+        Assert.Equal(LotSlotType.Vip, slots[3].Type);
+        Assert.Empty(unknownLot);
+    }
+
+    [Theory]
+    [InlineData("Gợi ý chỗ đỗ tối ưu cho mình ở Bãi xe Nguyễn Huệ")]
+    [InlineData("bãi Nguyễn Huệ nên đỗ chỗ nào?")]
+    [InlineData("chỗ nào tốt nhất ở bãi xe Nguyễn Huệ")]
+    public async Task A_spot_question_naming_a_lot_is_answered_with_a_real_free_slot(string message)
+    {
+        // Arrange
+        var client = LotClient(ParkingServiceWithSlots());
+        var guest = new ToolContext { ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync(message, null, guest, client, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(answer);
+        Assert.Equal(("select_slot", "G-D10", NguyenHueLot.Id), (answer.Action?.Type, answer.Action?.SlotCode, answer.Action?.LotId));
+    }
+
+    [Fact]
+    public async Task A_lot_with_charging_slots_has_ev_charging_even_without_the_amenity()
+    {
+        // Arrange: Lot2 seed – lot B has charging slots but no "EvCharging" amenity
+        var withCharger = Slots.Replace("\"slotCode\":\"G-A01\",\"floorId\":\"aaaaaaaa-0000-0000-0000-000000000000\",\"zoneName\":\"Khu A\",\"slotNumber\":1,\"status\":0,\"slotType\":1",
+            "\"slotCode\":\"EV04\",\"floorId\":\"aaaaaaaa-0000-0000-0000-000000000000\",\"zoneName\":\"Khu EV\",\"slotNumber\":4,\"status\":0,\"slotType\":3");
+        var client = LotClient(new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, withCharger)
+        }));
+
+        // Act
+        var nguyenHue = (await client.GetParkingLotsAsync(CancellationToken.None)).Single(l => l.Id == NguyenHueLot.Id);
+
+        // Assert
+        Assert.True(nguyenHue.HasEvCharging);
+        Assert.Equal(1, nguyenHue.FreeChargingSlots);
+    }
+
+    [Fact]
+    public async Task A_follow_up_without_a_lot_name_uses_the_lot_of_the_previous_reply()
+    {
+        // Arrange
+        var client = LotClient(ParkingServiceWithSlots());
+        var guest = new ToolContext { ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+        const string previous = "Mình gợi ý ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ: đang trống.";
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync("có trụ sạc ev không?", previous, guest, client, NullLogger.Instance, CancellationToken.None);
+        var noContext = await SpotSuggestion.AnswerAsync("có trụ sạc ev không?", null, guest, client, NullLogger.Instance, CancellationToken.None);
+
+        // Assert: that lot has no charging slot in this fixture
+        Assert.NotNull(answer);
+        Assert.StartsWith("Bãi xe Nguyễn Huệ không có ô sạc xe điện.", answer.Reply);
+        Assert.Null(noContext);
+    }
+
+    private static readonly DateTimeOffset Morning = new(2026, 10, 22, 9, 0, 0, TimeSpan.FromHours(7));
+
+    [Theory]
+    [InlineData("Bảng giá bãi Nguyễn Huệ thế nào?", null, "Bảng giá Bãi xe Nguyễn Huệ: dưới 15 phút miễn phí; 30.000đ cho 90 phút đầu")]
+    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **45.000đ**")]
+    [InlineData("gửi 1 tiếng rưỡi thì hết bao nhiêu?", "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ.",
+        "Gửi xe 1 tiếng 30 phút ở Bãi xe Nguyễn Huệ khoảng **30.000đ**")]
+    [InlineData("Bãi Thảo Điền giá bao nhiêu?", null, "Bãi xe Thảo Điền chưa có bảng giá trên hệ thống")]
+    public async Task A_price_question_is_answered_from_the_backend_tariff(string message, string? previousReply, string expectedStart)
+    {
+        // Arrange
+        var client = LotClient(ParkingService());
+
+        // Act
+        var answer = await PriceQuestion.AnswerAsync(message, previousReply, client, Morning, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(answer);
+        Assert.StartsWith(expectedStart, answer.Reply);
+    }
+
+    [Fact]
+    public async Task The_tariff_states_the_dynamic_pricing_cap()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("bảng giá bãi Nguyễn Huệ", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert
+        Assert.Contains("giờ đông khách giá có thể tăng tối đa 1,5 lần", answer!.Reply);
+    }
+
+    [Fact]
+    public async Task Lots_are_compared_on_the_same_stay_and_a_lot_without_tariff_is_named()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert: 2 hours = 30.000đ for 90 minutes + 30 minutes × 10.000đ/hour
+        Assert.Equal(string.Join("\n",
+            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 35.000đ", " Bãi xe Thảo Điền chưa có bảng giá."), answer!.Reply);
+    }
+
+    [Theory]
+    [InlineData("số dư tài khoản của tôi bao nhiêu tiền?")]
+    [InlineData("xe của tôi đã gửi bao nhiêu tiền rồi")]
+    [InlineData("gửi 3 tiếng bao nhiêu tiền?")]   // no lot named, nothing before
+    public async Task Price_questions_about_the_users_own_stay_or_no_lot_are_left_to_the_model(string message) =>
+        Assert.Null(await PriceQuestion.AnswerAsync(message, null, LotClient(ParkingService()), Morning, CancellationToken.None));
 
     [Theory]
     [InlineData(null, typeof(HybridParkingBackendClient))]   // default

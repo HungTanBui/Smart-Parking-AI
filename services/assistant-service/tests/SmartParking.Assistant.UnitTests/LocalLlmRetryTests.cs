@@ -37,6 +37,19 @@ public class LocalLlmRetryTests
         Assert.Equal(1, crash.Calls);
     }
 
+    [Fact]
+    public async Task The_cloud_workers_starting_message_is_not_taken_as_a_model_reply()
+    {
+        // Arrange: what deploy/llm-cloud/worker answers while the GPU boots
+        const string wake = """{"id":"chatcmpl-wake-1792654000000","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"Trợ lý AI đang khởi động, bạn vui lòng thử lại sau ít phút nhé."},"finish_reason":"stop"}]}""";
+
+        // Act
+        var ex = await Assert.ThrowsAsync<LlmException>(() => Client(new Scripted((HttpStatusCode.OK, wake))).GenerateAsync(Request(), CancellationToken.None));
+
+        // Assert
+        Assert.Equal(LlmErrorKind.Starting, ex.Kind);
+    }
+
     private static OpenAiCompatibleLlmClient Client(HttpMessageHandler handler) => new(
         new HttpClient(handler) { BaseAddress = new Uri("http://llm.test/v1/") },
         Options.Create(new LocalLlmOptions { BaseUrl = "http://llm.test/v1/", Model = "m" }),

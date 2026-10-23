@@ -53,13 +53,12 @@ Tạo một thư mục chung, ví dụ `D:\SmartParking`, rồi clone cả 3 và
 mkdir D:\SmartParking
 cd D:\SmartParking
 
-git clone -b feature/assistant-gateway https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-backend.git
+git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-backend.git
 git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-frontend.git
-git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-ai.git
+git clone -b features/Implementation_AIAssistant https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-ai.git
 ```
 
-> **Nhánh:** FE và AI dùng `features/Implementation_Sprint3`. BE dùng nhánh của Khôi vì MR !8 (route `/api/assistant` + sửa cổng Docker) **chưa merge** vào Sprint3; khi merge rồi thì BE cũng đổi sang Sprint3: `git switch features/Implementation_Sprint3`.
-> Nút **"Chỗ tối ưu (AI)"** trên Map 2D nằm ở nhánh FE `features/Implementation_NaviAssistant` cho tới khi MR của nó vào Sprint3.
+> **Nhánh:** BE và FE dùng `features/Implementation_Sprint3` (đã có route `/api/assistant`, sửa cổng Docker, bãi A + bãi B trong DB, nút **Chỗ tối ưu (AI)**). AI dùng `features/Implementation_AIAssistant` cho tới khi MR !8 của AI vào Sprint3 (bãi thật, phí, thời gian đi tới bãi); merge rồi thì đổi: `git switch features/Implementation_Sprint3`.
 
 Kết quả:
 
@@ -99,7 +98,7 @@ Lần đầu build mất khoảng 5–10 phút. Các lần sau nhanh hơn.
 | Mở | Phải thấy |
 |---|---|
 | http://localhost:8080/health | `{"status":"Healthy","service":"ApiGateway"}` |
-| http://localhost:8080/api/v1/slots/facility-info | JSON có `"name":"Bãi xe Nguyễn Huệ"` và `availableSlots` |
+| http://localhost:8080/api/v1/slots/facility-info | JSON có `"name":"Bãi xe nhiều tầng A"` và `availableSlots` |
 | http://localhost:8080/api/v1/parking-lots | JSON có danh sách bãi (`items`) |
 
 Thấy `502 Bad Gateway` ở link thứ hai → xem mục 8.
@@ -176,18 +175,30 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 |---|---|
 | Tên của tôi là gì? | Họ tên, SĐT, email trong hồ sơ tài khoản |
 | Hệ thống có những bãi nào? | Mọi bãi admin đã tạo (trang quản lý bãi), kèm số chỗ trống và giá |
-| Bãi Nguyễn Huệ còn chỗ không, tầng nào còn nhiều chỗ? | Số chỗ trống thật của bãi và từng tầng (mọi bãi đã có sơ đồ ô) |
-| Từ chỗ tôi tới bãi Nguyễn Huệ mất bao lâu? (bật định vị) | Thời gian, quãng đường từ ETA của BE; BE chưa có khoá Goong thì ghi "ước tính" |
-| Gửi ô tô ở bãi Nguyễn Huệ 3 tiếng bao nhiêu tiền? | 45.000đ (30.000đ cho 90 phút đầu + 90 phút × 10.000đ/giờ, tính theo từng 15 phút) |
-| Tìm bãi gần chợ Bến Thành | Bãi xe Nguyễn Huệ, cách khoảng 0,6 km, có nút **Chỉ đường** |
+| Bãi A tầng nào còn nhiều chỗ nhất? | Tầng còn nhiều chỗ trống nhất và số chỗ từng tầng (mọi bãi đã có sơ đồ ô) |
+| Gợi ý chỗ đỗ tối ưu ở bãi A (hoặc bãi B) | Một ô trống thật (ví dụ **G-D10**, tầng G, gần thang máy) và nút **Xem ô G-D10** |
+| Từ chỗ tôi tới bãi A mất bao lâu? (bật định vị) | Thời gian, quãng đường từ ETA của BE; BE chưa có khoá Goong thì ghi "ước tính" |
+| Gửi ô tô ở bãi A 3 tiếng bao nhiêu tiền? | 45.000đ (30.000đ cho 90 phút đầu + 90 phút × 10.000đ/giờ, tính theo từng 15 phút) |
+| Bảng giá bãi B thế nào? / So sánh giá các bãi | Bảng giá thật từ trang quản trị (tab Bảng giá); so sánh phí 2 tiếng của các bãi. Bãi chưa có bảng giá thì Navi nói rõ |
+| Bãi B có sạc xe điện không? | Số ô sạc và số ô sạc còn trống, kèm một ô sạc gợi ý |
+| Bãi nào gần đây còn chỗ? (bật định vị) | Các bãi gần bạn nhất, kèm khoảng cách và nút **Chỉ đường** |
 | Xe của tôi có những xe nào? | Xe bạn đã thêm ở trang http://localhost:5173/vehicles (admin mới tạo thì chưa có xe) |
 | Đặt chỗ / Xe tôi đang đỗ ở đâu / Số dư tài khoản | *"Xin lỗi bạn nhé, phần … mình chưa hỗ trợ được vì hệ thống đang hoàn thiện tính năng này…"* |
 
 > **Navi chỉ dùng dữ liệu thật.** Hiện BE có API cho: hồ sơ, xe, **bãi đỗ** (vị trí, giờ mở cửa, số chỗ, bảng giá; số chỗ từng tầng, thời gian đi tới bãi). Câu nào chưa có API (đặt chỗ, tìm xe đang đỗ, tài khoản…) thì Navi nói "chưa hỗ trợ": **đúng như thiết kế, không phải lỗi**. Admin tạo thêm bãi thì Navi biết ngay (chậm nhất 15 giây); bãi chưa có sơ đồ ô thì Navi nói "chưa rõ số chỗ trống".
 
-### Nút "Chỗ tối ưu (AI)" trên Map 2D
+### Nút "Chỗ tối ưu (AI)" trên trang bãi (2D và 3D)
 
-Ở trang bãi (http://localhost:5173/lots/lot-central, chế độ 2D), bấm **Chỗ tối ưu (AI)**: hệ thống chọn ô **thường** đang trống tốt nhất (ưu tiên gần thang máy → tầng thấp → gần lối vào), chuyển sang tầng đó và Navi đi từ lối vào tới ô. Hết chỗ thì báo "Hiện không còn chỗ trống phù hợp".
+Ở trang bãi (http://localhost:5173/lots/lot-central hoặc http://localhost:5173/lots/lot-outdoor), bấm **Chỗ tối ưu (AI)**: chat Navi mở ra và tự hỏi *"Gợi ý chỗ đỗ tối ưu cho mình ở <tên bãi>"*. Navi chọn ô từ **dữ liệu ô trống thật của BE** và trả lời kèm lý do trong vài giây (không cần model):
+
+- chỉ chọn ô **thường** đang trống; tài khoản có **xe điện** thì ưu tiên ô có trụ sạc; không bao giờ chọn ô VIP, khuyết tật, vé tháng;
+- thứ tự: gần thang máy → tầng thấp → khu và số ô nhỏ;
+- **2D**: bản đồ chuyển sang tầng của ô, Navi đi từ lối vào tới ô; **3D**: camera bay tới ô;
+- gõ trong chat (ở bất kỳ trang nào) *"gợi ý chỗ đỗ ở bãi …"* cũng được; ngoài trang bãi thì bấm nút **Xem ô …** trong chat để mở bản đồ.
+
+Bãi chưa có sơ đồ ô thì Navi nói chưa chỉ được ô cụ thể.
+
+> Cách làm này nằm ở nhánh FE `features/Implementation_NaviAssistant` cho tới khi MR của nó vào Sprint3 (FE Sprint3 vẫn chọn ô ngay trên FE, chỉ bãi A).
 
 ---
 

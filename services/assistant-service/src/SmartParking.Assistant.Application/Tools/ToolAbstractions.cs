@@ -109,7 +109,14 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
     public static AssistantAction ContactSupport(string contact) =>
         new("contact_support", "Gặp nhân viên hỗ trợ", Url: null) { Detail = contact };
 
+    /// <summary>The frontend selects the slot on the lot's 2D/3D map (on that lot's page) or offers to open it.</summary>
+    public static AssistantAction SelectSlot(ParkingLotInfo lot, LotSlot slot) =>
+        new("select_slot", $"Xem ô {slot.Code}", Url: null, lot.Id) { LotCode = lot.Code, SlotCode = slot.Code, FloorNumber = slot.FloorNumber };
+
     public string? Detail { get; init; }
+    public string? LotCode { get; init; }
+    public string? SlotCode { get; init; }
+    public int? FloorNumber { get; init; }
 }
 
 public enum PendingActionKind { CreateReservation, CancelReservation }

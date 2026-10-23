@@ -18,6 +18,8 @@ public interface IParkingBackendClient
     Task<ParkingLotInfo?> GetParkingLotAsync(int lotId, CancellationToken ct);
     Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct);
     Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct);
+    /// <summary>Every slot of the lot with its live status; empty when the lot has no slot layout yet (or is unknown).</summary>
+    Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct);
 
     // ── Personal data (userId from the JWT required) ────────────
     /// <summary>Identity profile (name, phone) – null when the Backend has none for this user (e.g. demo users).</summary>
