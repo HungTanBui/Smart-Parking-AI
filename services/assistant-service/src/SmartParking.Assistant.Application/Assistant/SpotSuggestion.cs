@@ -62,7 +62,7 @@ public static partial class SpotSuggestion
         {
             return await backend.GetUserVehiclesAsync(userId, ct);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
             logger.LogWarning(ex, "Could not read the vehicles of user {UserId}; suggesting a standard slot", userId);
             return [];

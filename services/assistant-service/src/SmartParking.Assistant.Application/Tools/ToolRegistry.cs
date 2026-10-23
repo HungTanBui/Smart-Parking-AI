@@ -39,6 +39,10 @@ public sealed class ToolRegistry
         {
             throw;
         }
+        catch (BackendSessionExpiredException)
+        {
+            throw;   // the API answers 401 so the frontend refreshes the token and resends the question
+        }
         catch (BackendFeatureUnavailableException ex)
         {
             // Not a failure, so no "try again"; worded for the user because the model repeats it
