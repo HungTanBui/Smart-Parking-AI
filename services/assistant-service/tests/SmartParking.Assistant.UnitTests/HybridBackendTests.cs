@@ -139,7 +139,7 @@ public class HybridBackendTests
 
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.BadGateway)]
     public async Task A_backend_failure_is_reported_not_replaced_by_mock_data(HttpStatusCode status)
     {
@@ -151,6 +151,21 @@ public class HybridBackendTests
 
         // Assert
         await Assert.ThrowsAsync<HttpRequestException>(call);
+    }
+
+    [Fact]
+    public async Task A_refused_user_token_is_a_session_expiry_not_a_backend_failure()
+    {
+        // Arrange: the Backend answers 401 to the forwarded JWT (expired, logged out, or logged in elsewhere)
+        var client = new HybridParkingBackendClient(new Factory(new FakeBackend(HttpStatusCode.Unauthorized, "{}")), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+
+        // Act
+        var vehicles = () => client.GetUserVehiclesAsync("b2c1e0f4-guid", CancellationToken.None);
+        var profile = () => AssistantOrchestrator.LoadProfileAsync(client, "b2c1e0f4-guid", NullLogger.Instance, CancellationToken.None);
+
+        // Assert: not swallowed as "no profile", so the API can answer 401 and the frontend refreshes the token
+        await Assert.ThrowsAsync<BackendSessionExpiredException>(vehicles);
+        await Assert.ThrowsAsync<BackendSessionExpiredException>(profile);
     }
 
     private const string NguyenHueGuid = "356ddfb6-8a11-469b-af6a-9f092b92c9a0", OtherGuid = "11111111-2222-3333-4444-555555555555";

@@ -71,7 +71,7 @@ public sealed class AssistantOrchestrator
         {
             return await backend.GetProfileAsync(userId, ct);
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
             logger.LogWarning(ex, "Could not load the profile of user {UserId}; answering without it", userId);
             return null;
@@ -246,7 +246,7 @@ public sealed class AssistantOrchestrator
                 return new ServerAnswer(floors);
             if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
             _logger.LogWarning(ex, "Could not answer from Backend data; leaving the question to the model");
         }

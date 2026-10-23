@@ -44,6 +44,16 @@
               }
             }
           },
+          "401": {
+            "description": "errorCode SESSION_EXPIRED: the Backend refused the user's session (expired, logged out, or logged in elsewhere). The turn is not saved: refresh the token and resend the message, or send the user to the login page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectApiResponse"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too Many Requests",
             "content": {

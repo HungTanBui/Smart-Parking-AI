@@ -76,7 +76,14 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
-        return await http.CreateClient(HttpClientName).SendAsync(request, ct);
+        var response = await http.CreateClient(HttpClientName).SendAsync(request, ct);
+        // The user's token was refused: an expired or ended session, not a Backend failure
+        if (bearer is not null && response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            response.Dispose();
+            throw new BackendSessionExpiredException();
+        }
+        return response;
     }
 
     private async Task<T?> GetAsync<T>(string path, string? bearer, CancellationToken ct)
