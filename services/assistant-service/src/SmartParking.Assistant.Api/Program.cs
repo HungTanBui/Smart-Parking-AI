@@ -124,6 +124,20 @@ if (app.Environment.AllowsTestTools())
 app.UseHttpsRedirection();
 app.UseCors("frontend");
 app.UseAuthentication();
+// Guests may chat, so a rejected token would silently turn a signed-in user into a guest: answer 401 instead,
+// the frontend then refreshes the token and resends. Skipped when no key is configured (everyone is a guest).
+if (!string.IsNullOrWhiteSpace(jwt.PublicKeyPem) || !string.IsNullOrWhiteSpace(jwt.SigningKey))
+    app.Use(async (ctx, next) =>
+    {
+        if (ctx.User.Identity?.IsAuthenticated != true
+            && ctx.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await ctx.Response.WriteAsJsonAsync(ApiResponse<object>.Fail("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.", ErrorCodes.SessionExpired));
+            return;
+        }
+        await next();
+    });
 app.UseAuthorization();
 app.UseRateLimiter();
 
