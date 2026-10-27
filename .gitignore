@@ -35,3 +35,5 @@ services/assistant-service/tools/landmarks/.cache/
 # Coverage / SonarQube output (services/assistant-service/*.bat)
 CoverageReport/
 .sonarqube/
+.coverage
+coverage.xml
