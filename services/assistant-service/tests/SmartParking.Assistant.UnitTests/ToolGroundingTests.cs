@@ -52,6 +52,8 @@ public class ToolGroundingTests
         Assert.Equal("PLATE_NOT_VERIFIED", error?.ErrorCode);
         Assert.Contains("get_my_vehicles", error!.NextStep);
         Assert.False(ReplyGuard.LeaksInternals(error.ErrorMessage!));
+        Assert.DoesNotContain("654", error.ErrorMessage!);
+        Assert.DoesNotContain("654", error.NextStep!);
     }
 
     [Fact]
