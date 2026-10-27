@@ -13,7 +13,7 @@ rmdir /s /q CoverageReport 2>nul
 
 echo.
 echo [2/3] Dang chay Unit Tests va thu thap Code Coverage (Coverlet)...
-dotnet test tests/SmartParking.Assistant.UnitTests --collect:"XPlat Code Coverage" --results-directory ./TestResults/Assistant -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura,opencover
+dotnet test tests/SmartParking.Assistant.UnitTests --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory ./TestResults/Assistant
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.UnitTests that bai!
     echo Neu assistant-service dang chay va khoa DLL thi tat no truoc.
@@ -22,7 +22,7 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 rem Integration tests host the real API in memory (WebApplicationFactory): no database or LLM needed.
-dotnet test tests/SmartParking.Assistant.IntegrationTests --collect:"XPlat Code Coverage" --results-directory ./TestResults/AssistantApi -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura,opencover
+dotnet test tests/SmartParking.Assistant.IntegrationTests --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory ./TestResults/AssistantApi
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.IntegrationTests that bai!
     pause
@@ -43,8 +43,8 @@ if %ERRORLEVEL% NEQ 0 (
     )
 )
 
-rem Not counted: hosting/wiring and adapters that only call outside services (LLM server, TTS/STT, SerpApi).
-%REPORTGEN_EXE% -reports:"./TestResults/**/coverage.cobertura.xml" -targetdir:"./CoverageReport" -reporttypes:"Html;TextSummary" -assemblyfilters:"-Microsoft.*" -classfilters:"-*Program*;-*DependencyInjection*;-SmartParking.Assistant.Infrastructure.Llm.*;-SmartParking.Assistant.Infrastructure.Speech.*;-SmartParking.Assistant.Infrastructure.Directions.SerpApi*;-*Generated*" -filefilters:"-*.g.cs;-*.generated.cs"
+rem Every layer is counted (LLM, TTS and SerpApi adapters are tested with fake HTTP); only source-generated code is left out.
+%REPORTGEN_EXE% -reports:"./TestResults/**/coverage.cobertura.xml" -targetdir:"./CoverageReport" -reporttypes:"Html;TextSummary" -assemblyfilters:"-Microsoft.*" -classfilters:"-*Generated*" -filefilters:"-*.g.cs;-*.generated.cs"
 
 echo.
 echo =====================================================================

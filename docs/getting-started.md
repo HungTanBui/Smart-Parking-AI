@@ -1,9 +1,9 @@
-# Chạy Navi (trợ lý AI) từ A tới Z
+# Getting started – chạy Navi (trợ lý AI) trên máy
 
 Hướng dẫn cho thành viên team chưa từng chạy AI. Làm lần lượt từ trên xuống, mỗi bước có cách **kiểm tra** xem đã đúng chưa.
 Mọi lệnh chạy trong **PowerShell** trên Windows.
 
-> Cập nhật 21/10/2026. Model AI giờ chạy trên **GPU Kaggle trên mạng**: máy bạn **không cần** cài Ollama, không cần tải model 4 GB.
+> Cập nhật 25/10/2026: cả 3 repo dùng nhánh `features/Implementation_Sprint3` (mọi MR của AI đã vào Sprint3). Model AI chạy trên **GPU Kaggle trên mạng**: máy bạn **không cần** cài Ollama, không cần tải model 4 GB.
 
 ---
 
@@ -55,10 +55,10 @@ cd D:\SmartParking
 
 git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-backend.git
 git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-frontend.git
-git clone -b features/Implementation_AIAssistant https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-ai.git
+git clone -b features/Implementation_Sprint3 https://git.fsoft-academy.edu.vn/hcm26-cpl-net-07/team-01/smart-parking-ai.git
 ```
 
-> **Nhánh:** BE và FE dùng `features/Implementation_Sprint3` (đã có route `/api/assistant`, sửa cổng Docker, bãi A + bãi B trong DB, nút **Chỗ tối ưu (AI)**). AI dùng `features/Implementation_AIAssistant` cho tới khi MR !8 của AI vào Sprint3 (bãi thật, phí, thời gian đi tới bãi); merge rồi thì đổi: `git switch features/Implementation_Sprint3`.
+> **Nhánh:** cả 3 repo dùng `features/Implementation_Sprint3`: đã có route `/api/assistant`, cổng Docker đúng, bãi thật, phí, thời gian đi tới bãi, nút **Chỗ tối ưu (AI)** và tự làm mới phiên đăng nhập. Ai đã clone theo bản hướng dẫn cũ (AI ở nhánh `features/Implementation_AIAssistant`) thì chuyển: `git fetch` rồi `git switch features/Implementation_Sprint3` trong `smart-parking-ai`.
 
 Kết quả:
 
@@ -80,7 +80,9 @@ cd D:\SmartParking\smart-parking-backend
 copy .env.example .env
 ```
 
-Để nguyên giá trị mặc định là chạy được. Mail, Google, Supabase chỉ cần khi thử đăng ký, đăng nhập Google hay ảnh xe: hỏi BE (Tấn Hưng) nếu cần.
+Mở `.env` và **đặt `ADMIN_PASSWORD`** (mật khẩu tài khoản admin được tạo lúc BE chạy lần đầu; giá trị mẫu `your-admin-password` chỉ là chỗ trống). Các dòng khác để nguyên là chạy được.
+
+Mail, Google, Supabase chỉ cần khi thử đăng ký, đăng nhập Google hay ảnh xe. **Mail dùng Gmail và mật khẩu ứng dụng của chính bạn** (`MAIL_SENDER_EMAIL`, `MAIL_PASSWORD`, cách tạo ghi ngay trong `.env.example`); đừng dùng chung Gmail của người khác, và khi thử chỉ gửi mã tới email của chính bạn.
 
 ### 3.2 Chạy
 
@@ -120,7 +122,7 @@ notepad .env
 | Dòng | Giá trị |
 |---|---|
 | `LLM_API_KEY=` | khoá xin từ Lộc |
-| `JWT_SIGNING_KEY=` | **giống hệt** `JWT_SECRET` trong `smart-parking-backend\.env`. Nếu bên BE để trống thì lấy giá trị mặc định ở dòng `JwtSettings__Secret=${JWT_SECRET:-…}` trong `smart-parking-backend\docker-compose.yml` (phần sau dấu `:-`, bỏ dấu `}` cuối) |
+| `JWT_SIGNING_KEY=` | **giống hệt** dòng `JWT_SECRET=` trong `smart-parking-backend\.env` (chép từ `.env.example` của BE nếu bạn chưa đổi) |
 
 > Thiếu hoặc sai `JWT_SIGNING_KEY` thì vẫn chat được, nhưng Navi coi ai cũng là khách: không biết tên, không thấy xe của bạn.
 
@@ -163,7 +165,7 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 
 ## 6. Chat với Navi
 
-1. Mở http://localhost:5173 và **đăng nhập** bằng tài khoản admin có sẵn: email `admin@gmail.com`, mật khẩu là `DefaultAdmin:Password` trong `smart-parking-backend\src\Services\Identity\SmartParking.Identity.API\appsettings.json`.
+1. Mở http://localhost:5173 và **đăng nhập** bằng tài khoản admin có sẵn: email `ADMIN_EMAIL` (mặc định `admin@gmail.com`), mật khẩu `ADMIN_PASSWORD` bạn đặt ở 3.1.
 2. Vào trang bãi xe: http://localhost:5173/lots/lot-central (trang chủ cũng có Navi, nhưng phải đăng nhập Navi mới biết bạn là ai).
 3. Bấm vào Navi ở góc màn hình và gõ câu hỏi.
 
@@ -197,8 +199,6 @@ Kiểm tra: mở http://localhost:5173, thấy trang chủ SPACEIN.
 - gõ trong chat (ở bất kỳ trang nào) *"gợi ý chỗ đỗ ở bãi …"* cũng được; ngoài trang bãi thì bấm nút **Xem ô …** trong chat để mở bản đồ.
 
 Bãi chưa có sơ đồ ô thì Navi nói chưa chỉ được ô cụ thể.
-
-> Cách làm này nằm ở nhánh FE `features/Implementation_NaviAssistant` cho tới khi MR của nó vào Sprint3 (FE Sprint3 vẫn chọn ô ngay trên FE, chỉ bãi A).
 
 ---
 
@@ -235,6 +235,8 @@ Lần sau chạy lại: mở Docker Desktop, chạy lại lệnh ở 3.2, 4.2 (b
 | Đã đăng nhập mà Navi vẫn coi là khách, không thấy xe | `JWT_SIGNING_KEY` khác `JWT_SECRET` của BE | Sửa theo 4.1, rồi chạy lại 4.2 |
 | Navi nói *"chưa rõ số chỗ trống"* | Parking service không chạy hoặc lỗi | `docker ps` xem `parking-service` có `Up` không; kiểm tra 3.3 |
 | Hỏi "xe của tôi" thì Navi báo *hệ thống đang gặp sự cố* | Vehicle service không nhận request | `docker ps` xem `vehicle-service` có `Up` không; `git pull` BE rồi chạy lại 3.2 |
+| Đang chat thì bị đưa về trang đăng nhập (`/login?reason=…`) | Phiên đăng nhập hết hạn và không làm mới được (access token sống 60 phút, `JWT_EXPIRY_MINUTES`) | Đăng nhập lại. Bị liên tục → kiểm tra `JWT_SIGNING_KEY` (4.1) và đồng hồ máy |
+| Không đăng nhập được admin | `ADMIN_PASSWORD` đổi sau lần chạy đầu (tài khoản đã được tạo bằng mật khẩu cũ) | Dùng mật khẩu đã đặt lúc chạy lần đầu, hoặc hỏi BE cách đặt lại |
 | Navi hỏi lại *"Bạn muốn đặt chỗ hay chỉ đường?"* | Thói quen của model; đặt chỗ chưa có API | Bình thường. Chọn chỉ đường |
 
 Xem log khi cần báo lỗi cho Khôi:
