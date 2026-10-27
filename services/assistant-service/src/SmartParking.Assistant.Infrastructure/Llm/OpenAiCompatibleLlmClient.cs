@@ -8,7 +8,8 @@ namespace SmartParking.Assistant.Infrastructure.Llm;
 
 /// <summary>
 /// Self-hosted LLM via the OpenAI API (POST {BaseUrl}chat/completions) with function calling:
-/// Ollama, vLLM, LM Studio, llama.cpp server, TGI... Conversation data never leaves our own infrastructure.
+/// Ollama, vLLM, LM Studio, llama.cpp server, TGI... The conversation (messages and tool results) goes to whatever
+/// LocalLlm:BaseUrl points at, which may be a third-party cloud endpoint – keep personal data out of prompts.
 /// </summary>
 public sealed class OpenAiCompatibleLlmClient : ILlmClient, ILlmHealthCheck
 {
