@@ -43,4 +43,16 @@ public class ValueObjectTests
     [InlineData(3900, "1 giờ 5 phút")]
     public void Durations_are_spoken_in_vietnamese(int seconds, string expected) =>
         Assert.Equal(expected, TravelFormat.Duration(seconds));
+
+    [Theory]
+    [InlineData("Motorbike", "motorbike", "xe máy")]
+    [InlineData("SUV", "car", "ô tô 4–7 chỗ")]
+    [InlineData("Van", "van", "xe 9–16 chỗ")]
+    [InlineData("TRUCK", "truck", "xe tải nhỏ")]
+    public void Vehicle_types_map_to_the_lot_group_and_its_label(string vehicleType, string category, string label)
+    {
+        Assert.Equal(category, SmartParking.Assistant.Domain.Enums.VehicleCategories.FromVehicleType(vehicleType));
+        Assert.Equal(label, SmartParking.Assistant.Domain.Enums.VehicleCategories.Label(category));
+        Assert.Equal("bus", SmartParking.Assistant.Domain.Enums.VehicleCategories.Label("bus"));
+    }
 }
