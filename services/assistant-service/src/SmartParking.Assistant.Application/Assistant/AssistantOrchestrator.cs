@@ -14,7 +14,8 @@ public sealed class AssistantOrchestrator
 {
     private const string BlockedReply = "Xin lỗi, mình không thể hỗ trợ yêu cầu này. Bạn cần giúp gì về bãi đỗ xe không?";
     private const string EmptyReply = "Xin lỗi, mình chưa tạo được câu trả lời. Bạn có thể hỏi lại ngắn gọn hơn không?";
-    private const string TooManyStepsReply = "Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
+    private const string ProfileAnsweredNote = "(Máy chủ đã trả lời người dùng thông tin hồ sơ của họ.)";
+    private const string TooManyStepsReply ="Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
 
     private readonly LlmRouter _llm;
     private readonly ToolRegistry _tools;
@@ -101,7 +102,8 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            var serverAnswer = ProfileQuestion.Answer(input.Message, context) is { } profileAnswer
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
+            var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
                 : await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
             string? reply = serverAnswer?.Reply;
@@ -213,7 +215,8 @@ public sealed class AssistantOrchestrator
                 return result;   // this turn is not written to history
             }
 
-            if (replyIsSynthetic) working.Add(LlmMessage.Assistant(reply));
+            // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
+            if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is null ? reply : ProfileAnsweredNote));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);

@@ -110,8 +110,9 @@ public static partial class SpotSuggestion
         // Warm wording (Khôi asked for a caring, flattering tone), but every reason states a fact of the slot
         var reasons = new List<string> { "Ô đang trống sẵn chờ bạn" };
         if (best.Type == LotSlotType.EvCharging)
+            // No plate number: the reply is kept in the conversation history and read aloud by TTS
             reasons.Add(ev is not null
-                ? $"Có trụ sạc để xe điện {ev.PlateNumber} của bạn vừa gửi vừa sạc đầy pin"
+                ? "Có trụ sạc để xe điện của bạn vừa gửi vừa sạc đầy pin"
                 : "Có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin");
         if (best.IsNearElevator) reasons.Add("Sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))

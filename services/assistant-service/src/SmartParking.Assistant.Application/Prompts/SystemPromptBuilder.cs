@@ -18,19 +18,12 @@ public static class SystemPromptBuilder
         sb.AppendLine(context.IsAuthenticated
             ? "- Người dùng ĐÃ đăng nhập."
             : "- Người dùng CHƯA đăng nhập (khách vãng lai): không xem được xe/phiên đỗ/đặt chỗ; nếu cần, hướng dẫn đăng nhập.");
-        if (context.Profile is { } p)
-            sb.AppendLine($"- Hồ sơ người dùng: tên {Clip(p.FullName)}, SĐT {(string.IsNullOrWhiteSpace(p.PhoneNumber) ? "chưa cập nhật" : Clip(p.PhoneNumber))}, email {Clip(p.MaskedEmail)}.");
+        // The profile (name, phone, email) stays out of the prompt: the LLM endpoint may be a third party,
+        // and profile questions are answered by the server (ProfileQuestion) without the model.
         sb.Append(context.Location is null
             ? "- Chưa có vị trí thiết bị. Muốn tìm bãi gần: đề nghị bật định vị, hoặc hỏi khu vực rồi dùng get_parking_lots."
             : "- Đã có vị trí GPS của thiết bị; search_nearby_parking_lots tự dùng vị trí này, không hỏi toạ độ.");
         return sb.ToString();
-    }
-
-    // User-editable text goes into the prompt: keep it one short line.
-    private static string Clip(string value)
-    {
-        var line = value.ReplaceLineEndings(" ").Trim();
-        return line.Length <= 100 ? line : line[..100];
     }
 
     public static string BuildStatic(ToolContext context)

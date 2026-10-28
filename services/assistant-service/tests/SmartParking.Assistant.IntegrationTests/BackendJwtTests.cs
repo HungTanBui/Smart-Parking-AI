@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -50,12 +51,39 @@ public class BackendJwtTests(BackendJwtTests.Factory factory) : IClassFixture<Ba
         Assert.Equal(expected, response.StatusCode);
     }
 
-    private static string Token(string key, string issuer) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    // A rejected token must not silently downgrade a signed-in user to a guest: 401 so the frontend refreshes it.
+    [Theory]
+    [InlineData("another-key-that-is-also-32-bytes-long!!", 10)]
+    [InlineData(SigningKey, -10)]
+    public async Task Chat_answers_401_session_expired_for_a_rejected_token(string key, int expiresInMinutes)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", Token(key, "SmartParking.Identity", expiresInMinutes));
+
+        var response = await client.PostAsJsonAsync("/api/assistant/chat", new { message = "" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("SESSION_EXPIRED", body.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task Chat_still_serves_guests_without_a_token()
+    {
+        var response = await factory.CreateClient().PostAsJsonAsync("/api/assistant/chat", new { message = "" });
+
+        // An empty message is refused by validation, not by authentication
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private static string Token(string key, string issuer, int expiresInMinutes = 10) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
     {
         Issuer = issuer,
         Audience = "SmartParking.Clients",
         Subject = new ClaimsIdentity([new Claim("sub", Guid.NewGuid().ToString()), new Claim("sessionId", Guid.NewGuid().ToString())]),
-        Expires = DateTime.UtcNow.AddMinutes(10),
+        NotBefore = DateTime.UtcNow.AddMinutes(Math.Min(0, expiresInMinutes) - 5),
+        Expires = DateTime.UtcNow.AddMinutes(expiresInMinutes),
         SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256)
     });
 }

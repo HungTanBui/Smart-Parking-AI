@@ -31,9 +31,11 @@ public static class ToolGrounding
         if (call.Name == "prepare_reservation"
             && new ToolArguments(call.Arguments).GetString("plate_number") is { } plate
             && !PlateIsKnown(Normalize(plate), history))
+            // The plate is usually one the model made up: echoing it reads like another user's car, so the message stays generic.
             return ToolResult.Error(PlateNotVerified,
-                $"biển số {plate} chưa có trong danh sách xe của bạn. Bạn chọn giúp mình một xe đã đăng ký hoặc kiểm tra lại biển số nhé.",
-                "Không tự đoán biển số. Gọi get_my_vehicles để lấy biển số; nếu người dùng có nhiều xe mà chưa nói rõ xe nào thì hỏi lại họ.");
+                "mình chưa thấy biển số này trong danh sách xe của bạn. Bạn chọn giúp mình một xe đã đăng ký hoặc cho mình biển số xe nhé.",
+                "Không tự đoán biển số và không nhắc lại biển số vừa đoán. Gọi get_my_vehicles để lấy biển số; " +
+                "nếu người dùng có nhiều xe mà chưa nói rõ xe nào thì hỏi lại họ.");
 
         return null;
     }
