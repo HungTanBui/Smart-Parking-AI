@@ -54,7 +54,9 @@ public class SpotSuggestionTests
 
         // Assert
         Assert.Equal("2-E03", answer.Action?.SlotCode);
-        Assert.Contains("\n- Có trụ sạc để xe điện 30A-999.99 của bạn vừa gửi vừa sạc đầy pin", answer.Reply);
+        Assert.Contains("\n- Có trụ sạc để xe điện của bạn vừa gửi vừa sạc đầy pin", answer.Reply);
+        // The reply is stored in the conversation and read aloud: no plate number in it
+        Assert.DoesNotContain("30A-999.99", answer.Reply);
     }
 
     [Fact]

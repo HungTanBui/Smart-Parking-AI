@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -95,6 +96,16 @@ builder.Services.AddRateLimiter(o =>
     });
 });
 
+// ── Client IP behind the Gateway ────────────────────────────────
+// Every request arrives from the Gateway, so without this all guests share one rate limit bucket.
+// X-Forwarded-For is trusted only from the configured proxy networks (plus loopback), so a direct caller cannot forge it.
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    foreach (var network in config.GetSection("ForwardedHeaders:KnownNetworks").Get<string[]>() ?? [])
+        o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+});
+
 // ── Layers ──────────────────────────────────────────────────────
 builder.Services.AddApplication(config);
 builder.Services.AddInfrastructure(config);
@@ -109,6 +120,7 @@ app.Logger.LogInformation("LLM providers (in priority order): {Providers}; self-
 if (string.IsNullOrWhiteSpace(jwt.PublicKeyPem) && string.IsNullOrWhiteSpace(jwt.SigningKey))
     app.Logger.LogWarning("Neither Jwt:PublicKeyPem nor Jwt:SigningKey is configured → every request is treated as a guest (except the dev header in Development/Demo).");
 
+app.UseForwardedHeaders();
 app.UseApiExceptionHandler();
 
 if (app.Environment.AllowsTestTools())
