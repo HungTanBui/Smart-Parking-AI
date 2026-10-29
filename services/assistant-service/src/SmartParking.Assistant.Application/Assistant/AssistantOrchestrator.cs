@@ -102,7 +102,7 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context) ?? GuestBooking.Answer(input.Message, context);
             var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
                 : await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
