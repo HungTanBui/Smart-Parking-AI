@@ -15,6 +15,8 @@ public sealed class AssistantTurnResult
     public required string ConversationId { get; init; }
     public string Reply { get; set; } = "";
     public bool Degraded { get; set; }
+    /// <summary>The reply was written by the server (Backend data or a fixed sentence), not by the model.</summary>
+    public bool ReplyIsSynthetic { get; set; }
     /// <summary>Why fallback mode kicked in (NotConfigured, RateLimited, Timeout...) – returned only in debug.</summary>
     public string? DegradedReason { get; set; }
     public List<AssistantAction> Actions { get; } = [];

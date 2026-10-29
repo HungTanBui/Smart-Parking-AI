@@ -6,7 +6,8 @@ namespace SmartParking.Assistant.Application.Tools.ParkingLots;
 /// Duration the user states, in minutes: "1 tiếng rưỡi" = 90, "hai tiếng" = 120, "nửa tiếng" = 30, "45 phút",
 /// "1 tiếng 30 phút", "1 tiếng 30", and a clock range "từ 6 giờ chiều tới 7 giờ sáng hôm sau" = 780.
 /// Eval 11/10/2026 (r100): model v3 turned "1 tiếng rưỡi" into 150 minutes.
-/// A lone "N giờ" is not read because it clashes with clock time ("lúc 3 giờ chiều"); two or more durations in a sentence → no guess.
+/// A lone "N giờ" is read only next to a stay word ("gửi 3 giờ", "25 giờ hết bao nhiêu") since it clashes with clock time ("lúc 3 giờ chiều");
+/// two or more durations in a sentence → no guess.
 /// </summary>
 internal static partial class DurationMention
 {
@@ -18,6 +19,10 @@ internal static partial class DurationMention
     // "tu 6 gio chieu toi 7 gio sang hom sau", "tu 8h den 10h30": folded "tới" and "tối" are both "toi", hence the optional part of day first
     [GeneratedRegex(@"\btu\s+(?<a>\d{1,2})\s*(?:gio|h)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\s+(?:toi|den)\s+(?<b>\d{1,2})\s*(?:gio|h)(?:\s*(?<bm>[0-5]?\d))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex ClockRangeRegex();
+
+    // A lone "N giờ" only as a stay: "gửi (xe máy) 3 giờ", "trong 2 giờ", "25 giờ hết bao nhiêu" (team audit 29/10); "lúc 3 giờ chiều" stays a clock time
+    [GeneratedRegex(@"(?:\b(?:gui|do|trong)(?:\s+(?!luc\b)[a-z]+){0,3}\s+(?<sh>\d{1,3})\s*gio|\b(?<eh>\d{1,3})\s*gio(?=\s+(?:thi\s+)?(?:het|tinh|bao nhieu|mat)))\b(?!\s+(?:sang|trua|chieu|toi|dem|kem|\d))")]
+    private static partial Regex StayHoursRegex();
 
     private static int? ClockMinutes(Group hour, Group minute, Group partOfDay)
     {
@@ -37,6 +42,8 @@ internal static partial class DurationMention
             return to > from ? to - from : to - from + 24 * 60;   // an end before the start is on the next day
 
         var matches = DurationRegex().Matches(folded);
+        if (matches.Count == 0 && !folded.Contains("luc ") && StayHoursRegex().Matches(folded) is [var stay])
+            return 60 * int.Parse(stay.Groups["sh"].Success ? stay.Groups["sh"].Value : stay.Groups["eh"].Value);
         if (matches.Count != 1) return null;
 
         var m = matches[0];

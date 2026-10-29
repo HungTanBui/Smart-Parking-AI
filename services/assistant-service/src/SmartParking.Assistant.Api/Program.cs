@@ -94,6 +94,11 @@ builder.Services.AddRateLimiter(o =>
             QueueLimit = 0
         });
     });
+
+    // Replies are played once or twice each; this only stops a script from looping over /speech
+    o.AddPolicy(AssistantEndpoints.SpeechRateLimitPolicy, http => RateLimitPartition.GetFixedWindowLimiter(
+        $"speech:{http.Connection.RemoteIpAddress}",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
 // ── Client IP behind the Gateway ────────────────────────────────

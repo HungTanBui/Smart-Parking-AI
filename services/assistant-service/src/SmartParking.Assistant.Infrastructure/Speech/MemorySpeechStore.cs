@@ -15,15 +15,18 @@ public sealed partial class MemorySpeechStore(IMemoryCache cache, IOptions<TtsOp
     private const int MaxCachedAudioBytes = 4 * 1024 * 1024;
     private readonly TtsOptions _options = options.Value;
 
-    public string Register(string text)
+    public string Register(string text, string? owner = null)
     {
         var id = Guid.NewGuid().ToString("N");
-        cache.Set(TextKey(id), text, TimeSpan.FromMinutes(_options.SpeechTtlMinutes));
+        cache.Set(TextKey(id), (text, owner), TimeSpan.FromMinutes(_options.SpeechTtlMinutes));
         return id;
     }
 
-    public string? GetText(string speechId) =>
-        IdPattern().IsMatch(speechId) && cache.TryGetValue(TextKey(speechId), out string? text) ? text : null;
+    public string? GetText(string speechId, string? owner = null) =>
+        IdPattern().IsMatch(speechId) && cache.TryGetValue(TextKey(speechId), out (string Text, string? Owner) entry)
+                                      && (entry.Owner is null || entry.Owner == owner)
+            ? entry.Text
+            : null;
 
     public byte[]? GetAudio(string spokenText) =>
         cache.TryGetValue(AudioKey(spokenText), out byte[]? audio) ? audio : null;

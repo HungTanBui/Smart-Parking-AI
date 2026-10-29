@@ -5,6 +5,7 @@ namespace SmartParking.Assistant.Api.Endpoints;
 public static class AssistantEndpoints
 {
     public const string RateLimitPolicy = "assistant";
+    public const string SpeechRateLimitPolicy = "assistant-speech";
 
     public static IEndpointRouteBuilder MapAssistantEndpoints(this IEndpointRouteBuilder app)
     {
@@ -34,11 +35,11 @@ public static class AssistantEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound);
 
-        // Not rate limited: it only plays a speechId issued by /chat (already rate limited) and the audio is cached.
+        // Its own limit: it only plays a speechId issued by /chat to the same caller, but each miss can cost a TTS call.
         group.MapGet("/speech/{speechId}", StreamSpeechAsync)
             .WithName("AssistantSpeech")
             .WithSummary("Stream the spoken reply (16-bit PCM, 24 kHz, mono) – use the speechId from the /chat response")
-            .DisableRateLimiting()
+            .RequireRateLimiting(SpeechRateLimitPolicy)
             .Produces(StatusCodes.Status200OK, contentType: SpeechAudioFormat.ContentType)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .Produces<ApiResponse<object>>(StatusCodes.Status503ServiceUnavailable);
@@ -55,7 +56,7 @@ public static class AssistantEndpoints
         ILoggerFactory loggerFactory,
         CancellationToken ct)
     {
-        var text = store.GetText(speechId);
+        var text = store.GetText(speechId, Caller(http));
         if (text is null)
         {
             http.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -119,8 +120,11 @@ public static class AssistantEndpoints
         }
     }
 
-    private static string? RegisterSpeech(ISpeechStore store, ITextToSpeech tts, string reply) =>
-        tts.IsConfigured && !string.IsNullOrWhiteSpace(reply) ? store.Register(reply) : null;
+    private static string? RegisterSpeech(ISpeechStore store, ITextToSpeech tts, string reply, HttpContext http) =>
+        tts.IsConfigured && !string.IsNullOrWhiteSpace(reply) ? store.Register(reply, Caller(http)) : null;
+
+    // The audio element sends no token, so the speechId is bound to the client IP (forwarded by the Gateway)
+    private static string? Caller(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
 
     private static async Task<IResult> ChatAsync(
         ChatRequest request,
@@ -162,7 +166,7 @@ public static class AssistantEndpoints
 
         var result = await orchestrator.ChatAsync(new ChatTurnInput(message, request.ConversationId, channel, location, providerOverride), ct);
         return Results.Ok(ApiResponse<ChatResponseData>.Ok(
-            ChatResponseData.From(result, options.Value.IncludeDebugInfo, RegisterSpeech(speech, tts, result.Reply)),
+            ChatResponseData.From(result, options.Value.IncludeDebugInfo, RegisterSpeech(speech, tts, result.Reply, http)),
             result.Degraded ? "Trợ lý AI tạm gián đoạn, đang dùng chế độ dự phòng." : "Xử lý thành công."));
     }
 
@@ -173,10 +177,11 @@ public static class AssistantEndpoints
         AssistantOrchestrator orchestrator,
         ISpeechStore speech,
         ITextToSpeech tts,
+        HttpContext http,
         CancellationToken ct)
     {
         var resolution = await orchestrator.ResolvePendingActionAsync(conversationId, actionId, request.Confirm, ct);
-        var data = ChatResponseData.From(conversationId, resolution, RegisterSpeech(speech, tts, resolution.Message));
+        var data = ChatResponseData.From(conversationId, resolution, RegisterSpeech(speech, tts, resolution.Message, http));
 
         return resolution.Status switch
         {

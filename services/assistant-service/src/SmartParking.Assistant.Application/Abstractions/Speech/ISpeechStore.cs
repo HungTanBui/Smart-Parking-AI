@@ -6,9 +6,11 @@ namespace SmartParking.Assistant.Application.Abstractions.Speech;
 /// </summary>
 public interface ISpeechStore
 {
-    string Register(string text);
+    /// <param name="owner">Who may play it back (the caller's IP): a leaked speechId does not let someone else hear a reply.</param>
+    string Register(string text, string? owner = null);
 
-    string? GetText(string speechId);
+    /// <summary>The text, or null when the id is unknown, expired or registered for another owner.</summary>
+    string? GetText(string speechId, string? owner = null);
 
     byte[]? GetAudio(string spokenText);
 

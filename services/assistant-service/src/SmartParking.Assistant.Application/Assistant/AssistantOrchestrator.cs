@@ -222,6 +222,7 @@ public sealed class AssistantOrchestrator
                 conversation.AddPendingAction(pending, context.Now);
 
             result.Reply = reply;
+            result.ReplyIsSynthetic = replyIsSynthetic;
             if (!replyIsSynthetic) result.KeepNavigateButtonsNamedIn(reply);
             result.ElapsedMs = stopwatch.ElapsedMilliseconds;
 
@@ -248,6 +249,7 @@ public sealed class AssistantOrchestrator
             if (FloorQuestion.IsAsked(message) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } floors)
                 return new ServerAnswer(floors);
             if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
+            if (LotComparison.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } comparison) return new ServerAnswer(comparison);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {

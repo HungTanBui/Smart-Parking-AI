@@ -48,7 +48,7 @@ internal sealed record LotView(
     {
         var amenities = new List<string>();
         if (lot.HasCoveredRoof) amenities.Add("có mái che");
-        if (lot.HasEvCharging) amenities.Add(lot.FreeChargingSlots is { } freeCharging ? $"sạc xe điện (còn {freeCharging} ô sạc trống)" : "sạc xe điện");
+        if (lot.HasEvCharging) amenities.Add(lot.FreeChargingSlots is { } freeCharging ? $"sạc xe điện, còn {freeCharging} ô sạc trống" : "sạc xe điện");
         if (lot.HasElevator) amenities.Add("gần thang máy");
 
         return new LotView(
@@ -82,7 +82,8 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
     public override string Description =>
         "Tìm bãi đỗ quanh vị trí GPS hiện tại của người dùng (vị trí lấy tự động từ thiết bị, KHÔNG hỏi toạ độ). " +
         "Kết quả sắp theo khoảng cách, có số chỗ trống thời gian thực, giá giờ, giá qua đêm, tiện ích. " +
-        "Dùng khi người dùng hỏi bãi gần đây / gần nhất / còn chỗ quanh đây / gợi ý bãi.";
+        "Dùng khi người dùng hỏi bãi gần đây / gần nhất / còn chỗ quanh đây / gợi ý bãi. " +
+        "distance_km là đường chim bay: nói \"cách khoảng … km (đường chim bay)\".";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
     [
@@ -137,7 +138,8 @@ public sealed class GetParkingLotsTool(IParkingBackendClient backend, IOptions<A
     public override string Description =>
         "Tra cứu bãi đỗ trong hệ thống theo ID hoặc theo khu vực/tên địa điểm (thành phố, quận, đường, toà nhà, trường học). " +
         "Hệ thống có bãi ở TP.HCM, Hà Nội (Hòa Lạc), Đà Nẵng, Cần Thơ, Quy Nhơn. Dùng khi chưa có GPS hoặc người dùng nêu địa điểm. " +
-        "Chỉ có distance_km khi biết vị trí người dùng; không có thì KHÔNG được nêu khoảng cách.";
+        "Chỉ có distance_km khi biết vị trí người dùng; không có thì KHÔNG được nêu khoảng cách. " +
+        "distance_km là đường chim bay: nói \"cách khoảng … km (đường chim bay)\"; quãng đường lái xe phải lấy từ get_directions.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
     [
