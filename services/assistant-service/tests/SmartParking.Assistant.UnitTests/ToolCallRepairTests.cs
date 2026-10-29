@@ -174,6 +174,11 @@ public class ToolCallRepairTests
     [InlineData("gửi nửa tiếng hết bao nhiêu", 30)]
     [InlineData("gửi 1 tiếng 30 phút", 90)]
     [InlineData("gửi 45 phút", 45)]
+    [InlineData("gửi 2 tiếng 30", 150)]
+    [InlineData("gửi 3 tiếng 8 giờ sáng mai", 180)]   // "8 giờ" is the clock, not 8 more minutes
+    [InlineData("tôi gửi từ 6 giờ chiều tới 7 giờ sáng hôm sau", 780)]
+    [InlineData("gửi từ 8h đến 10h30", 150)]
+    [InlineData("từ 9 giờ tối đến 2 giờ sáng", 300)]
     [InlineData("gửi xe 3 giờ ở bãi 20k/Chiếc hết bao nhiêu tiền", null)]   // "giờ" clashes with clock time → no guess
     [InlineData("2 tiếng hay 3 tiếng thì rẻ hơn", null)]                     // 2 durations → no guess
     public void Reads_duration_from_user_message(string message, int? minutes) =>
