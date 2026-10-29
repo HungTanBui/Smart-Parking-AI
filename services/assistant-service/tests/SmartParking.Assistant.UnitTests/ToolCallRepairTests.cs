@@ -179,7 +179,13 @@ public class ToolCallRepairTests
     [InlineData("tôi gửi từ 6 giờ chiều tới 7 giờ sáng hôm sau", 780)]
     [InlineData("gửi từ 8h đến 10h30", 150)]
     [InlineData("từ 9 giờ tối đến 2 giờ sáng", 300)]
-    [InlineData("gửi xe 3 giờ ở bãi 20k/Chiếc hết bao nhiêu tiền", null)]   // "giờ" clashes with clock time → no guess
+    [InlineData("gửi xe 3 giờ ở bãi 20k/Chiếc hết bao nhiêu tiền", 180)]   // Khôi 29/10: "gửi … N giờ" is a stay
+    [InlineData("giá gửi xe máy 3 giờ", 180)]
+    [InlineData("gửi xe 25 giờ hết bao nhiêu", 1500)]
+    [InlineData("25 giờ thì hết bao nhiêu", 1500)]
+    [InlineData("gửi xe lúc 3 giờ ở bãi B", null)]                          // a clock time
+    [InlineData("gửi xe 3 giờ chiều nay", null)]
+    [InlineData("bãi B mở cửa mấy giờ", null)]
     [InlineData("2 tiếng hay 3 tiếng thì rẻ hơn", null)]                     // 2 durations → no guess
     public void Reads_duration_from_user_message(string message, int? minutes) =>
         Assert.Equal(minutes, DurationMention.Find(message));

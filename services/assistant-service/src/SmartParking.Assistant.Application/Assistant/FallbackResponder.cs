@@ -37,7 +37,7 @@ public sealed class FallbackResponder(IParkingBackendClient backend, IOptions<As
                     {
                         sb.Append(channel == AssistantChannel.Voice ? " " : "\n- ");
                         var distance = n.DistanceKm.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',');
-                        sb.Append($"{n.Lot.Name}, cách {distance} km, {(n.Lot.SpotsUnknown ? "chưa rõ số chỗ trống" : $"còn {n.Lot.AvailableSpots} chỗ")}, {Money.Format(n.Lot.HourlyRate)}/giờ.");
+                        sb.Append($"{n.Lot.Name}, cách khoảng {distance} km (đường chim bay), {(n.Lot.SpotsUnknown ? "chưa rõ số chỗ trống" : $"còn {n.Lot.AvailableSpots} chỗ")}, {Money.Format(n.Lot.HourlyRate)}/giờ.");
                         actions.Add(AssistantAction.Navigate(n.Lot));
                     }
                 }

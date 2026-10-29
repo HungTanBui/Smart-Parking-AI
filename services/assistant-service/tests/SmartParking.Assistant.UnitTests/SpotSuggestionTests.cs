@@ -167,6 +167,20 @@ public class SpotSuggestionTests
         Assert.Equal("G-D10", allTaken.Action?.SlotCode);
     }
 
+    [Fact]
+    public void Asking_only_whether_there_is_a_charger_answers_without_picking_a_slot()
+    {
+        // Act
+        var yes = SpotSuggestion.Choose(LotA, [], [Slot("G-D10", 0), Slot("1-E03", 1, LotSlotType.EvCharging)], wantsCharging: true, pickSlot: false);
+        var none = SpotSuggestion.Choose(LotA, [], [Slot("G-D10", 0)], wantsCharging: true, pickSlot: false);
+
+        // Assert
+        Assert.Null(yes.Action);
+        Assert.StartsWith("Bãi xe nhiều tầng A có 1 ô sạc xe điện, còn 1 ô trống. Bạn muốn mình chọn giúp", yes.Reply);
+        Assert.Null(none.Action);
+        Assert.StartsWith("Bãi xe nhiều tầng A không có ô sạc xe điện. Bạn muốn", none.Reply);
+    }
+
     [Theory]
     [InlineData("bãi nào có trụ sạc xe điện?")]   // searches lots, not a slot
     [InlineData("bãi nào gần đây còn chỗ?")]

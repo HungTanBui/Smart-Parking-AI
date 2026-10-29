@@ -84,7 +84,7 @@ public sealed class ChatResponseData
         SpeechId = speechId,
         ConversationId = result.ConversationId,
         Reply = result.Reply,
-        IsAiGenerated = !result.Degraded,
+        IsAiGenerated = !result.Degraded && !result.ReplyIsSynthetic,   // a server-built reply (tariff, slot) is not model output
         Degraded = result.Degraded,
         Actions = result.Actions,
         PendingActions = result.PendingActions.Select(PendingActionDto.From).ToList(),
