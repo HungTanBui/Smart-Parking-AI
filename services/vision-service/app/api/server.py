@@ -115,8 +115,8 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
             analysis = spot_analyzer.execute(_decode(body.image, settings), spots)
             if analysis.error_code:
                 raise ApiError(400, analysis.error_code, MESSAGES[analysis.error_code])
-            data = SpotsResult(spots=[_spot_dto(r) for r in analysis.spots], vehicles=analysis.vehicles,
-                               elapsed_ms=analysis.elapsed_ms)
+            log.info("Phân tích %d ô đỗ, %d xe trong %d ms", len(analysis.spots), analysis.vehicles, analysis.elapsed_ms)
+            data = SpotsResult(spots=[_spot_dto(r) for r in analysis.spots], vehicles=analysis.vehicles)
             return ApiResponse[SpotsResult](success=True, message="Phân tích ô đỗ thành công.", data=data)
 
     def openapi() -> dict:
@@ -148,7 +148,8 @@ def _decode(image: str, settings: Settings) -> bytes:
 
 
 def _to_dto(r: PlateRecognition) -> PlateResult:
-    return PlateResult(plate=r.plate_candidate, auto_accepted=r.accepted, vehicle_type=r.vehicle_type.value,
+    return PlateResult(plate=r.plate_candidate, confidence=r.confidence, auto_accepted=r.accepted,
+                       vehicle_type=r.vehicle_type.value,
                        body_type=r.body_type.value if r.body_type else None,
                        cropped_image=_data_url(r.plate_image_jpeg))
 

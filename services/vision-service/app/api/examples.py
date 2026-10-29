@@ -1,4 +1,4 @@
-"""Ví dụ request / response cho Swagger (/docs) và contracts/vision-api.json.
+"""Ví dụ request / response cho Swagger (/docs) và tài liệu API Design (repo documents, SPS_BackEnd/Sprint3/Vision).
 
 Lấy từ response thật của service (ảnh trong eval/ và dataset), chỉ rút gọn chuỗi base64. Khi đổi khuôn response
 ở schemas.py thì sửa cả ở đây – tests/test_api.py kiểm tra ví dụ vẫn khớp schema.
@@ -16,9 +16,9 @@ def _envelope(success: bool, message: str, data: Any = None, error_code: str | N
     return {"success": success, "message": message, "errorCode": error_code, "data": data, "timestamp": TIMESTAMP}
 
 
-def _plate(plate: str | None, auto_accepted: bool, vehicle: str, body: str | None) -> dict:
-    return {"plate": plate, "autoAccepted": auto_accepted, "vehicleType": vehicle, "bodyType": body,
-            "croppedImage": CROPPED}
+def _plate(plate: str | None, confidence: float, auto_accepted: bool, vehicle: str, body: str | None) -> dict:
+    return {"plate": plate, "confidence": confidence, "autoAccepted": auto_accepted, "vehicleType": vehicle,
+            "bodyType": body, "croppedImage": CROPPED}
 
 
 def _example(summary: str, value: Any, description: str | None = None) -> dict:
@@ -74,21 +74,21 @@ ERROR_500 = _json({"internal": _example("Unexpected error (details only in the l
 
 RECOGNIZE_200 = _json({
     "auto_accepted": _example("Confident read → may be processed automatically", _envelope(
-        True, OK_MESSAGE, _plate("51G-999.99", True, "Car", "Sedan")),
+        True, OK_MESSAGE, _plate("51G-999.99", 0.987, True, "Car", "Sedan")),
         "autoAccepted = true only when confidence ≥ 0.90, nothing had to be guessed, the plate sits on a vehicle and "
         "re-reads with tighter crops give the same plate."),
     "low_confidence": _example("Read but not sure → staff confirms", _envelope(
-        True, LOW_MESSAGE, _plate("36A-434.30", False, "Car", "SUV"), "LOW_CONFIDENCE"),
+        True, LOW_MESSAGE, _plate("36A-434.30", 0.712, False, "Car", "SUV"), "LOW_CONFIDENCE"),
         "Show plate + croppedImage to staff to confirm or correct."),
     "multiple_plates": _example("Several clear plates with different numbers → staff confirms which vehicle", _envelope(
-        True, MULTIPLE_MESSAGE, _plate("30G-976.07", False, "Car", "Sedan"), "MULTIPLE_PLATES"),
+        True, MULTIPLE_MESSAGE, _plate("30G-976.07", 0.954, False, "Car", "Sedan"), "MULTIPLE_PLATES"),
         "plate is the clearest plate on a vehicle, but another plate of similar size reads as a different valid "
         "plate, so the AI cannot tell which vehicle is at the gate."),
     "plate_not_read": _example("Vehicle found but the plate could not be read → staff types it", _envelope(
-        True, NOT_READ_MESSAGE, _plate(None, False, "Car", None), "PLATE_NOT_READ"),
+        True, NOT_READ_MESSAGE, _plate(None, 0.0, False, "Car", None), "PLATE_NOT_READ"),
         "plate = null; croppedImage is the area where the plate was expected."),
     "motorbike": _example("Motorbike (bodyType only for passenger cars)", _envelope(
-        True, OK_MESSAGE, _plate("59X1-123.45", True, "Motorbike", None))),
+        True, OK_MESSAGE, _plate("59X1-123.45", 0.971, True, "Motorbike", None))),
 })
 
 SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, the next one is empty", _envelope(True, "Phân tích ô đỗ thành công.", {
@@ -100,13 +100,13 @@ SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, t
          "bodyType": None, "plate": None, "plateCandidate": None, "status": "Empty", "needsReview": False,
          "message": "Ô trống."},
     ],
-    "vehicles": 1, "elapsedMs": 310})),
+    "vehicles": 1})),
     "wrong_vehicle": _example("Wrong-spot parking: a different plate than the booked one", _envelope(True, "Phân tích ô đỗ thành công.", {
         "spots": [{"spotId": "B2-07", "occupied": True, "occupancyScore": 0.79, "vehicleType": "Car",
                    "vehicleScore": 0.88, "bodyType": "SUV", "plate": "30G-916.32", "plateCandidate": "30G-916.32",
                    "status": "WrongVehicle", "needsReview": True,
                    "message": "Xe 30G-916.32 đỗ vào ô đã đặt cho 51F-888.38."}],
-        "vehicles": 1, "elapsedMs": 296}),
+        "vehicles": 1}),
         "The AI only warns – the Backend decides whether to record a violation. If the plate is uncertain, status = Unverified."),
 })
 
