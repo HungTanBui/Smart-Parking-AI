@@ -13,8 +13,8 @@ public static partial class PriceQuestion
     private const int CompareMinutes = 120;   // a comparison without a stated duration: a typical 2-hour stay
     private const int MaxComparedLots = 5;    // more lots (Mock mode: hundreds) → the model and its search tools
 
-    // On folded text: "bang gia", "gia gui xe", "gia bao nhieu", "bao nhieu tien", "phi gui", "tinh phi", "het bao nhieu"
-    [GeneratedRegex(@"\b(?:bang gia|gia (?:gui|do|ve|ca)|gia (?:o day )?(?:bao nhieu|the nao|sao)|bao nhieu tien|phi (?:gui|do)|tinh phi|het bao nhieu|mat bao nhieu tien)\b")]
+    // On folded text: "bang gia", "gia gui xe", "gia bai B", "gia bao nhieu", "bao nhieu tien", "phi gui", "tinh phi", "het bao nhieu"
+    [GeneratedRegex(@"\b(?:bang gia|gia (?:gui|do|ve|ca|bai)|gia (?:o day )?(?:bao nhieu|the nao|sao)|bao nhieu tien|phi (?:gui|do)|tinh phi|het bao nhieu|mat bao nhieu tien)\b")]
     private static partial Regex AskedPrice();
 
     [GeneratedRegex(@"\b(?:so sanh gia|re hon|re nhat|dat hon|dat nhat|bai nao re)\b")]
@@ -24,21 +24,33 @@ public static partial class PriceQuestion
     [GeneratedRegex(@"\b(?:cua (?:toi|minh|tui)|so du|tai khoan|da gui|dang gui|hoa don)\b")]
     private static partial Regex AboutOwnStay();
 
+    // "gui 13 tieng o bai B" – a stay without any price word; a booking ("dat cho 2 tieng") stays with the booking flow
+    [GeneratedRegex(@"\b(?:gui|do)\b")]
+    private static partial Regex StatesStay();
+
+    // folded "đặt" is also "đắt", so only booking phrases count
+    [GeneratedRegex(@"\b(?:dat (?:cho|truoc|giup|ho|ve)|giu (?:cho|giup)|book|huy|xac nhan)\b")]
+    private static partial Regex AboutBooking();
+
     public static async Task<ServerAnswer?> AnswerAsync(string message, string? previousReply, IParkingBackendClient backend,
         DateTimeOffset now, CancellationToken ct)
     {
         var folded = TextSearch.Fold(message);
         var comparison = AskedComparison().IsMatch(folded);
-        if (!(comparison || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
+        var minutes = DurationMention.Find(message);
+        var statedStay = minutes is not null && StatesStay().IsMatch(folded) && !AboutBooking().IsMatch(folded);
+        if (!(comparison || statedStay || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
 
         var lots = await backend.GetParkingLotsAsync(ct);
         if (lots.Count is 0 or > MaxComparedLots) return null;
-        var minutes = DurationMention.Find(message);
 
         if (comparison) return new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, now, backend, ct));
 
         var named = LotNameMatcher.FindMentioned(message, lots);
-        if ((named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named) is not [var lot]) return null;
+        var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
+        if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
+            return new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, now, backend, ct) : AllTariffs(lots));
+        if (mentioned is not [var lot]) return null;
         if (lot.PriceNote is null or "chưa có bảng giá")
             return new ServerAnswer($"{lot.Name} chưa có bảng giá trên hệ thống nên mình chưa báo giá được. Bạn hỏi giúp mình bãi khác nhé.");
 
@@ -51,6 +63,22 @@ public static partial class PriceQuestion
             ? $"Gửi xe {Stay(stay)} ở {lot.Name} khoảng **{Money.Format(quote.Value!.Amount)}**: " +
               string.Join(". ", quote.Value.Breakdown).TrimEnd('.') + "."
             : quote.ErrorMessage ?? "Mình chưa tính được phí lúc này, bạn thử lại sau ít phút nhé.");
+    }
+
+    private static string AllTariffs(IReadOnlyList<ParkingLotInfo> lots)
+    {
+        var priced = lots.Where(l => l.PriceNote is not (null or "chưa có bảng giá")).ToList();
+        if (priced.Count == 0) return "Các bãi trên hệ thống chưa có bảng giá nên mình chưa báo giá được.";
+        var unpriced = lots.Except(priced).Select(l => l.Name).ToList();
+        var note = unpriced.Count > 0 ? $"{string.Join(", ", unpriced)} chưa có bảng giá. " : "";
+        const string ask = "Bạn cho mình biết định gửi bao lâu, mình tính luôn số tiền cụ thể nhé!";
+        var first = priced[0];
+        if (priced.Count > 1 && priced.All(l => l.PriceNote == first.PriceNote && l.OvernightNote == first.OvernightNote))
+            return $"{string.Join(" và ", priced.Select(l => l.Name))} đang cùng bảng giá: {first.PriceNote}." +
+                   (first.OvernightNote is { } night ? $" Ngoài ra, {night}." : "") + $" {note}{ask}";
+        return "Bảng giá các bãi:\n" +
+               string.Join("\n", priced.Select(l => $"- **{l.Name}**: {l.PriceNote}" + (l.OvernightNote is { } n ? $"; {n}" : ""))) +
+               $"\n{note}{ask}";
     }
 
     /// <summary>"3 tiếng", "1 tiếng 30 phút", "45 phút".</summary>

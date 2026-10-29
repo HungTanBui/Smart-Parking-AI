@@ -255,12 +255,17 @@ public class HybridBackendTests
     }
 
     [Theory]
+    // Expected amounts are what the Session service charges at exit (SessionFeeCalculator, Sprint 3)
     [InlineData("2026-10-21T08:00:00+07:00", 10, 0)]          // grace period
-    [InlineData("2026-10-21T08:00:00+07:00", 90, 30_000)]     // first block
-    [InlineData("2026-10-21T08:00:00+07:00", 180, 45_000)]    // + 90 min = 6 × 15 min × 10.000đ/h
-    [InlineData("2026-10-21T08:00:00+07:00", 100, 32_500)]    // + 10 min rounds up to one 15-min step
-    [InlineData("2026-10-21T21:00:00+07:00", 120, 85_000)]    // 35.000đ + one night
-    [InlineData("2026-10-21T08:00:00+07:00", 30 * 60, 380_000)]   // 255.000đ for 24 h + one 12-h block + one night
+    [InlineData("2026-10-21T08:00:00+07:00", 15, 0)]          // exactly the grace period is still free
+    [InlineData("2026-10-21T08:00:00+07:00", 16, 30_000)]     // first block
+    [InlineData("2026-10-21T08:00:00+07:00", 90, 30_000)]
+    [InlineData("2026-10-21T08:00:00+07:00", 91, 40_000)]     // 105 min after rounding → one started hour
+    [InlineData("2026-10-21T08:00:00+07:00", 120, 40_000)]
+    [InlineData("2026-10-21T08:00:00+07:00", 180, 50_000)]    // 90 min after the first block = 2 started hours
+    [InlineData("2026-10-21T21:00:00+07:00", 120, 40_000)]    // no overnight fee
+    [InlineData("2026-10-21T08:00:00+07:00", 24 * 60, 260_000)]   // 30.000đ + 23 started hours
+    [InlineData("2026-10-21T08:00:00+07:00", 30 * 60, 335_000)]   // 260.000đ for 24 h + one 12-h block
     public async Task The_fee_follows_the_lot_tariff_from_the_backend(string start, int minutes, int expected)
     {
         // Arrange
@@ -602,10 +607,15 @@ public class HybridBackendTests
     private static readonly DateTimeOffset Morning = new(2026, 10, 22, 9, 0, 0, TimeSpan.FromHours(7));
 
     [Theory]
-    [InlineData("Bảng giá bãi Nguyễn Huệ thế nào?", null, "Bảng giá Bãi xe Nguyễn Huệ: dưới 15 phút miễn phí; 30.000đ cho 90 phút đầu")]
-    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **45.000đ**")]
+    [InlineData("Bảng giá bãi Nguyễn Huệ thế nào?", null, "Bảng giá Bãi xe Nguyễn Huệ: gửi không quá 15 phút miễn phí; 30.000đ cho 90 phút đầu, sau đó 10.000đ mỗi giờ (chưa đủ giờ tính tròn 1 giờ)")]
+    [InlineData("giá bãi Nguyễn Huệ", null, "Bảng giá Bãi xe Nguyễn Huệ:")]
+    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **50.000đ**: 30.000đ cho 90 phút đầu + 2 giờ tiếp theo")]
+    [InlineData("gui 13 tieng o bai Nguyen Hue", null, "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
+    [InlineData("gửi 13 tiếng ở bãi Nguyễn Huệ đắt không", null, "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
     [InlineData("gửi 1 tiếng rưỡi thì hết bao nhiêu?", "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ.",
         "Gửi xe 1 tiếng 30 phút ở Bãi xe Nguyễn Huệ khoảng **30.000đ**")]
+    [InlineData("toi gui tu 6 gio chieu toi 7 gio sang hom sau thi het bao nhieu", "Bảng giá Bãi xe Nguyễn Huệ: ...",
+        "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
     [InlineData("Bãi Thảo Điền giá bao nhiêu?", null, "Bãi xe Thảo Điền chưa có bảng giá trên hệ thống")]
     public async Task A_price_question_is_answered_from_the_backend_tariff(string message, string? previousReply, string expectedStart)
     {
@@ -636,16 +646,33 @@ public class HybridBackendTests
         // Act
         var answer = await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, LotClient(ParkingService()), Morning, CancellationToken.None);
 
-        // Assert: 2 hours = 30.000đ for 90 minutes + 30 minutes × 10.000đ/hour
+        // Assert: 2 hours = 30.000đ for 90 minutes + the 30 minutes left charged as a whole hour, as the Session service does
         Assert.Equal(string.Join("\n",
-            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 35.000đ", " Bãi xe Thảo Điền chưa có bảng giá."), answer!.Reply);
+            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 40.000đ", " Bãi xe Thảo Điền chưa có bảng giá."), answer!.Reply);
     }
+
+    [Fact]
+    public async Task A_tariff_question_without_a_lot_lists_every_lot_instead_of_waiting_for_the_model()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("bảng giá", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert
+        Assert.StartsWith("Bảng giá các bãi:\n- **Bãi xe Nguyễn Huệ**: gửi không quá 15 phút miễn phí", answer!.Reply);
+        Assert.Contains("không thu thêm phí qua đêm", answer.Reply);
+        Assert.Contains("Bãi xe Thảo Điền chưa có bảng giá.", answer.Reply);
+    }
+
+    [Fact]
+    public async Task A_stay_without_a_lot_is_priced_at_every_lot() =>
+        Assert.StartsWith("Gửi 3 tiếng ở các bãi:\n- **Bãi xe Nguyễn Huệ**: 50.000đ",
+            (await PriceQuestion.AnswerAsync("gửi 3 tiếng bao nhiêu tiền?", null, LotClient(ParkingService()), Morning, CancellationToken.None))!.Reply);
 
     [Theory]
     [InlineData("số dư tài khoản của tôi bao nhiêu tiền?")]
     [InlineData("xe của tôi đã gửi bao nhiêu tiền rồi")]
-    [InlineData("gửi 3 tiếng bao nhiêu tiền?")]   // no lot named, nothing before
-    public async Task Price_questions_about_the_users_own_stay_or_no_lot_are_left_to_the_model(string message) =>
+    [InlineData("đặt chỗ gửi 2 tiếng ở bãi Nguyễn Huệ")]   // a booking, not a price question
+    public async Task Price_questions_about_the_users_own_stay_or_a_booking_are_left_to_the_model(string message) =>
         Assert.Null(await PriceQuestion.AnswerAsync(message, null, LotClient(ParkingService()), Morning, CancellationToken.None));
 
     [Theory]
