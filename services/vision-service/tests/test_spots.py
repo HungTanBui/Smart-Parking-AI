@@ -83,7 +83,9 @@ def test_spots_api():
                        "expectedPlate": "30A-123.45"}]}
     r = client().post("/api/v1/spots/analyze", json=body)
     assert r.status_code == 200
-    spot = r.json()["data"]["spots"][0]
+    data = r.json()["data"]
+    assert set(data) == {"spots", "vehicles"}       # processing time is logged, not returned
+    spot = data["spots"][0]
     assert spot["status"] == "WrongVehicle" and spot["needsReview"] is True and spot["plate"] == "51F-888.38"
 
 

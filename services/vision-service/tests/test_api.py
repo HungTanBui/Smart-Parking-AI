@@ -25,7 +25,8 @@ def test_recognize_returns_standard_envelope():
     assert body["data"]["plate"] == "51F-888.38" and body["data"]["autoAccepted"] is True
     assert body["data"]["vehicleType"] == "Car"
     assert body["data"]["croppedImage"].startswith("data:image/jpeg;base64,")
-    assert set(body["data"]) == {"plate", "autoAccepted", "vehicleType", "bodyType", "croppedImage"}
+    assert set(body["data"]) == {"plate", "confidence", "autoAccepted", "vehicleType", "bodyType", "croppedImage"}
+    assert 0.9 <= body["data"]["confidence"] <= 1
 
 
 def test_low_confidence_is_200_but_not_auto_accepted():
@@ -34,6 +35,7 @@ def test_low_confidence_is_200_but_not_auto_accepted():
     body = r.json()
     assert body["success"] is True and body["errorCode"] == "LOW_CONFIDENCE"
     assert body["data"]["plate"] == "31F-888.38" and body["data"]["autoAccepted"] is False
+    assert body["data"]["confidence"] < 0.9           # the reason it was not auto accepted
 
 
 def test_unreadable_plate_is_200_with_null_plate():
@@ -41,7 +43,7 @@ def test_unreadable_plate_is_200_with_null_plate():
     assert r.status_code == 200
     body = r.json()
     assert body["errorCode"] == "PLATE_NOT_READ" and body["data"]["plate"] is None
-    assert body["data"]["autoAccepted"] is False
+    assert body["data"]["autoAccepted"] is False and body["data"]["confidence"] == 0
 
 
 def test_broken_image_is_400_without_data():

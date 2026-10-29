@@ -28,6 +28,9 @@ class RecognizeRequest(BaseModel):
 
 class PlateResult(CamelModel):
     plate: str | None = Field(description="Plate as read (e.g. 51G-999.99); null when no plate could be read")
+    confidence: float = Field(description="Average OCR confidence of the plate characters (0..1); 0 when no plate "
+                                          "could be read. autoAccepted needs >= VISION_AUTO_ACCEPT_CONFIDENCE (0.90) "
+                                          "plus agreeing re-reads, so a high value alone does not mean auto accepted")
     auto_accepted: bool = Field(description="true = confident enough to be processed automatically; "
                                             "false = staff must confirm / type the plate (errorCode: LOW_CONFIDENCE | "
                                             "MULTIPLE_PLATES | PLATE_NOT_READ)")
@@ -68,4 +71,3 @@ class SpotOut(CamelModel):
 class SpotsResult(CamelModel):
     spots: list[SpotOut]
     vehicles: int = Field(description="Number of vehicles detected in the image")
-    elapsed_ms: int

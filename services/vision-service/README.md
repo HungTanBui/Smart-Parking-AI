@@ -57,11 +57,12 @@ HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL
 | `VISION_PORT` | `5001` | |
 | `VISION_VEHICLE_MODEL`, `VISION_PLATE_MODEL`, `VISION_OCR_MODEL` | `models/...` | Đổi model không cần sửa code |
 
-## API (`contracts/vision-api.json`)
+## API (Swagger `/docs`, tài liệu API Design ở repo documents `SPS_BackEnd/Sprint3/Vision`)
 
 `POST /api/v1/plates/recognize` – body `{"image": "<base64 hoặc data URL>"}`, khuôn response giống assistant:
 
-`data` chỉ có 5 trường: `plate` (biển đọc được, `null` nếu không đọc được), `autoAccepted`, `vehicleType`
+`data` có 6 trường: `plate` (biển đọc được, `null` nếu không đọc được), `confidence` (độ tin cậy trung bình của các
+ký tự, 0..1; `0` khi không đọc được), `autoAccepted`, `vehicleType`
 (`Car` / `Motorbike` / `Truck` / `Bus` / `Unknown`), `bodyType` (`Sedan` / `SUV` / `Hatchback` / `Pickup` / `Van`, chỉ
 xe con) và `croppedImage` (ảnh biển cắt ra, JPEG data URL). Ảnh xử lý được luôn trả **200**:
 
