@@ -226,7 +226,12 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
         var rejected = await client.PostAsJsonAsync(url, new { confirm = false });
         Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
-        Assert.StartsWith("Đã bỏ bản nháp", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("reply").GetString());
+        var rejectedData = (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.StartsWith("Đã bỏ bản nháp", rejectedData.GetProperty("reply").GetString());
+        // a confirm/cancel reply carries only conversationId, reply and actions
+        Assert.False(rejectedData.TryGetProperty("pendingActions", out _));
+        Assert.False(rejectedData.TryGetProperty("degraded", out _));
+        Assert.False(rejectedData.TryGetProperty("isAiGenerated", out _));
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/assistant/conversations/{conversation}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/assistant/conversations/{conversation}")).StatusCode);
