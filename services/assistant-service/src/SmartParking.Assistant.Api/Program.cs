@@ -72,7 +72,8 @@ builder.Services.AddCors(o => o.AddPolicy("frontend", p => p.WithOrigins(allowed
 // ── Rate limit (SRS 4.3): 100 req/min per user, 10 req/min per anonymous IP ──
 builder.Services.AddRateLimiter(o =>
 {
-    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // The team uses only 400/401/403/404/500 for errors: a rate limit is a 400 told apart by errorCode RATE_LIMITED
+    o.RejectionStatusCode = StatusCodes.Status400BadRequest;
     o.OnRejected = (ctx, ct) => new ValueTask(ctx.HttpContext.Response.WriteAsJsonAsync(
         ApiResponse<object>.Fail("Bạn gửi quá nhiều yêu cầu, vui lòng thử lại sau ít phút.", ErrorCodes.RateLimited), ct));
 

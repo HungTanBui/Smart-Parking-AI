@@ -17,17 +17,15 @@ public static class AssistantEndpoints
             .WithName("AssistantChat")
             .WithSummary("Send a message (text or voice transcript) to the AI assistant")
             .Produces<ApiResponse<ChatResponseData>>()
-            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status400BadRequest)
-            .Produces<ApiResponse<object>>(StatusCodes.Status429TooManyRequests);
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status400BadRequest);
 
         group.MapPost("/conversations/{conversationId}/actions/{actionId}/confirm", ResolveActionAsync)
             .WithName("ResolvePendingAction")
             .WithSummary("User taps Confirm (confirm=true) or Cancel (confirm=false) on a reservation/cancellation draft")
             .Produces<ApiResponse<ChatResponseData>>()
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status400BadRequest)
             .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status401Unauthorized)
-            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status404NotFound)
-            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status409Conflict)
-            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status410Gone);
+            .Produces<ApiResponse<ChatResponseData>>(StatusCodes.Status404NotFound);
 
         group.MapDelete("/conversations/{conversationId}", EndConversation)
             .WithName("EndConversation")
@@ -42,7 +40,7 @@ public static class AssistantEndpoints
             .RequireRateLimiting(SpeechRateLimitPolicy)
             .Produces(StatusCodes.Status200OK, contentType: SpeechAudioFormat.ContentType)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
-            .Produces<ApiResponse<object>>(StatusCodes.Status503ServiceUnavailable);
+            .Produces<ApiResponse<object>>(StatusCodes.Status500InternalServerError);
 
         return app;
     }
@@ -86,7 +84,7 @@ public static class AssistantEndpoints
         }
         catch (TtsUnavailableException ex)
         {
-            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            http.Response.StatusCode = StatusCodes.Status500InternalServerError;
             await http.Response.WriteAsJsonAsync(ApiResponse<object>.Fail(ex.Message, ErrorCodes.TtsUnavailable), ct);
             return;
         }
@@ -189,8 +187,8 @@ public static class AssistantEndpoints
                 Results.Ok(ApiResponse<ChatResponseData>.Ok(data, resolution.Message)),
             ActionResolutionStatus.Unauthorized => Fail(resolution.Message, ErrorCodes.Unauthorized, StatusCodes.Status401Unauthorized),
             ActionResolutionStatus.NotFound => Fail(resolution.Message, ErrorCodes.ActionNotFound, StatusCodes.Status404NotFound),
-            ActionResolutionStatus.Expired => Fail(resolution.Message, ErrorCodes.ActionExpired, StatusCodes.Status410Gone),
-            _ => Fail(resolution.Message, resolution.ErrorCode ?? ErrorCodes.ActionFailed, StatusCodes.Status409Conflict)
+            ActionResolutionStatus.Expired => Fail(resolution.Message, ErrorCodes.ActionExpired, StatusCodes.Status400BadRequest),
+            _ => Fail(resolution.Message, resolution.ErrorCode ?? ErrorCodes.ActionFailed, StatusCodes.Status400BadRequest)
         };
     }
 
