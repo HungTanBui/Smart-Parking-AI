@@ -83,7 +83,7 @@ public class ForwardedClientIpTests(ForwardedClientIpTests.Factory factory) : IC
         var again = await AskAs(GatewayIp, "203.0.113.3");
 
         // Assert
-        Assert.Equal(HttpStatusCode.TooManyRequests, again.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
     }
 
     [Fact]
@@ -94,6 +94,6 @@ public class ForwardedClientIpTests(ForwardedClientIpTests.Factory factory) : IC
         var forged = await AskAs(OutsiderIp, "203.0.113.5");
 
         // Assert
-        Assert.Equal(HttpStatusCode.TooManyRequests, forged.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
     }
 }

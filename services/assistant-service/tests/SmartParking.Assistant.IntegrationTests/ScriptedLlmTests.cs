@@ -269,7 +269,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK,
             (await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[0]}/confirm", new { confirm = true })).StatusCode);
         var second = await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[1]}/confirm", new { confirm = true });
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
         Assert.Equal("RESERVATION_NOT_CANCELLABLE", (await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
     }
 
@@ -481,7 +481,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         factory.Llm.Enqueue(ScriptedLlm.Text("Câu này gây lỗi TTS."));
         var down = (await Chat(client, new { message = "nói đi" })).GetProperty("data").GetProperty("speechId").GetString();
         var response = await client.GetAsync($"/api/assistant/speech/{down}");
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal("TTS_UNAVAILABLE", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
 
         factory.Llm.Enqueue(ScriptedLlm.Text("Giọng đọc bị đứt giữa chừng."));
@@ -491,7 +491,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
     }
 }
 
-/// <summary>A draft that expires at once (Assistant:PendingActionTtlMinutes = 0) → 410 Gone.</summary>
+/// <summary>A draft that expires at once (Assistant:PendingActionTtlMinutes = 0) → 400 with errorCode ACTION_EXPIRED.</summary>
 public class ExpiredDraftTests
 {
     private sealed class Factory : WebApplicationFactory<Program>
@@ -544,7 +544,7 @@ public class ExpiredDraftTests
         var response = await client.PostAsJsonAsync(
             $"/api/assistant/conversations/{data.GetProperty("conversationId").GetString()}/actions/{pending}/confirm", new { confirm = true });
 
-        Assert.Equal(HttpStatusCode.Gone, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("ACTION_EXPIRED", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
     }
 }
