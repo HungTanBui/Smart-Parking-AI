@@ -58,16 +58,16 @@ public sealed class ChatResponseData
     public string ConversationId { get; init; } = "";
     public string Reply { get; init; } = "";
 
-    /// <summary>SRS 6.7: the chatbot must disclose that the reply comes from AI.</summary>
-    public bool IsAiGenerated { get; init; }
+    /// <summary>SRS 6.7: the chatbot must disclose that the reply comes from AI. Omitted on confirm/cancel replies (always false there).</summary>
+    public bool? IsAiGenerated { get; init; }
 
-    /// <summary>true = LLM unavailable, the reply comes from fallback mode (sorted by distance / FAQ).</summary>
-    public bool Degraded { get; init; }
+    /// <summary>true = LLM unavailable, the reply comes from fallback mode (sorted by distance / FAQ). Omitted on confirm/cancel replies.</summary>
+    public bool? Degraded { get; init; }
 
     public IReadOnlyList<AssistantAction> Actions { get; init; } = [];
 
-    /// <summary>Draft waiting for the user to confirm → call POST .../actions/{id}/confirm.</summary>
-    public IReadOnlyList<PendingActionDto> PendingActions { get; init; } = [];
+    /// <summary>Draft waiting for the user to confirm → call POST .../actions/{id}/confirm. Omitted on confirm/cancel replies.</summary>
+    public IReadOnlyList<PendingActionDto>? PendingActions { get; init; }
 
     public EscalationInfo? Escalation { get; init; }
 
@@ -97,7 +97,6 @@ public sealed class ChatResponseData
         SpeechId = speechId,
         ConversationId = conversationId,
         Reply = resolution.Message,
-        IsAiGenerated = false,
         Actions = resolution.Actions ?? []
     };
 }
