@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using SmartParking.Assistant.Infrastructure.Backend.Mock;
 
@@ -204,8 +205,8 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         try
         {
             var slots = (await GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={lot.Id}", null, ct))?.Data ?? [];
-            var charging = slots.Where(s => (LotSlotType)s.SlotType == LotSlotType.EvCharging).ToList();
-            return (charging.Count, charging.Count(s => s.Status == SlotAvailable));
+            var charging = slots.Where(s => s.SlotType == BackendSlotType.EV).ToList();
+            return (charging.Count, charging.Count(s => s.Status == BackendSlotStatus.Available));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -229,13 +230,20 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         return ((await slotsTask)?.Data ?? [])
             .Where(s => floors.ContainsKey(s.FloorId))
             .Select(s => new LotSlot(s.SlotCode, floors[s.FloorId].FloorNumber, floors[s.FloorId].Name, s.ZoneName, s.SlotNumber,
-                (LotSlotType)s.SlotType, s.Status == SlotAvailable, s.IsNearElevator))
+                (LotSlotType)(int)s.SlotType, s.Status == BackendSlotStatus.Available, s.IsNearElevator))
             .ToList();
     }
 
-    private const int SlotAvailable = 0;   // Backend SlotStatus.Available
+    // Mirrors of the Backend SlotStatus / SlotType: Sprint 3 sends them as strings ("Available", "EV"), older builds as numbers.
+    // The string converter reads both, so a Backend on either side of that change keeps working.
+    [JsonConverter(typeof(JsonStringEnumConverter<BackendSlotStatus>))]
+    private enum BackendSlotStatus { Available, Reserved, Occupied, Maintenance, Unavailable }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<BackendSlotType>))]
+    private enum BackendSlotType { Standard, VIP, Handicap, EV, SubscriptionOnly }   // same order as LotSlotType
+
     private sealed record BackendFloorRef(Guid Id, int FloorNumber, string Name);
-    private sealed record BackendSlot(string SlotCode, Guid FloorId, string ZoneName, int SlotNumber, int Status, int SlotType, bool IsNearElevator);
+    private sealed record BackendSlot(string SlotCode, Guid FloorId, string ZoneName, int SlotNumber, BackendSlotStatus Status, BackendSlotType SlotType, bool IsNearElevator);
 
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");

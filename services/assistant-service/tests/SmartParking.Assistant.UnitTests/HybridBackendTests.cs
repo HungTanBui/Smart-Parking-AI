@@ -548,6 +548,31 @@ public class HybridBackendTests
         Assert.Empty(unknownLot);
     }
 
+    [Fact]
+    public async Task Slots_read_the_string_enums_the_Backend_sends_since_sprint_3()
+    {
+        // Arrange: same slots as Slots, with status / slotType as strings
+        var strings = Slots
+            .Replace("\"status\":0", "\"status\":\"Available\"").Replace("\"status\":2", "\"status\":\"Occupied\"")
+            .Replace("\"slotType\":0", "\"slotType\":\"Standard\"").Replace("\"slotType\":1", "\"slotType\":\"VIP\"");
+        var client = LotClient(new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/floors"] = (HttpStatusCode.OK, Floors),
+            [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, strings)
+        }));
+
+        // Act
+        var slots = await client.GetLotSlotsAsync(NguyenHueLot.Id, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(4, slots.Count);
+        Assert.True(slots[1].IsFree);
+        Assert.False(slots[2].IsFree);
+        Assert.Equal(LotSlotType.Vip, slots[3].Type);
+    }
+
     [Theory]
     [InlineData("Gợi ý chỗ đỗ tối ưu cho mình ở Bãi xe Nguyễn Huệ")]
     [InlineData("bãi Nguyễn Huệ nên đỗ chỗ nào?")]
