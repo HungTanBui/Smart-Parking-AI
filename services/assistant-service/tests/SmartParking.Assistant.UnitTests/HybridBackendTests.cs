@@ -47,15 +47,18 @@ public class HybridBackendTests
     private sealed class RoutedBackend(Dictionary<string, (HttpStatusCode Status, string Body)> routes) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
+        /// <summary>Request bodies, read here because the client disposes a request once it is sent.</summary>
+        public List<string> Bodies { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
+            if (request.Content is not null) Bodies.Add(await request.Content.ReadAsStringAsync(ct));
             var uri = request.RequestUri!;
             var (status, body) = routes.TryGetValue(uri.PathAndQuery.TrimStart('/'), out var exact)
                 ? exact
                 : routes.GetValueOrDefault(uri.AbsolutePath.TrimStart('/'), (HttpStatusCode.NotFound, ""));
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         }
     }
 
@@ -337,17 +340,11 @@ public class HybridBackendTests
         // Arrange
         var backend = new FakeBackend(HttpStatusCode.OK, "{}");
         var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
-        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.Now.AddHours(2), 60);
         Func<Task>[] calls =
         [
             () => client.GetPoliciesAsync(CancellationToken.None),
             () => client.GetActiveSessionsAsync("u1", CancellationToken.None),
-            () => client.GetUserReservationsAsync("u1", CancellationToken.None),
             () => client.GetAccountAsync("u1", CancellationToken.None),
-            () => client.ValidateReservationAsync("u1", request, CancellationToken.None),
-            () => client.CreateReservationAsync("u1", request, CancellationToken.None),
-            () => client.PreviewCancellationAsync("u1", 1, CancellationToken.None),
-            () => client.CancelReservationAsync("u1", 1, CancellationToken.None),
         ];
 
         // Act + Assert
@@ -719,5 +716,118 @@ public class HybridBackendTests
 
         // Assert
         Assert.IsType(expected, backend);
+    }
+
+    // ── Reservations (Module 4 task 23): the Parking service's reservation API ──
+    private const string ReservationGuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    private static string ReservationJson(string status) => $$"""
+        {"success":true,"message":"ok","data":{"id":"{{ReservationGuid}}","reservationCode":"RES-20261104-000001",
+         "parkingLotId":"{{NguyenHueGuid}}","slotId":"99999999-0000-0000-0000-000000000001","slotCode":"G-A01",
+         "plateNumber":"51K-123.45","vehicleType":"car4","startTime":"2026-11-05T11:00:00","endTime":"2026-11-05T13:00:00",
+         "holdExpiresAt":"2026-11-04T10:15:00","remainingHoldSeconds":900,"status":"{{status}}","totalAmount":40000} }
+        """;
+
+    private const string OneFreeSlot = """{"success":true,"data":[{"slotCode":"G-A01"}]}""";
+
+    private static RoutedBackend ReservationService(string availability = OneFreeSlot,
+        (HttpStatusCode Status, string Body)? pending = null) => new(new()
+    {
+        ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+        [$"api/v1/slots/facility-info?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, FacilityInfo),
+        [$"api/v1/slots/facility-info?lotId={OtherGuid}"] = (HttpStatusCode.OK, ThaoDienFacilityInfo),
+        ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles),
+        ["api/v1/reservations/availability"] = (HttpStatusCode.OK, availability),
+        ["api/v1/reservations/pending"] = pending ?? (HttpStatusCode.Created, ReservationJson("Pending")),
+        [$"api/v1/reservations/{ReservationGuid}"] = (HttpStatusCode.OK, ReservationJson("Pending")),
+        [$"api/v1/reservations/{ReservationGuid}/cancel"] = (HttpStatusCode.OK, ReservationJson("Cancelled")),
+    });
+
+    private static HybridParkingBackendClient SignedInClient(RoutedBackend backend) =>
+        new(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+
+    private static ReservationRequest TwoHoursAtNguyenHue() => new(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.Now.AddHours(2), 120);
+
+    [Fact]
+    public async Task Creating_a_reservation_lets_the_backend_pick_a_free_slot_and_shows_it_in_vietnam_time()
+    {
+        // Arrange
+        var backend = ReservationService();
+        var client = SignedInClient(backend);
+
+        // Act
+        var result = await client.CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None);
+
+        // Assert
+        Assert.True(result.Success, result.ErrorMessage);
+        var r = result.Value!;
+        Assert.Equal(("G-A01", ReservationStatus.PendingPayment, NguyenHueLot.Id, 40000m), (r.SlotCode, r.Status, r.LotId, r.EstimatedFee));
+        Assert.Equal(new DateTimeOffset(2026, 11, 5, 18, 0, 0, TimeSpan.FromHours(7)), r.StartTime);
+        var post = Assert.Single(backend.Requests, q => q.Method == HttpMethod.Post);
+        var body = Assert.Single(backend.Bodies);
+        Assert.Contains("\"slotId\":null", body);
+        Assert.Contains(NguyenHueGuid, body);
+        Assert.Equal("Bearer jwt-abc", post.Headers.Authorization!.ToString());
+    }
+
+    [Fact]
+    public async Task A_window_without_free_slots_is_refused_before_anything_is_reserved()
+    {
+        // Arrange
+        var backend = ReservationService(availability: """{"success":true,"data":[]}""");
+        var client = SignedInClient(backend);
+
+        // Act
+        var result = await client.CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None);
+
+        // Assert
+        Assert.Equal("LOT_FULL", result.ErrorCode);
+        Assert.DoesNotContain(backend.Requests, q => q.Method == HttpMethod.Post);
+    }
+
+    [Fact]
+    public async Task A_backend_business_rule_is_passed_on_with_its_error_code()
+    {
+        // Arrange
+        var conflict = (HttpStatusCode.BadRequest,
+            """{"success":false,"message":"Ô đỗ đã có người đặt trong khung giờ này.","errorCode":"SLOT_TIME_CONFLICT","data":null}""");
+        var client = SignedInClient(ReservationService(pending: conflict));
+
+        // Act
+        var result = await client.CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None);
+
+        // Assert
+        Assert.Equal(("SLOT_TIME_CONFLICT", "Ô đỗ đã có người đặt trong khung giờ này."), (result.ErrorCode, result.ErrorMessage));
+    }
+
+    [Fact]
+    public async Task An_unpaid_hold_is_cancelled_without_a_refund()
+    {
+        // Arrange
+        var backend = ReservationService();
+        var client = SignedInClient(backend);
+        var created = await client.CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None);
+
+        // Act
+        var result = await client.CancelReservationAsync("u1", created.Value!.Id, CancellationToken.None);
+
+        // Assert
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal((ReservationStatus.Cancelled, 0m), (result.Value!.Reservation.Status, result.Value.RefundAmount));
+        Assert.Single(backend.Requests, q => q.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
+    public async Task A_reservation_the_assistant_never_saw_is_not_found()
+    {
+        // Arrange
+        var client = SignedInClient(ReservationService());
+
+        // Act
+        var result = await client.PreviewCancellationAsync("u1", 42, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("RESERVATION_NOT_FOUND", result.ErrorCode);
     }
 }
