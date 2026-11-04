@@ -644,7 +644,13 @@ public class HybridBackendTests
     [InlineData("gửi 1 tiếng rưỡi thì hết bao nhiêu?", "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ.",
         "Gửi xe 1 tiếng 30 phút ở Bãi xe Nguyễn Huệ khoảng **30.000đ**")]
     [InlineData("toi gui tu 6 gio chieu toi 7 gio sang hom sau thi het bao nhieu", "Bảng giá Bãi xe Nguyễn Huệ: ...",
-        "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
+        "Gửi xe 13 tiếng từ 18:00 ở Bãi xe Nguyễn Huệ khoảng **200.000đ**")]   // 18:00–07:00 touches one night
+    [InlineData("Gửi xe 2 tiếng từ 21h ở bãi Nguyễn Huệ hết bao nhiêu tiền?", null,
+        "Gửi xe 2 tiếng từ 21:00 ở Bãi xe Nguyễn Huệ khoảng **90.000đ**")]   // asked at 09:00: priced from 21:00, not from now
+    [InlineData("lúc 7 giờ sáng gửi 2 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền", null,
+        "Gửi xe 2 tiếng từ 07:00 23/10 ở Bãi xe Nguyễn Huệ khoảng **40.000đ**")]   // 07:00 has passed at 09:00 → tomorrow
+    [InlineData("tối nay lúc 10 giờ tối gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền", null,
+        "Gửi xe 3 tiếng từ 22:00 ở Bãi xe Nguyễn Huệ khoảng **100.000đ**")]
     [InlineData("Bãi Thảo Điền giá bao nhiêu?", null, "Bãi xe Thảo Điền chưa có bảng giá trên hệ thống")]
     public async Task A_price_question_is_answered_from_the_backend_tariff(string message, string? previousReply, string expectedStart)
     {
@@ -677,7 +683,43 @@ public class HybridBackendTests
 
         // Assert: 2 hours = 30.000đ for 90 minutes + the 30 minutes left charged as a whole hour, as the Session service does
         Assert.Equal(string.Join("\n",
-            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 40.000đ", " Bãi xe Thảo Điền chưa có bảng giá."), answer!.Reply);
+            "Gửi 2 tiếng ở các bãi:", "- **Bãi xe Nguyễn Huệ**: 40.000đ", " Bãi xe Thảo Điền chưa có bảng giá.",
+            "Đây là ước tính theo bảng giá, tính từ bây giờ (09:00), đã gồm phí qua đêm nếu lượt gửi chạm khung đêm."), answer!.Reply);
+    }
+
+    [Fact]
+    public async Task A_comparison_from_a_stated_start_includes_the_night()
+    {
+        // Act
+        var answer = await PriceQuestion.AnswerAsync("so sánh giá gửi 2 tiếng từ 21h", null, LotClient(ParkingService()), Morning, CancellationToken.None);
+
+        // Assert
+        Assert.Contains("- **Bãi xe Nguyễn Huệ**: 90.000đ", answer!.Reply);
+        Assert.EndsWith("tính từ 21:00, đã gồm phí qua đêm nếu lượt gửi chạm khung đêm.", answer.Reply);
+    }
+
+    [Fact]
+    public async Task A_named_lot_is_priced_even_when_there_are_too_many_lots_to_list()
+    {
+        // Arrange: 7 lots (the shared database had 15 after QA runs); listing every lot is capped at 5, one named lot is not
+        var extra = string.Join("", Enumerable.Range(1, 5).Select(i => $$"""
+            ,{"id":"99999999-0000-0000-0000-00000000000{{i}}","code":"qa-{{i}}","name":"Bãi QA {{i}}","address":"x","latitude":10.7,"longitude":106.7,
+             "status":"Open","isActive":true,"is24Hours":true,"supportedVehicleTypes":["Car"],"slots":{"total":10,"available":5} }
+            """));
+        var client = LotClient(new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots.Replace("],\"page\"", extra + "],\"page\"")),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing)
+        }));
+
+        // Act
+        var named = await PriceQuestion.AnswerAsync("gửi 2 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền", null, client, Morning, CancellationToken.None);
+        var listing = await PriceQuestion.AnswerAsync("bảng giá", null, client, Morning, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(7, (await client.GetParkingLotsAsync(CancellationToken.None)).Count);
+        Assert.StartsWith("Gửi xe 2 tiếng ở Bãi xe Nguyễn Huệ khoảng **40.000đ**", named!.Reply);
+        Assert.Null(listing);
     }
 
     [Fact]
