@@ -30,6 +30,12 @@ class FakeImages:
     def encode_jpeg(self, image):
         return b"jpeg"
 
+    def sharpness(self, image):
+        return 100.0
+
+    def brightness(self, image):
+        return 120.0
+
 
 class FakeDetector:
     def __init__(self, detections):

@@ -190,10 +190,29 @@ def test_main_serves_the_app_with_uvicorn(tmp_path, monkeypatch):
     parts = main_module.Components("veh", "spot", None, "reader", "images", threading.Lock())
     monkeypatch.setattr(main_module, "build_components", lambda settings: parts)
     import app.api.server as server
-    monkeypatch.setattr(server, "create_app", lambda recognizer, settings, analyzer: ("app", recognizer, analyzer))
+    monkeypatch.setattr(main_module, "build_face_scan", lambda settings: "faces")
+    monkeypatch.setattr(server, "create_app",
+                        lambda recognizer, settings, analyzer, faces: ("app", recognizer, analyzer, faces))
     monkeypatch.setenv("VISION_PORT", "5099")
     main_module.main()
-    assert served["port"] == 5099 and served["app"][0] == "app"
+    assert served["port"] == 5099 and served["app"][0] == "app" and served["app"][3] == "faces"
+
+
+def test_build_face_scan_is_optional(tmp_path, monkeypatch):
+    s = settings_in(tmp_path, face_detector_model=tmp_path / "yunet.onnx",
+                    face_recognizer_model=tmp_path / "sface.onnx")
+    assert main_module.build_face_scan(s) is None            # thiếu file model → không mở API /faces
+    (tmp_path / "yunet.onnx").write_bytes(b"x")
+    assert main_module.build_face_scan(s) is None            # vẫn thiếu model so khớp
+    (tmp_path / "sface.onnx").write_bytes(b"x")
+    import app.infrastructure.face.opencv_face as face_adapters
+    monkeypatch.setattr(face_adapters, "YuNetFaceDetector", lambda path: ("detector", path))
+    monkeypatch.setattr(face_adapters, "SFaceEmbedder", lambda path: ("embedder", path))
+    faces = main_module.build_face_scan(s)
+    assert faces.enroll._detector == ("detector", str(tmp_path / "yunet.onnx"))
+    assert faces.verify._embedder == ("embedder", str(tmp_path / "sface.onnx"))
+    assert faces.enroll._min_yaw_spread == s.face_min_yaw_spread
+    assert faces.enroll._lock is faces.verify._lock         # hai use case dùng chung model → chung khoá
 
 
 # ───────────────────────── YOLO (Ultralytics) ─────────────────────────

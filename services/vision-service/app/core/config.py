@@ -35,6 +35,16 @@ class Settings:
     # Kiểu thân ô tô (Sedan / SUV / ...): MobileNetV3 ONNX train trên Stanford Cars (training/body_type); thiếu file → bỏ qua.
     body_type_model: Path = field(default_factory=lambda: Path(
         _env("VISION_BODY_TYPE_MODEL", str(SERVICE_ROOT / "models" / "vehicle_body_type.onnx"))))
+    # Quét mặt chấm công (OpenCV Zoo): YuNet tìm mặt, SFace so khớp; thiếu file → không mở API /faces.
+    face_detector_model: Path = field(default_factory=lambda: Path(
+        _env("VISION_FACE_DETECTOR_MODEL", str(SERVICE_ROOT / "models" / "face_detection_yunet_2023mar.onnx"))))
+    face_recognizer_model: Path = field(default_factory=lambda: Path(
+        _env("VISION_FACE_RECOGNIZER_MODEL", str(SERVICE_ROOT / "models" / "face_recognition_sface_2021dec.onnx"))))
+    # Cosine ≥ ngưỡng → cùng người. 0,363 là ngưỡng OpenCV công bố cho SFace; tăng lên thì chặt hơn (ít nhận nhầm, hay
+    # bắt chụp lại hơn).
+    face_match_threshold: float = field(default_factory=lambda: float(_env("VISION_FACE_MATCH_THRESHOLD", "0.363")))
+    # Kiểm tra người thật: đầu phải quay ít nhất chừng này (tỉ lệ lệch mũi / khoảng cách hai mắt) giữa các khung hình.
+    face_min_yaw_spread: float = field(default_factory=lambda: float(_env("VISION_FACE_MIN_YAW_SPREAD", "0.15")))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))

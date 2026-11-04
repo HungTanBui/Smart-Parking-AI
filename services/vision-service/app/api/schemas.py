@@ -71,3 +71,40 @@ class SpotOut(CamelModel):
 class SpotsResult(CamelModel):
     spots: list[SpotOut]
     vehicles: int = Field(description="Number of vehicles detected in the image")
+
+
+FACE_IMAGE_HELP = ("Selfie as base64 or data URL, as the camera captures it (NOT mirrored). Resize the long side to "
+                   "≤ 800 px; the face should fill at least 80 px.")
+
+
+class EnrollFaceRequest(CamelModel):
+    images: list[str] = Field(min_length=2, max_length=6, description=(
+        "2–6 frames taken in one go: first look straight at the camera (1–3 frames), then turn the head "
+        f"(the direction in challenge when given). {FACE_IMAGE_HELP}"))
+    challenge: Literal["turnLeft", "turnRight"] | None = Field(default=None, description=(
+        "Direction the Backend asked the person to turn (their own left / right). null = any direction"))
+
+
+class FaceEnrollment(CamelModel):
+    template: str = Field(description=(
+        "Face template ('sface-2021dec.' + base64). Biometric data: the Backend stores it encrypted, only with the "
+        "staff member's consent, and sends it back to verify"))
+    image_count: int = Field(description="Number of frontal frames the template was built from")
+
+
+class VerifyFaceRequest(CamelModel):
+    template: str = Field(min_length=1, max_length=4096, description="Template returned by /api/v1/faces/enroll")
+    images: list[str] = Field(min_length=1, max_length=5, description=(
+        "1 photo = face match only. 2–5 frames taken while the person turns their head = face match + liveness "
+        f"check (a printed photo or a photo on a screen does not pass). {FACE_IMAGE_HELP}"))
+    challenge: Literal["turnLeft", "turnRight"] | None = Field(default=None, description=(
+        "Direction the Backend asked the person to turn (their own left / right). null = any direction"))
+
+
+class FaceVerification(CamelModel):
+    matched: bool = Field(description="true = same person as the template (and liveness passed when it was checked)")
+    score: float | None = Field(description="Cosine similarity between the most frontal frame and the template "
+                                            "(-1..1); null when no face could be compared")
+    threshold: float = Field(description="score ≥ threshold → same person (VISION_FACE_MATCH_THRESHOLD)")
+    liveness_checked: bool = Field(description="true when 2 or more frames were sent")
+    liveness_passed: bool | None = Field(description="null when not checked")

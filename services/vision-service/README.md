@@ -1,4 +1,4 @@
-# vision-service – Nhận diện biển số xe Việt Nam & ô đỗ
+# vision-service – Nhận diện biển số xe Việt Nam, ô đỗ & quét mặt chấm công
 
 Python · FastAPI · YOLOv8 (phát hiện xe & vùng biển, train lại trên dataset biển VN) · model đọc chữ riêng cho biển VN
 (CTC) · tất cả chạy bằng **ONNX Runtime** – không cần PyTorch lúc chạy. Clean Architecture, cùng nguyên tắc với
@@ -7,9 +7,9 @@ assistant-service – xem [docs/architecture.md](../../docs/architecture.md).
 ```
 services/vision-service/
 ├── app/
-│   ├── domain/            # luật biển số VN, ô đỗ (có xe / đỗ sai chỗ) – chỉ thư viện chuẩn
-│   ├── application/       # use case RecognizePlate, AnalyzeSpots + cổng (VehicleDetector, TextReader...)
-│   ├── infrastructure/    # detection/ (YOLO ONNX | Ultralytics), ocr/ (CRNN ONNX | EasyOCR), imaging/ (OpenCV)
+│   ├── domain/            # luật biển số VN, ô đỗ (có xe / đỗ sai chỗ), quét mặt – chỉ thư viện chuẩn
+│   ├── application/       # use case RecognizePlate, AnalyzeSpots, EnrollFace, VerifyFace + cổng (VehicleDetector...)
+│   ├── infrastructure/    # detection/ (YOLO ONNX | Ultralytics), ocr/ (CRNN ONNX | EasyOCR), face/ (YuNet + SFace), imaging/
 │   ├── api/               # FastAPI: route, schema, API key, giới hạn kích thước, xử lý lỗi
 │   ├── core/              # cấu hình từ biến môi trường
 │   └── main.py            # composition root – nơi duy nhất nạp model
@@ -56,8 +56,11 @@ HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL
 | `VISION_CORS_ORIGINS` | `http://localhost:5173` | Phân tách bằng dấu phẩy |
 | `VISION_PORT` | `5001` | |
 | `VISION_VEHICLE_MODEL`, `VISION_PLATE_MODEL`, `VISION_OCR_MODEL` | `models/...` | Đổi model không cần sửa code |
+| `VISION_FACE_DETECTOR_MODEL`, `VISION_FACE_RECOGNIZER_MODEL` | `models/face_*.onnx` | Thiếu file → không mở API `/faces` |
+| `VISION_FACE_MATCH_THRESHOLD` | `0.363` | Cosine ≥ ngưỡng → cùng người (ngưỡng OpenCV công bố cho SFace) |
+| `VISION_FACE_MIN_YAW_SPREAD` | `0.15` | Kiểm tra người thật: đầu phải quay ít nhất chừng này giữa các khung hình |
 
-## API (Swagger `/docs`, tài liệu API Design ở repo documents `SPS_BackEnd/Sprint3/Vision`)
+## API (Swagger `/docs`, tài liệu API Design ở repo documents `SPS_BackEnd/Sprint3/Vision`; hợp đồng `contracts/vision-api.json`)
 
 `POST /api/v1/plates/recognize` – body `{"image": "<base64 hoặc data URL>"}`, khuôn response giống assistant:
 
@@ -139,6 +142,38 @@ nhãn gán bằng mắt (`data/dataset/body_types.csv`).
 Còn yếu: MPV (Innova, Xpander) nhìn từ đuôi dễ thành Hatchback / SUV (đúng 1/3); ảnh chụp thẳng đầu xe trong `eval/`
 đúng 9/14 (Santa Fe → Sedan, VinFast Lux A lẫn Sedan / SUV). Thêm ảnh xe VN (nhất là MPV, chụp thẳng đầu xe) vào
 `body_types.csv` rồi train lại để cải thiện.
+
+## Quét mặt chấm công – `POST /api/v1/faces/enroll`, `POST /api/v1/faces/verify`
+
+Nhân viên đăng ký khuôn mặt một lần, sau đó mỗi lần vào / ra ca chụp selfie để xác minh. Model của
+[OpenCV Zoo](https://github.com/opencv/opencv_zoo) chạy qua `cv2` (không thêm thư viện):
+**YuNet** 2023mar (tìm mặt + 5 điểm mốc, 0,2 MB, MIT) và **SFace** 2021dec (vector 128 chiều, 37 MB, Apache 2.0).
+
+- **Đăng ký** (`/enroll`): **2–6 khung hình chụp liền một lượt** – 1–3 khung nhìn thẳng, sau đó quay đầu (theo
+  `challenge` nếu Backend gửi: `turnLeft` / `turnRight`, bên trái/phải của chính người đó, ảnh **không lật gương**) →
+  `template` (chuỗi `sface-2021dec.` + base64). Bắt buộc qua kiểm tra người thật như lúc xác minh → ảnh in / ảnh trên
+  màn hình bị từ chối với `LIVENESS_FAILED`. Mỗi ảnh phải có đúng một mặt đủ to (≥ 80 px), đủ nét, đủ sáng; các ảnh phải
+  cùng một người. Mẫu (`template`) chỉ tạo từ các khung nhìn thẳng; `imageCount` = số khung dùng làm mẫu. Lỗi vẫn là
+  **400** với lý do trong `errorCode` (`FACE_NOT_FOUND`, `FACE_NOT_FRONTAL`, `FACE_INCONSISTENT`, `LIVENESS_FAILED`, ...)
+  và số thứ tự ảnh trong `message`.
+- **Xác minh** (`/verify`): `template` + 1–5 khung hình → `matched`, `score` (cosine), `threshold`. Gửi **2–5 khung
+  hình chụp khi nhân viên quay đầu** thì kiểm tra thêm người thật (`livenessPassed`); Backend có thể yêu cầu hướng quay
+  (`challenge`: `turnLeft` / `turnRight`, theo bên trái / phải của chính người đó, ảnh **không lật gương**). Mọi ảnh xử
+  lý được đều trả **200**, không khớp thì `matched = false` + `errorCode` (`FACE_MISMATCH`, `LIVENESS_FAILED`,
+  `FACE_NOT_FOUND`...). `TEMPLATE_INVALID` (400) = mẫu hỏng hoặc của model khác → đăng ký lại.
+- **Không lưu gì**: service không giữ ảnh hay mẫu và không ghi chúng vào log. Mẫu khuôn mặt là dữ liệu sinh trắc học
+  (Nghị định 13/2023: dữ liệu cá nhân nhạy cảm) → Backend lưu **mã hoá**, chỉ khi nhân viên **đồng ý**, xoá khi nhân
+  viên nghỉ việc; AI chỉ trả kết quả, Backend quyết định ghi nhận chấm công hay chuyển quản lý duyệt.
+- **Ai được đăng ký:** API chỉ biết các khung hình là cùng một người thật, không biết người đó là ai → Backend phải để
+  mẫu mới ở trạng thái **chờ quản lý duyệt** (quản lý xem ảnh lúc đăng ký và nhận mặt nhân viên), đăng ký lại cũng
+  phải duyệt lại; chưa duyệt thì không dùng để chấm công.
+
+Kiểm tra người thật dựa vào 5 điểm mốc: người thật quay đầu thì chóp mũi lệch so với hai mắt, còn ảnh in / ảnh trên
+màn hình là mặt phẳng nên nghiêng qua lại tỉ lệ này gần như không đổi. Để điểm mốc ổn định, mặt được tìm lại lần hai
+trên vùng cắt quanh mặt ở độ phân giải gốc (cùng khuôn mặt, ảnh to gấp đôi: lệch < 0,03; ảnh phẳng nghiêng ±30 %:
+dao động 0,09 < ngưỡng 0,15). **Giới hạn:** ngưỡng mới chỉnh trên rất ít ảnh – cần đo thêm bằng selfie thật của nhóm
+(nhìn thẳng / quay trái / quay phải / giơ ảnh in / giơ điện thoại); không chặn được video quay sẵn → vẫn cần geofence và
+quản lý duyệt. Muốn chặt hơn: thêm model chống giả mạo riêng (ví dụ MiniFASNet).
 
 ## Chất lượng hiện tại (eval/labels.csv, 14 ảnh)
 

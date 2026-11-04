@@ -14,10 +14,13 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.api import examples as ex
-from app.api.schemas import AnalyzeSpotsRequest, ApiResponse, PlateResult, RecognizeRequest, SpotOut, SpotsResult
+from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, EnrollFaceRequest, FaceEnrollment, FaceVerification,
+                             PlateResult, RecognizeRequest, SpotOut, SpotsResult, VerifyFaceRequest)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
+from app.application.face_scan import FaceScan
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
+from app.domain.face import Challenge
 from app.domain.spot import Spot
 from app.domain.vehicle import VehicleType
 
@@ -28,6 +31,7 @@ MESSAGES = {
     "PLATE_NOT_READ": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
     "LOW_CONFIDENCE": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
     "MULTIPLE_PLATES": "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng.",
+    **ex.FACE_MESSAGES,
 }
 
 
@@ -37,7 +41,7 @@ class ApiError(Exception):
 
 
 def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
-               spot_analyzer: AnalyzeSpots | None = None) -> FastAPI:
+               spot_analyzer: AnalyzeSpots | None = None, faces: FaceScan | None = None) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Smart Parking – Vision Service",
                   description="Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
@@ -119,6 +123,54 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
             data = SpotsResult(spots=[_spot_dto(r) for r in analysis.spots], vehicles=analysis.vehicles)
             return ApiResponse[SpotsResult](success=True, message="Phân tích ô đỗ thành công.", data=data)
 
+    # Quét mặt chấm công. Service không lưu ảnh hay mẫu khuôn mặt và không ghi chúng vào log (dữ liệu sinh trắc học).
+    if faces is not None:
+        @app.post("/api/v1/faces/enroll", tags=["Faces"], response_model=ApiResponse[FaceEnrollment],
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+                  summary="Build a face template with liveness from 2–6 frames (staff face enrollment)",
+                  description="Enrollment requires a clear frontal frame followed by a head turn for liveness. A "
+                              "printed photo or a photo on a screen is rejected with `LIVENESS_FAILED`. Returns a "
+                              "template the Backend stores **encrypted** with the user (biometric data – only with "
+                              "the staff member's consent) and sends back to /api/v1/faces/verify. Nothing is stored "
+                              "here. A frame that cannot be used → **400** with the reason in `errorCode`.",
+                  responses=ex.responses(ex.ENROLL_200, bad_request=ex.ENROLL_400, ok_description="Template built",
+                                         bad_request_description="A frame cannot be used, invalid image or JSON"))
+        def enroll_face(body: Annotated[EnrollFaceRequest, Body(openapi_examples=ex.ENROLL_REQUEST)]):
+            result = faces.enroll.execute([_decode(image, settings) for image in body.images],
+                                          Challenge(body.challenge) if body.challenge else None)
+            if result.error_code:
+                raise ApiError(400, result.error_code, _face_message(result.error_code, result.image_index,
+                                                                     len(body.images)))
+            log.info("Đăng ký khuôn mặt từ %d ảnh trong %d ms", result.image_count, result.elapsed_ms)
+            return ApiResponse[FaceEnrollment](success=True, message=ex.ENROLL_MESSAGE, data=FaceEnrollment(
+                template=result.template, image_count=result.image_count))
+
+        @app.post("/api/v1/faces/verify", tags=["Faces"], response_model=ApiResponse[FaceVerification],
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+                  summary="Check that the person in front of the camera is the enrolled staff member",
+                  description="Every processed request returns **200**: `matched = true` when the most frontal frame "
+                              "matches the template (cosine ≥ `threshold`) and, with 2–5 frames, the head turned "
+                              "enough (`livenessPassed`) – a printed photo or a photo on a screen does not pass. "
+                              "Otherwise `matched = false` and `errorCode` says why (`FACE_MISMATCH`, "
+                              "`LIVENESS_FAILED`, `FACE_NOT_FOUND`, ...). The AI only answers; the Backend decides "
+                              "whether to record the attendance or send it to a manager. A video replay can still "
+                              "pass liveness, so keep the geofence and manager review.",
+                  responses=ex.responses(ex.VERIFY_200, bad_request=ex.VERIFY_400,
+                                         ok_description="Request processed (check matched / errorCode)",
+                                         bad_request_description="Invalid template, image or JSON"))
+        def verify_face(body: Annotated[VerifyFaceRequest, Body(openapi_examples=ex.VERIFY_REQUEST)]):
+            result = faces.verify.execute([_decode(image, settings) for image in body.images], body.template,
+                                          Challenge(body.challenge) if body.challenge else None)
+            if result.error_code in ("INVALID_IMAGE", "TEMPLATE_INVALID"):
+                raise ApiError(400, result.error_code, MESSAGES[result.error_code])
+            log.info("Xác minh khuôn mặt: khớp=%s, điểm=%s, người thật=%s, %d khung hình, %d ms", result.matched,
+                     result.score, result.liveness_passed, len(body.images), result.elapsed_ms)
+            data = FaceVerification(matched=result.matched, score=result.score, threshold=result.threshold,
+                                    liveness_checked=result.liveness_checked, liveness_passed=result.liveness_passed)
+            message = ex.VERIFY_MESSAGE if result.matched else                 _face_message(result.error_code, result.image_index, len(body.images))
+            return ApiResponse[FaceVerification](success=True, message=message, error_code=result.error_code,
+                                                 data=data)
+
     def openapi() -> dict:
         if app.openapi_schema is None:
             schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
@@ -145,6 +197,12 @@ def _decode(image: str, settings: Settings) -> bytes:
     if len(raw) > settings.max_upload_bytes:
         raise ApiError(413, "IMAGE_TOO_LARGE", f"Ảnh tối đa {settings.max_upload_mb:g} MB.")
     return raw
+
+
+def _face_message(code: str, image_index: int | None, image_count: int) -> str:
+    """Nhiều ảnh thì nói rõ ảnh thứ mấy có vấn đề."""
+    message = MESSAGES[code]
+    return f"Ảnh {image_index}: {message}" if image_index and image_count > 1 else message
 
 
 def _to_dto(r: PlateRecognition) -> PlateResult:

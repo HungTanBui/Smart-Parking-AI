@@ -1,10 +1,11 @@
-"""Thao tác ảnh bằng OpenCV: giải mã, cắt vùng, làm rõ chữ trước OCR, nén JPEG."""
+"""Thao tác ảnh bằng OpenCV: giải mã, cắt vùng, làm rõ chữ trước OCR, nén JPEG, đo độ nét / độ sáng."""
 from __future__ import annotations
 
 import cv2
 import numpy as np
 
 MIN_PLATE_WIDTH, MIN_PLATE_HEIGHT = 150, 80
+MEASURE_SIZE = (112, 112)   # cùng cỡ mặt đã căn của SFace → ngưỡng độ nét không phụ thuộc độ phân giải
 
 
 class OpenCvImages:
@@ -37,3 +38,10 @@ class OpenCvImages:
     def encode_jpeg(self, image: np.ndarray) -> bytes | None:
         ok, buffer = cv2.imencode(".jpg", image)
         return buffer.tobytes() if ok else None
+
+    def sharpness(self, image: np.ndarray) -> float:
+        gray = cv2.cvtColor(cv2.resize(image, MEASURE_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+        return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+    def brightness(self, image: np.ndarray) -> float:
+        return float(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).mean())

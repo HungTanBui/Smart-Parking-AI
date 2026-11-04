@@ -9,6 +9,7 @@ import threading
 from dataclasses import dataclass
 
 from app.application.analyze_spots import AnalyzeSpots
+from app.application.face_scan import EnrollFace, FaceScan, VerifyFace
 from app.application.recognize_plate import RecognizePlate
 from app.core.config import Settings
 
@@ -94,6 +95,24 @@ def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> 
     return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock, p.body_types)
 
 
+def build_face_scan(settings: Settings) -> FaceScan | None:
+    missing = [m for m in (settings.face_detector_model, settings.face_recognizer_model) if not m.is_file()]
+    if missing:
+        log.warning("Không thấy %s → không mở API quét mặt (/api/v1/faces).", ", ".join(map(str, missing)))
+        return None
+    from app.infrastructure.face.opencv_face import SFaceEmbedder, YuNetFaceDetector
+    from app.infrastructure.imaging.opencv_images import OpenCvImages
+
+    log.info("Quét mặt: %s + %s", settings.face_detector_model.name, settings.face_recognizer_model.name)
+    detector = YuNetFaceDetector(str(settings.face_detector_model))
+    embedder = SFaceEmbedder(str(settings.face_recognizer_model))
+    images, lock = OpenCvImages(), threading.Lock()     # khoá riêng: quét mặt không phải chờ đọc biển số
+    return FaceScan(EnrollFace(detector, embedder, images, lock, settings.face_match_threshold,
+                               settings.face_min_yaw_spread),
+                    VerifyFace(detector, embedder, images, lock, settings.face_match_threshold,
+                               settings.face_min_yaw_spread))
+
+
 def resolve_ocr_engine(settings: Settings) -> str:
     if settings.ocr_engine != "auto":
         return settings.ocr_engine
@@ -117,7 +136,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = Settings()
     parts = build_components(settings)     # một bộ model dùng chung cho cả 2 use case
-    app = create_app(build_recognizer(settings, parts), settings, build_spot_analyzer(settings, parts))
+    app = create_app(build_recognizer(settings, parts), settings, build_spot_analyzer(settings, parts),
+                     build_face_scan(settings))
     uvicorn.run(app, host=settings.host, port=settings.port)
 
 

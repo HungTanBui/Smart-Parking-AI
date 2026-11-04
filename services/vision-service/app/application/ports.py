@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from app.domain.face import Face
 from app.domain.plate import TextSegment
 from app.domain.vehicle import BodyType, VehicleType
 
@@ -39,6 +40,16 @@ class BodyTypeClassifier(Protocol):
         """Ảnh cắt một chiếc ô tô → (kiểu thân xe có xác suất cao nhất, xác suất)."""
 
 
+class FaceDetector(Protocol):
+    def detect(self, image: Image) -> list[Face]:
+        """Mọi khuôn mặt trong ảnh, toạ độ theo ảnh gốc."""
+
+
+class FaceEmbedder(Protocol):
+    def embed(self, image: Image, face: Face) -> list[float]:
+        """Căn thẳng khuôn mặt theo 5 điểm mốc rồi trích vector đặc trưng."""
+
+
 class ImageProcessor(Protocol):
     def decode(self, data: bytes) -> Image | None: ...
 
@@ -50,3 +61,9 @@ class ImageProcessor(Protocol):
     def enhance_for_ocr(self, plate_image: Image) -> Image: ...
 
     def encode_jpeg(self, image: Image) -> bytes | None: ...
+
+    def sharpness(self, image: Image) -> float:
+        """Độ nét (phương sai Laplacian của ảnh xám thu về 112×112) – thấp = mờ."""
+
+    def brightness(self, image: Image) -> float:
+        """Độ sáng trung bình 0..255 của ảnh xám."""

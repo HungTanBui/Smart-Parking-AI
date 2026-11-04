@@ -9,7 +9,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
 
 COPY app ./app
-# Model ONNX (xe, biển số, đọc chữ, kiểu thân xe) + file .json mô tả nhãn – file .pt chỉ dùng cho train (.dockerignore).
+# Model ONNX (xe, biển số, đọc chữ, kiểu thân xe, tìm mặt + so khớp mặt) + file .json mô tả nhãn – file .pt chỉ dùng cho train (.dockerignore).
 COPY models/ ./models/
 
 ENV VISION_DEVICE=cpu VISION_RUNTIME=onnx VISION_OCR_ENGINE=crnn VISION_PORT=5001 PYTHONUNBUFFERED=1

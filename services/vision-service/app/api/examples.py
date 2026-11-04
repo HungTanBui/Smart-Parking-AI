@@ -52,6 +52,23 @@ SPOTS_REQUEST = {
        "reservation / session assigned to the spot; null = free spot (no plate reading, faster)."),
 }
 
+TEMPLATE = "sface-2021dec.AAAAPZqZmT3NzEw+..."
+SELFIE = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+
+ENROLL_REQUEST = {
+    "turn_left": _example("3 frames looking straight + 2 frames turning left", {
+        "images": [SELFIE, SELFIE, SELFIE, SELFIE, SELFIE], "challenge": "turnLeft"},
+        "Frames are taken in one go: first look straight, then turn to the person's own left. Not mirrored, long "
+        "side ≤ 800 px."),
+}
+VERIFY_REQUEST = {
+    "with_liveness": _example("3 frames while turning the head left (match + liveness)", {
+        "template": TEMPLATE, "images": [SELFIE, SELFIE, SELFIE], "challenge": "turnLeft"},
+        "Frames ~0.3 s apart: looking straight, then turning to the person's own left. challenge is picked at random "
+        "by the Backend; null = any direction."),
+    "single_photo": _example("1 photo (face match only, no liveness)", {"template": TEMPLATE, "images": [SELFIE]}),
+}
+
 # ───────────────────────────── Response ─────────────────────────────
 OK_MESSAGE = "Nhận diện biển số thành công."
 LOW_MESSAGE = "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận."
@@ -110,13 +127,75 @@ SPOTS_200 = _json({"ok_and_free": _example("Booked spot has the right vehicle, t
         "The AI only warns – the Backend decides whether to record a violation. If the plate is uncertain, status = Unverified."),
 })
 
+FACE_MESSAGES = {
+    "FACE_NOT_FOUND": "Không thấy khuôn mặt trong ảnh – hãy nhìn thẳng vào camera.",
+    "MULTIPLE_FACES": "Có nhiều khuôn mặt trong ảnh – chỉ một người đứng trước camera.",
+    "FACE_TOO_SMALL": "Khuôn mặt quá nhỏ – đưa mặt lại gần camera hơn.",
+    "FACE_BLURRY": "Ảnh bị mờ – giữ yên máy và thử lại.",
+    "FACE_TOO_DARK": "Ảnh quá tối – hãy ra chỗ sáng hơn.",
+    "FACE_TOO_BRIGHT": "Ảnh bị chói – tránh đứng ngược sáng hoặc dưới đèn quá mạnh.",
+    "FACE_NOT_FRONTAL": "Hãy nhìn thẳng vào camera.",
+    "FACE_INCONSISTENT": "Các ảnh gửi lên không phải cùng một người.",
+    "FACE_MISMATCH": "Khuôn mặt không khớp với khuôn mặt đã đăng ký.",
+    "LIVENESS_FAILED": "Chưa xác nhận được người thật – hãy quay đầu theo hướng dẫn rồi thử lại.",
+    "TEMPLATE_INVALID": "Mẫu khuôn mặt không hợp lệ hoặc thuộc phiên bản model khác – cần đăng ký lại khuôn mặt.",
+}
+ENROLL_MESSAGE = "Đăng ký khuôn mặt thành công."
+VERIFY_MESSAGE = "Khuôn mặt khớp."
+
+
+def _verify(matched: bool, score: float | None, checked: bool, passed: bool | None) -> dict:
+    return {"matched": matched, "score": score, "threshold": 0.363, "livenessChecked": checked, "livenessPassed": passed}
+
+
+ENROLL_200 = _json({"enrolled": _example("Template built", _envelope(
+    True, ENROLL_MESSAGE, {"template": TEMPLATE, "imageCount": 3}),
+    "Store template encrypted with the user (biometric data, Decree 13/2023) – the vision service keeps nothing.")})
+ENROLL_400 = _json({
+    "no_face": _example("A frame has no usable face", _envelope(False, "Ảnh 2: " + FACE_MESSAGES["FACE_NOT_FOUND"],
+                                                               error_code="FACE_NOT_FOUND"),
+                        "Same shape for MULTIPLE_FACES, FACE_TOO_SMALL, FACE_BLURRY, FACE_TOO_DARK, FACE_TOO_BRIGHT, "
+                        "FACE_NOT_FRONTAL, FACE_INCONSISTENT (frames of different people) and LIVENESS_FAILED. The "
+                        "message starts with the photo number when a specific frame failed."),
+    "liveness_failed": _example("Head did not turn (printed photo or photo on a screen?)", _envelope(
+        False, FACE_MESSAGES["LIVENESS_FAILED"], error_code="LIVENESS_FAILED")),
+    "invalid_image": _example("Broken file / not an image", _envelope(
+        False, "Ảnh không hợp lệ hoặc không giải mã được.", error_code="INVALID_IMAGE")),
+    "invalid_request": _example("Bad JSON (missing field, wrong type, fewer than 2 or more than 6 frames)", _envelope(
+        False, "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).", error_code="INVALID_REQUEST")),
+})
+VERIFY_200 = _json({
+    "matched_live": _example("Same person, liveness passed", _envelope(True, VERIFY_MESSAGE, _verify(True, 0.712, True, True))),
+    "matched_single": _example("Same person, 1 photo (liveness not checked)", _envelope(
+        True, VERIFY_MESSAGE, _verify(True, 0.684, False, None)),
+        "The Backend decides whether a match without liveness is enough (e.g. send it for manager review)."),
+    "mismatch": _example("Another person", _envelope(True, FACE_MESSAGES["FACE_MISMATCH"],
+                                                     _verify(False, 0.118, True, True), "FACE_MISMATCH")),
+    "liveness_failed": _example("Head did not turn (photo held up to the camera?)", _envelope(
+        True, FACE_MESSAGES["LIVENESS_FAILED"], _verify(False, 0.655, True, False), "LIVENESS_FAILED")),
+    "no_face": _example("No usable face in a frame", _envelope(
+        True, "Ảnh 1: " + FACE_MESSAGES["FACE_NOT_FOUND"], _verify(False, None, True, None), "FACE_NOT_FOUND"),
+        "Same shape for MULTIPLE_FACES, FACE_TOO_SMALL, FACE_BLURRY, FACE_TOO_DARK, FACE_TOO_BRIGHT, "
+        "FACE_NOT_FRONTAL (no frame looks straight) and FACE_INCONSISTENT (frames show different people)."),
+})
+VERIFY_400 = _json({
+    "template_invalid": _example("Template broken or from another model version → enroll again", _envelope(
+        False, FACE_MESSAGES["TEMPLATE_INVALID"], error_code="TEMPLATE_INVALID")),
+    "invalid_image": _example("Broken file / not an image", _envelope(False, "Ảnh không hợp lệ hoặc không giải mã được.",
+                                                                    error_code="INVALID_IMAGE")),
+    "invalid_request": _example("Bad JSON (missing field, wrong type, more than 5 images)", _envelope(
+        False, "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).", error_code="INVALID_REQUEST")),
+})
+
 HEALTH_200 = _json({"ok": _example("Service is ready", {"status": "ok"})})
 
 
-def responses(ok: dict, auth: bool = True, upload: bool = True) -> dict:
+def responses(ok: dict, auth: bool = True, upload: bool = True, bad_request: dict | None = None,
+              ok_description: str = "Image processed (check autoAccepted / errorCode)",
+              bad_request_description: str = "Invalid image or JSON") -> dict:
     """Bảng response cho decorator của FastAPI: 200 + các lỗi chung."""
-    out: dict[int | str, dict] = {200: {"description": "Image processed (check autoAccepted / errorCode)", **ok}}
-    out[400] = {"description": "Invalid image or JSON", **ERROR_400}
+    out: dict[int | str, dict] = {200: {"description": ok_description, **ok}}
+    out[400] = {"description": bad_request_description, **(bad_request or ERROR_400)}
     if auth:
         out[401] = {"description": "Missing / wrong X-Api-Key", **ERROR_401}
     if upload:
