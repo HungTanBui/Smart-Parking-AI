@@ -14,7 +14,8 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
 from app.api import examples as ex
-from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, EnrollFaceRequest, FaceEnrollment, FaceVerification,
+from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, CheckFaceRequest, EnrollFaceRequest, FaceBox,
+                             FaceCheckResult, FaceEnrollment, FaceVerification,
                              PlateResult, RecognizeRequest, SpotOut, SpotsResult, VerifyFaceRequest)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
 from app.application.face_scan import FaceScan
@@ -170,6 +171,37 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
             message = ex.VERIFY_MESSAGE if result.matched else                 _face_message(result.error_code, result.image_index, len(body.images))
             return ApiResponse[FaceVerification](success=True, message=message, error_code=result.error_code,
                                                  data=data)
+
+        # Trang chụp gọi vài lần mỗi giây → KHÔNG ghi log mỗi lần gọi; không trích vector đặc trưng.
+        @app.post("/api/v1/faces/check", tags=["Faces"], response_model=ApiResponse[FaceCheckResult],
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+                  summary="Check face position for guided capture (no face template)",
+                  description="Fast pose check of ONE small frame for the guided capture page, which polls it ~4 times "
+                              "per second and captures a frame only when the answer says so: wait for `frontal = "
+                              "true` (looking straight), then wait for `yaw` to reach the requested side (turn left: "
+                              "`yaw` > 0, turn right: `yaw` < 0, the person's own side, image not mirrored). Uses the "
+                              "same face picking, quality rules and yaw as enroll / verify, so a frame that is ready "
+                              "here passes there. No face template is computed and nothing is stored or logged. Every "
+                              "readable image returns **200**: `issue` is null when the frame is usable, otherwise "
+                              "`FACE_NOT_FOUND`, `MULTIPLE_FACES` (no face picked: `yaw` and `box` are null) or "
+                              "`FACE_TOO_SMALL` / `FACE_TOO_DARK` / `FACE_TOO_BRIGHT` / `FACE_BLURRY` (face picked: "
+                              "`yaw` and `box` are filled, so the page can still draw the box and show the hint). "
+                              "`FACE_NOT_FRONTAL` is never returned – turning is expected. A broken image → **400**.",
+                  responses=ex.responses(ex.CHECK_200, ok_description="Frame checked (read faceFound / issue / yaw)",
+                                         bad_request_description="Invalid image or JSON"))
+        def check_face(body: Annotated[CheckFaceRequest, Body(openapi_examples=ex.CHECK_REQUEST)]):
+            result = faces.check.execute(_decode(body.image, settings))
+            if result.issue == "INVALID_IMAGE":
+                raise ApiError(400, "INVALID_IMAGE", MESSAGES["INVALID_IMAGE"])
+            x1, y1, x2, y2 = result.box or (0.0, 0.0, 0.0, 0.0)
+            box = FaceBox(x=round(x1, 1), y=round(y1, 1), width=round(x2 - x1, 1), height=round(y2 - y1, 1)) \
+                if result.box else None
+            data = FaceCheckResult(face_found=result.face_found, issue=result.issue,
+                                   yaw=round(result.yaw, 3) if result.yaw is not None else None,
+                                   frontal=result.frontal, box=box, image_width=result.image_width,
+                                   image_height=result.image_height)
+            return ApiResponse[FaceCheckResult](success=True, message=MESSAGES[result.issue] if result.issue
+                                                else ex.CHECK_OK_MESSAGE, error_code=result.issue, data=data)
 
     def openapi() -> dict:
         if app.openapi_schema is None:

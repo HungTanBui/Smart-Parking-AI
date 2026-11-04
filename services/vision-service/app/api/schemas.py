@@ -108,3 +108,32 @@ class FaceVerification(CamelModel):
     threshold: float = Field(description="score ≥ threshold → same person (VISION_FACE_MATCH_THRESHOLD)")
     liveness_checked: bool = Field(description="true when 2 or more frames were sent")
     liveness_passed: bool | None = Field(description="null when not checked")
+
+
+class CheckFaceRequest(BaseModel):
+    image: str = Field(description=(
+        "One small frame as base64 or data URL, as the camera captures it (NOT mirrored). Sent several times per "
+        "second by the guided capture page; a long side of ~480 px is enough."))
+
+
+class FaceBox(CamelModel):
+    x: float = Field(description="Left edge of the face box in the image (pixels, 1 decimal)")
+    y: float = Field(description="Top edge of the face box in the image (pixels, 1 decimal)")
+    width: float = Field(description="Width of the face box (pixels, 1 decimal)")
+    height: float = Field(description="Height of the face box (pixels, 1 decimal)")
+
+
+class FaceCheckResult(CamelModel):
+    face_found: bool = Field(description="true = one face was picked (it may still have an issue); false = none or "
+                                         "several comparable faces (issue FACE_NOT_FOUND | MULTIPLE_FACES)")
+    issue: str | None = Field(description="null = usable frame; else FACE_NOT_FOUND | MULTIPLE_FACES | FACE_TOO_SMALL "
+                                          "| FACE_TOO_DARK | FACE_TOO_BRIGHT | FACE_BLURRY. Never FACE_NOT_FRONTAL: "
+                                          "turning the head is expected, decide with yaw")
+    yaw: float | None = Field(description="Head turn (3 decimals): 0 = looking straight, positive = the person turned to "
+                                          "their own LEFT (image not mirrored), negative = RIGHT; same measure and "
+                                          "frontal limit as enroll / verify; null when no face was picked")
+    frontal: bool = Field(description="true = no issue and |yaw| <= the frontal limit (0.15): the server accepts this "
+                                      "frame as a straight-looking frame")
+    box: FaceBox | None = Field(description="Picked face box on the image, to draw it; null when no face was picked")
+    image_width: int = Field(description="Width of the received image (pixels), to scale the box")
+    image_height: int = Field(description="Height of the received image (pixels), to scale the box")

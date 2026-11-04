@@ -945,6 +945,233 @@
      }
     }
    }
+  },
+  "/api/v1/faces/check": {
+   "post": {
+    "tags": [
+     "Faces"
+    ],
+    "summary": "Check face position for guided capture (no face template)",
+    "description": "Fast pose check of ONE small frame for the guided capture page, which polls it ~4 times per second and captures a frame only when the answer says so: wait for `frontal = true` (looking straight), then wait for `yaw` to reach the requested side (turn left: `yaw` > 0, turn right: `yaw` < 0, the person's own side, image not mirrored). Uses the same face picking, quality rules and yaw as enroll / verify, so a frame that is ready here passes there. No face template is computed and nothing is stored or logged. Every readable image returns **200**: `issue` is null when the frame is usable, otherwise `FACE_NOT_FOUND`, `MULTIPLE_FACES` (no face picked: `yaw` and `box` are null) or `FACE_TOO_SMALL` / `FACE_TOO_DARK` / `FACE_TOO_BRIGHT` / `FACE_BLURRY` (face picked: `yaw` and `box` are filled, so the page can still draw the box and show the hint). `FACE_NOT_FRONTAL` is never returned – turning is expected. A broken image → **400**.",
+    "operationId": "check_face_api_v1_faces_check_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CheckFaceRequest"
+       },
+       "examples": {
+        "frame": {
+         "summary": "One small frame from the live camera (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+         },
+         "description": "Sent ~4 times per second by the guided capture page. Not mirrored, long side ~480 px."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Frame checked (read faceFound / issue / yaw)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_FaceCheckResult_"
+        },
+        "examples": {
+         "frontal": {
+          "summary": "Looking straight – ready to capture",
+          "value": {
+           "success": true,
+           "message": "Tư thế hợp lệ.",
+           "data": {
+            "faceFound": true,
+            "yaw": 0.042,
+            "frontal": true,
+            "box": {
+             "x": 212.0,
+             "y": 96.5,
+             "width": 180.2,
+             "height": 221.7
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "frontal = true: no issue and |yaw| ≤ 0.15, the same limit enroll / verify use. Capture the frame."
+         },
+         "turned_left": {
+          "summary": "Head turned to the person's own left – ready for the turn step",
+          "value": {
+           "success": true,
+           "message": "Tư thế hợp lệ.",
+           "data": {
+            "faceFound": true,
+            "yaw": 0.31,
+            "frontal": false,
+            "box": {
+             "x": 230.4,
+             "y": 101.0,
+             "width": 172.6,
+             "height": 214.3
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "yaw > 0 = the person's own left (image not mirrored), yaw < 0 = right. frontal is false here, so the page decides the turn from yaw (liveness needs the frames to differ by ≥ 0.15)."
+         },
+         "too_dark": {
+          "summary": "Face found but the image is too dark – the box is still returned",
+          "value": {
+           "success": true,
+           "message": "Ảnh quá tối – hãy ra chỗ sáng hơn.",
+           "errorCode": "FACE_TOO_DARK",
+           "data": {
+            "faceFound": true,
+            "issue": "FACE_TOO_DARK",
+            "yaw": 0.02,
+            "frontal": false,
+            "box": {
+             "x": 208.9,
+             "y": 99.3,
+             "width": 176.0,
+             "height": 218.2
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for FACE_TOO_SMALL, FACE_TOO_BRIGHT and FACE_BLURRY: faceFound = true, yaw and box filled so the page can draw the box and show the hint."
+         },
+         "no_face": {
+          "summary": "No usable face in the frame",
+          "value": {
+           "success": true,
+           "message": "Không thấy khuôn mặt trong ảnh – hãy nhìn thẳng vào camera.",
+           "errorCode": "FACE_NOT_FOUND",
+           "data": {
+            "faceFound": false,
+            "issue": "FACE_NOT_FOUND",
+            "frontal": false,
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for MULTIPLE_FACES (two similar faces): faceFound = false, yaw and box = null."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -972,6 +1199,50 @@
      "spots"
     ],
     "title": "AnalyzeSpotsRequest"
+   },
+   "ApiResponse_FaceCheckResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceCheckResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[FaceCheckResult]"
    },
    "ApiResponse_FaceEnrollment_": {
     "properties": {
@@ -1149,6 +1420,20 @@
     ],
     "title": "ApiResponse[SpotsResult]"
    },
+   "CheckFaceRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "One small frame as base64 or data URL, as the camera captures it (NOT mirrored). Sent several times per second by the guided capture page; a long side of ~480 px is enough."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "CheckFaceRequest"
+   },
    "EnrollFaceRequest": {
     "properties": {
      "images": {
@@ -1183,6 +1468,108 @@
      "images"
     ],
     "title": "EnrollFaceRequest"
+   },
+   "FaceBox": {
+    "properties": {
+     "x": {
+      "type": "number",
+      "title": "X",
+      "description": "Left edge of the face box in the image (pixels, 1 decimal)"
+     },
+     "y": {
+      "type": "number",
+      "title": "Y",
+      "description": "Top edge of the face box in the image (pixels, 1 decimal)"
+     },
+     "width": {
+      "type": "number",
+      "title": "Width",
+      "description": "Width of the face box (pixels, 1 decimal)"
+     },
+     "height": {
+      "type": "number",
+      "title": "Height",
+      "description": "Height of the face box (pixels, 1 decimal)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "x",
+     "y",
+     "width",
+     "height"
+    ],
+    "title": "FaceBox"
+   },
+   "FaceCheckResult": {
+    "properties": {
+     "faceFound": {
+      "type": "boolean",
+      "title": "Facefound",
+      "description": "true = one face was picked (it may still have an issue); false = none or several comparable faces (issue FACE_NOT_FOUND | MULTIPLE_FACES)"
+     },
+     "issue": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Issue",
+      "description": "null = usable frame; else FACE_NOT_FOUND | MULTIPLE_FACES | FACE_TOO_SMALL | FACE_TOO_DARK | FACE_TOO_BRIGHT | FACE_BLURRY. Never FACE_NOT_FRONTAL: turning the head is expected, decide with yaw"
+     },
+     "yaw": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Yaw",
+      "description": "Head turn (3 decimals): 0 = looking straight, positive = the person turned to their own LEFT (image not mirrored), negative = RIGHT; same measure and frontal limit as enroll / verify; null when no face was picked"
+     },
+     "frontal": {
+      "type": "boolean",
+      "title": "Frontal",
+      "description": "true = no issue and |yaw| <= the frontal limit (0.15): the server accepts this frame as a straight-looking frame"
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceBox"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Picked face box on the image, to draw it; null when no face was picked"
+     },
+     "imageWidth": {
+      "type": "integer",
+      "title": "Imagewidth",
+      "description": "Width of the received image (pixels), to scale the box"
+     },
+     "imageHeight": {
+      "type": "integer",
+      "title": "Imageheight",
+      "description": "Height of the received image (pixels), to scale the box"
+     }
+    },
+    "type": "object",
+    "required": [
+     "faceFound",
+     "issue",
+     "yaw",
+     "frontal",
+     "box",
+     "imageWidth",
+     "imageHeight"
+    ],
+    "title": "FaceCheckResult"
    },
    "FaceEnrollment": {
     "properties": {

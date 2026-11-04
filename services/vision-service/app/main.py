@@ -9,7 +9,7 @@ import threading
 from dataclasses import dataclass
 
 from app.application.analyze_spots import AnalyzeSpots
-from app.application.face_scan import EnrollFace, FaceScan, VerifyFace
+from app.application.face_scan import CheckFace, EnrollFace, FaceScan, VerifyFace
 from app.application.recognize_plate import RecognizePlate
 from app.core.config import Settings
 
@@ -110,7 +110,8 @@ def build_face_scan(settings: Settings) -> FaceScan | None:
     return FaceScan(EnrollFace(detector, embedder, images, lock, settings.face_match_threshold,
                                settings.face_min_yaw_spread),
                     VerifyFace(detector, embedder, images, lock, settings.face_match_threshold,
-                               settings.face_min_yaw_spread))
+                               settings.face_min_yaw_spread),
+                    CheckFace(detector, images, lock))
 
 
 def resolve_ocr_engine(settings: Settings) -> str:

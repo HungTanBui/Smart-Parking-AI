@@ -187,6 +187,38 @@ VERIFY_400 = _json({
         False, "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).", error_code="INVALID_REQUEST")),
 })
 
+CHECK_OK_MESSAGE = "Tư thế hợp lệ."
+CHECK_REQUEST = {
+    "frame": _example("One small frame from the live camera (data URL)", {"image": SELFIE},
+                      "Sent ~4 times per second by the guided capture page. Not mirrored, long side ~480 px."),
+}
+
+
+def _check(face_found: bool, issue: str | None, yaw: float | None, frontal: bool, box: dict | None) -> dict:
+    return {"faceFound": face_found, "issue": issue, "yaw": yaw, "frontal": frontal, "box": box,
+            "imageWidth": 480, "imageHeight": 360}
+
+
+CHECK_200 = _json({
+    "frontal": _example("Looking straight – ready to capture", _envelope(
+        True, CHECK_OK_MESSAGE, _check(True, None, 0.042, True, {"x": 212.0, "y": 96.5, "width": 180.2,
+                                                                  "height": 221.7})),
+        "frontal = true: no issue and |yaw| ≤ 0.15, the same limit enroll / verify use. Capture the frame."),
+    "turned_left": _example("Head turned to the person's own left – ready for the turn step", _envelope(
+        True, CHECK_OK_MESSAGE, _check(True, None, 0.31, False, {"x": 230.4, "y": 101.0, "width": 172.6,
+                                                                  "height": 214.3})),
+        "yaw > 0 = the person's own left (image not mirrored), yaw < 0 = right. frontal is false here, so the page "
+        "decides the turn from yaw (liveness needs the frames to differ by ≥ 0.15)."),
+    "too_dark": _example("Face found but the image is too dark – the box is still returned", _envelope(
+        True, FACE_MESSAGES["FACE_TOO_DARK"], _check(True, "FACE_TOO_DARK", 0.02, False, {
+            "x": 208.9, "y": 99.3, "width": 176.0, "height": 218.2}), "FACE_TOO_DARK"),
+        "Same shape for FACE_TOO_SMALL, FACE_TOO_BRIGHT and FACE_BLURRY: faceFound = true, yaw and box filled so the "
+        "page can draw the box and show the hint."),
+    "no_face": _example("No usable face in the frame", _envelope(
+        True, FACE_MESSAGES["FACE_NOT_FOUND"], _check(False, "FACE_NOT_FOUND", None, False, None), "FACE_NOT_FOUND"),
+        "Same shape for MULTIPLE_FACES (two similar faces): faceFound = false, yaw and box = null."),
+})
+
 HEALTH_200 = _json({"ok": _example("Service is ready", {"status": "ok"})})
 
 

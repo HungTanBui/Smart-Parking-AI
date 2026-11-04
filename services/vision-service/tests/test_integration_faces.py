@@ -46,6 +46,44 @@ def test_blank_image_has_no_face_end_to_end(settings):
 
 
 @pytest.fixture(scope="module")
+def check_api(settings):
+    from app.api.server import create_app
+    from app.main import build_face_scan
+    from tests.fakes import recognizer
+
+    return TestClient(create_app(recognizer([]), settings, faces=build_face_scan(settings)))
+
+
+def test_check_blank_image_has_no_face_end_to_end(check_api):
+    import cv2
+
+    blank = cv2.imencode(".jpg", np.full((360, 480, 3), 128, np.uint8))[1].tobytes()
+    r = check_api.post("/api/v1/faces/check", json={"image": base64.b64encode(blank).decode()})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["errorCode"] == "FACE_NOT_FOUND" and body["data"] == {
+        "faceFound": False, "issue": "FACE_NOT_FOUND", "yaw": None, "frontal": False, "box": None,
+        "imageWidth": 480, "imageHeight": 360}
+
+
+def test_check_a_turned_face_has_yaw_above_the_frontal_limit_end_to_end(check_api, side_face):
+    import cv2
+
+    from app.domain import face as rules
+
+    jpeg = cv2.imencode(".jpg", side_face)[1].tobytes()
+    encoded = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+    r = check_api.post("/api/v1/faces/check", json={"image": encoded})
+    assert r.status_code == 200
+    data = r.json()["data"]
+    assert data["faceFound"] is True and data["box"] is not None
+    assert data["yaw"] > rules.FRONTAL_MAX_YAW and data["frontal"] is False
+    assert data["issue"] != "FACE_NOT_FRONTAL"
+    height, width = side_face.shape[:2]
+    assert (data["imageWidth"], data["imageHeight"]) == (width, height)
+
+
+@pytest.fixture(scope="module")
 def side_face():
     import cv2
 

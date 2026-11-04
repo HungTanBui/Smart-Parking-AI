@@ -5,9 +5,9 @@ import math
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.schemas import ApiResponse, FaceEnrollment, FaceVerification
+from app.api.schemas import ApiResponse, FaceCheckResult, FaceEnrollment, FaceVerification
 from app.api.server import create_app
-from app.application.face_scan import EnrollFace, FaceScan, VerifyFace
+from app.application.face_scan import CheckFace, EnrollFace, FaceScan, VerifyFace
 from app.core.config import Settings
 from app.domain import face as rules
 from app.domain.face import Challenge, Face, FaceIssue
@@ -33,6 +33,7 @@ class Shots:
 
     def __init__(self):
         self.table = {}
+        self.embed_calls = 0
 
     def add(self, key: bytes, faces, vector=ALICE, sharpness=100.0, brightness=120.0) -> bytes:
         self.table[key] = (list(faces), vector, sharpness, brightness)
@@ -41,6 +42,9 @@ class Shots:
     # ImageProcessor
     def decode(self, data):
         return data if data in self.table else None
+
+    def size(self, image):
+        return 480, 360
 
     def crop(self, image, box):
         return image
@@ -56,6 +60,7 @@ class Shots:
         return self.table[image][0]
 
     def embed(self, image, face):
+        self.embed_calls += 1
         return list(self.table[image][1])
 
 
@@ -71,6 +76,10 @@ def shots():
     s.add(b"empty", [])
     s.add(b"two", [make_face(x=0), make_face(x=400)])
     s.add(b"blurry", [make_face()], sharpness=5)
+    s.add(b"dark", [make_face(0.02)], brightness=20)
+    s.add(b"bright", [make_face()], brightness=240)
+    s.add(b"small", [make_face(size=60)])
+    s.add(b"blurry-left", [make_face(0.35)], sharpness=5)
     return s
 
 
@@ -80,6 +89,10 @@ def enroll(shots, *keys, challenge=None):
 
 def verify(shots, keys, template, challenge=None):
     return VerifyFace(shots, shots, shots).execute(list(keys), template, challenge)
+
+
+def check(shots, key):
+    return CheckFace(shots, shots).execute(key)
 
 
 def alice_template():
@@ -232,6 +245,76 @@ def test_bad_template_is_rejected(shots, template):
     assert verify(shots, [b"alice"], template).error_code == "TEMPLATE_INVALID"
 
 
+# ── Kiểm tra nhanh tư thế (không trích vector) ───────────────────────────────────────────────────────────────────
+
+def test_check_frontal_frame_is_ready(shots):
+    result = check(shots, b"alice")
+    assert (result.face_found, result.issue, result.frontal) == (True, None, True)
+    assert math.isclose(result.yaw, 0.0, abs_tol=1e-9) and result.box == (100, 100, 300, 300)
+    assert (result.image_width, result.image_height) == (480, 360)
+
+
+def test_check_turned_frame_is_not_frontal_but_has_no_issue(shots):
+    result = check(shots, b"alice-left")
+    assert (result.face_found, result.issue, result.frontal) == (True, None, False)
+    assert math.isclose(result.yaw, 0.35, abs_tol=1e-9)
+    assert check(shots, b"alice-right").yaw < -rules.FRONTAL_MAX_YAW
+
+
+def test_check_never_reports_not_frontal(shots):
+    result = check(shots, b"alice-side")           # quay rất nhiều: enroll sẽ báo FACE_NOT_FRONTAL, check thì không
+    assert (result.face_found, result.issue, result.frontal) == (True, None, False)
+
+
+def test_check_frontal_limit_is_the_one_enrollment_uses(shots):
+    shots.add(b"edge", [make_face(rules.FRONTAL_MAX_YAW - 0.01)])
+    shots.add(b"over", [make_face(rules.FRONTAL_MAX_YAW + 0.01)])
+    assert check(shots, b"edge").frontal is True
+    assert check(shots, b"over").frontal is False
+    assert enroll(shots, b"edge", b"alice-left").error_code is None
+
+
+@pytest.mark.parametrize("key, issue", [
+    (b"small", "FACE_TOO_SMALL"),
+    (b"dark", "FACE_TOO_DARK"),
+    (b"bright", "FACE_TOO_BRIGHT"),
+    (b"blurry", "FACE_BLURRY"),
+    (b"blurry-left", "FACE_BLURRY"),
+])
+def test_check_quality_issue_keeps_box_and_yaw(shots, key, issue):
+    result = check(shots, key)
+    assert (result.face_found, result.issue, result.frontal) == (True, issue, False)
+    assert result.yaw is not None and result.box is not None
+
+
+@pytest.mark.parametrize("key, issue", [(b"empty", "FACE_NOT_FOUND"), (b"two", "MULTIPLE_FACES")])
+def test_check_without_a_picked_face_has_no_yaw_or_box(shots, key, issue):
+    result = check(shots, key)
+    assert (result.face_found, result.issue, result.frontal) == (False, issue, False)
+    assert result.yaw is None and result.box is None and (result.image_width, result.image_height) == (480, 360)
+
+
+def test_check_broken_image_is_invalid_image(shots):
+    result = check(shots, b"broken")
+    assert (result.face_found, result.issue) == (False, "INVALID_IMAGE")
+
+
+def test_check_gives_the_same_verdict_as_enrollment_for_the_same_frame(shots):
+    """Lỗi chất lượng giống hệt enroll; riêng tư thế (không nhìn thẳng / chưa quay đầu) thì check không báo lỗi."""
+    pose_only = {"LIVENESS_FAILED", "FACE_NOT_FRONTAL"}
+    for key in (b"alice", b"alice-left", b"empty", b"two", b"blurry", b"dark", b"small"):
+        enrolled = enroll(shots, key, key).error_code
+        assert check(shots, key).issue == (None if enrolled in pose_only else enrolled)
+
+
+def test_check_does_not_compute_an_embedding(shots):
+    for key in (b"alice", b"alice-left", b"blurry", b"empty", b"two"):
+        check(shots, key)
+    assert shots.embed_calls == 0
+    enroll(shots, b"alice", b"alice-left")
+    assert shots.embed_calls == 2             # enroll vẫn trích vector
+
+
 # ── API ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def b64(key: bytes) -> str:
@@ -240,7 +323,7 @@ def b64(key: bytes) -> str:
 
 def client(shots, **settings):
     s = Settings(**{"api_key": "", "max_upload_mb": 1.0, **settings})
-    faces = FaceScan(EnrollFace(shots, shots, shots), VerifyFace(shots, shots, shots))
+    faces = FaceScan(EnrollFace(shots, shots, shots), VerifyFace(shots, shots, shots), CheckFace(shots, shots))
     return TestClient(create_app(recognizer([]), s, faces=faces), raise_server_exceptions=False)
 
 
@@ -309,9 +392,93 @@ def test_face_api_requires_the_api_key(shots):
     assert ok.status_code == 200
 
 
+def test_check_api_frontal_frame_has_exactly_the_contract_shape(shots):
+    shots.add(b"exact", [make_face(0.1234567, size=200.04, x=100.26)])
+    r = client(shots).post("/api/v1/faces/check", json={"image": "data:image/jpeg;base64," + b64(b"exact")})
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"success", "message", "errorCode", "data", "timestamp"}
+    assert body["success"] is True and body["errorCode"] is None and body["message"] == "Tư thế hợp lệ."
+    assert set(body["data"]) == {"faceFound", "issue", "yaw", "frontal", "box", "imageWidth", "imageHeight"}
+    assert set(body["data"]["box"]) == {"x", "y", "width", "height"}
+    assert body["data"] == {"faceFound": True, "issue": None, "yaw": 0.123, "frontal": True,
+                            "box": {"x": 100.3, "y": 100.0, "width": 200.0, "height": 200.0},
+                            "imageWidth": 480, "imageHeight": 360}
+
+
+def test_check_api_turned_frame_is_not_frontal(shots):
+    r = client(shots).post("/api/v1/faces/check", json={"image": b64(b"alice-left")})
+    body = r.json()
+    assert r.status_code == 200 and body["errorCode"] is None
+    assert body["data"]["yaw"] == 0.35 and body["data"]["frontal"] is False and body["data"]["issue"] is None
+
+
+@pytest.mark.parametrize("key, code", [(b"dark", "FACE_TOO_DARK"), (b"bright", "FACE_TOO_BRIGHT"),
+                                       (b"small", "FACE_TOO_SMALL"), (b"blurry", "FACE_BLURRY")])
+def test_check_api_quality_issue_keeps_the_box_and_yaw(shots, key, code):
+    from app.api.server import MESSAGES
+
+    r = client(shots).post("/api/v1/faces/check", json={"image": b64(key)})
+    body = r.json()
+    assert r.status_code == 200 and body["success"] is True
+    assert body["errorCode"] == code and body["message"] == MESSAGES[code] and body["data"]["issue"] == code
+    assert body["data"]["faceFound"] is True and body["data"]["frontal"] is False
+    assert body["data"]["yaw"] is not None and body["data"]["box"] is not None
+
+
+@pytest.mark.parametrize("key, code", [(b"empty", "FACE_NOT_FOUND"), (b"two", "MULTIPLE_FACES")])
+def test_check_api_without_a_face_is_200_with_null_yaw_and_box(shots, key, code):
+    from app.api.server import MESSAGES
+
+    r = client(shots).post("/api/v1/faces/check", json={"image": b64(key)})
+    body = r.json()
+    assert r.status_code == 200 and body["success"] is True
+    assert body["errorCode"] == code and body["message"] == MESSAGES[code]
+    assert body["data"] == {"faceFound": False, "issue": code, "yaw": None, "frontal": False, "box": None,
+                            "imageWidth": 480, "imageHeight": 360}
+
+
+@pytest.mark.parametrize("payload, code", [
+    ({"image": b64(b"broken")}, "INVALID_IMAGE"),
+    ({"image": ""}, "INVALID_IMAGE"),
+    ({}, "INVALID_REQUEST"),
+    ({"image": 5}, "INVALID_REQUEST"),
+])
+def test_check_api_bad_requests_are_400(shots, payload, code):
+    r = client(shots).post("/api/v1/faces/check", json=payload)
+    assert r.status_code == 400 and r.json()["errorCode"] == code and r.json()["data"] is None
+
+
+def test_check_api_requires_the_api_key(shots):
+    c = client(shots, api_key="bi-mat")
+    payload = {"image": b64(b"alice")}
+    assert c.post("/api/v1/faces/check", json=payload).status_code == 401
+    assert c.post("/api/v1/faces/check", json=payload, headers={"X-Api-Key": "sai"}).status_code == 401
+    assert c.post("/api/v1/faces/check", json=payload, headers={"X-Api-Key": "bi-mat"}).status_code == 200
+
+
+def test_check_api_does_not_log_per_call(shots, caplog):
+    c = client(shots)
+    caplog.clear()                          # bỏ cảnh báo lúc dựng app (thiếu API key)
+    with caplog.at_level("DEBUG"):
+        c.post("/api/v1/faces/check", json={"image": b64(b"alice")})
+    assert not [rec for rec in caplog.records if rec.name.startswith("vision")]
+
+
+def test_check_api_is_documented_in_swagger(shots):
+    spec = client(shots).get("/openapi.json").json()
+    operation = spec["paths"]["/api/v1/faces/check"]["post"]
+    assert operation["tags"] == ["Faces"]
+    assert operation["summary"] == "Check face position for guided capture (no face template)"
+    assert {"200", "400", "401", "413", "500"} <= set(operation["responses"])
+    assert set(operation["responses"]["200"]["content"]["application/json"]["examples"]) == {
+        "frontal", "turned_left", "too_dark", "no_face"}
+
+
 def test_face_routes_are_off_without_models():
     app = TestClient(create_app(recognizer([]), Settings(api_key="")))
     assert app.post("/api/v1/faces/enroll", json={"images": ["x"]}).status_code == 404
+    assert app.post("/api/v1/faces/check", json={"image": "x"}).status_code == 404
 
 
 def test_face_swagger_examples_match_the_response_schemas():
@@ -321,11 +488,20 @@ def test_face_swagger_examples_match_the_response_schemas():
         return [e["value"] for e in block["content"]["application/json"]["examples"].values()]
 
     for model, block in ((ApiResponse[FaceEnrollment], ex.ENROLL_200), (ApiResponse[FaceVerification], ex.VERIFY_200),
+                         (ApiResponse[FaceCheckResult], ex.CHECK_200),
                          (ApiResponse[dict], ex.ENROLL_400), (ApiResponse[dict], ex.VERIFY_400)):
         for value in values(block):
             model.model_validate(value)
     for value in values(ex.VERIFY_200):
         assert value["data"]["matched"] == (value["errorCode"] is None)
-    codes = {v["errorCode"] for v in values(ex.VERIFY_200) + values(ex.ENROLL_400) + values(ex.VERIFY_400)} - {None}
+    for value in values(ex.CHECK_200):
+        data = value["data"]
+        assert set(data) == {"faceFound", "issue", "yaw", "frontal", "box", "imageWidth", "imageHeight"}
+        assert data["issue"] == value["errorCode"] and value["success"] is True
+        assert data["frontal"] == (data["issue"] is None and abs(data["yaw"] or 0) <= rules.FRONTAL_MAX_YAW)
+        assert (data["box"] is None) == (data["yaw"] is None) == (not data["faceFound"])
+        assert value["message"] == (ex.CHECK_OK_MESSAGE if data["issue"] is None else ex.FACE_MESSAGES[data["issue"]])
+    codes = {v["errorCode"] for v in values(ex.VERIFY_200) + values(ex.ENROLL_400) + values(ex.VERIFY_400)
+             + values(ex.CHECK_200)} - {None}
     from app.api.server import MESSAGES
     assert codes <= set(MESSAGES) | {"INVALID_REQUEST"}
