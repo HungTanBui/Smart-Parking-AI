@@ -255,7 +255,7 @@ public class HybridBackendTests
     }
 
     [Theory]
-    // Expected amounts are what the Session service charges at exit (SessionFeeCalculator, Sprint 3)
+    // Expected amounts are what the Session service charges at exit (SessionFeeCalculator, Sprint 4)
     [InlineData("2026-10-21T08:00:00+07:00", 10, 0)]          // grace period
     [InlineData("2026-10-21T08:00:00+07:00", 15, 0)]          // exactly the grace period is still free
     [InlineData("2026-10-21T08:00:00+07:00", 16, 30_000)]     // first block
@@ -263,9 +263,13 @@ public class HybridBackendTests
     [InlineData("2026-10-21T08:00:00+07:00", 91, 40_000)]     // 105 min after rounding → one started hour
     [InlineData("2026-10-21T08:00:00+07:00", 120, 40_000)]
     [InlineData("2026-10-21T08:00:00+07:00", 180, 50_000)]    // 90 min after the first block = 2 started hours
-    [InlineData("2026-10-21T21:00:00+07:00", 120, 40_000)]    // no overnight fee
-    [InlineData("2026-10-21T08:00:00+07:00", 24 * 60, 260_000)]   // 30.000đ + 23 started hours
-    [InlineData("2026-10-21T08:00:00+07:00", 30 * 60, 335_000)]   // 260.000đ for 24 h + one 12-h block
+    [InlineData("2026-10-21T21:00:00+07:00", 120, 90_000)]    // touches 22:00–06:00 → +50.000đ
+    [InlineData("2026-10-21T20:00:00+07:00", 120, 40_000)]    // leaves at 22:00 sharp: no overnight
+    [InlineData("2026-10-21T05:30:00+07:00", 60, 80_000)]     // still inside the previous night's window
+    [InlineData("2026-10-21T18:00:00+07:00", 13 * 60, 200_000)]   // 150.000đ + one night
+    [InlineData("2026-10-21T08:00:00+07:00", 24 * 60, 310_000)]   // 30.000đ + 23 started hours + one night
+    [InlineData("2026-10-21T08:00:00+07:00", 30 * 60, 385_000)]   // 260.000đ for 24 h + one 12-h block + one night
+    [InlineData("2026-10-21T20:00:00+07:00", 36 * 60, 435_000)]   // 260.000đ + one 12-h block + two nights
     public async Task The_fee_follows_the_lot_tariff_from_the_backend(string start, int minutes, int expected)
     {
         // Arrange
@@ -684,7 +688,7 @@ public class HybridBackendTests
 
         // Assert
         Assert.StartsWith("Bảng giá các bãi:\n- **Bãi xe Nguyễn Huệ**: gửi không quá 15 phút miễn phí", answer!.Reply);
-        Assert.Contains("không thu thêm phí qua đêm", answer.Reply);
+        Assert.Contains("+50.000đ mỗi đêm gửi qua khung 22:00–06:00", answer.Reply);
         Assert.Contains("Bãi xe Thảo Điền chưa có bảng giá.", answer.Reply);
     }
 

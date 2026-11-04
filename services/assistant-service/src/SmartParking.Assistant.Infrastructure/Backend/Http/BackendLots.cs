@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using SmartParking.Assistant.Application.Common;
 using SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 namespace SmartParking.Assistant.Infrastructure.Backend.Http;
@@ -93,16 +94,18 @@ internal static class BackendLotMapper
     /// <summary>"1,5" – the Backend's dynamic pricing cap, Vietnamese decimal comma.</summary>
     internal static string Surge(BackendPricing p) => p.MaxDynamicMultiplier.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
 
-    // The Session service does not charge the tariff's overnightFee, so Navi does not quote it
     private static string OvernightNote(BackendPricing p) =>
-        $"không thu thêm phí qua đêm; gửi quá 24 giờ: +{Money.Format(p.ExtendedBlockPrice)} mỗi {p.ExtendedBlockMinutes / 60} giờ";
+        (p.OvernightFee > 0
+            ? $"+{Money.Format(p.OvernightFee)} mỗi đêm gửi qua khung {p.OvernightStart}–{p.OvernightEnd}"
+            : "không thu thêm phí qua đêm") +
+        $"; gửi quá 24 giờ: +{Money.Format(p.ExtendedBlockPrice)} mỗi {p.ExtendedBlockMinutes / 60} giờ";
 }
 
 /// <summary>
 /// Fee estimate with the rule the Session service charges at exit (SessionFeeCalculator, SRS 3.5.1), so Navi quotes what the
 /// user will pay: free up to the grace period; the stay rounded up to the rounding step; the first block; then every started
-/// hour at the hourly price up to 24 hours; beyond that one extended block per started block. No overnight fee: the Session
-/// service does not charge it although the tariff states one.
+/// hour at the hourly price up to 24 hours; beyond that one extended block per started block; plus the overnight fee for every
+/// overnight window (Vietnam time) the stay touches, even for a minute (SessionFeeCalculator.CountOvernightPeriods, 29/10).
 /// shortcut: the Backend has no fee API yet, so the assistant mirrors SessionFeeCalculator; call that API once it exists.
 /// </summary>
 internal static class LotTariff
@@ -132,8 +135,34 @@ internal static class LotTariff
         if (extended > 0)
             breakdown.Add($"Gửi quá 24 giờ: {extended} × {Money.Format(p.ExtendedBlockPrice)}/{p.ExtendedBlockMinutes / 60} giờ = {Money.Format(extended * p.ExtendedBlockPrice)}");
 
+        var nights = p.OvernightFee > 0 ? OvernightWindows(start, start.AddMinutes(minutes), p.OvernightStart, p.OvernightEnd) : 0;
+        if (nights > 0)
+            breakdown.Add($"Phí qua đêm ({p.OvernightStart}–{p.OvernightEnd}): {nights} × {Money.Format(p.OvernightFee)} = {Money.Format(nights * p.OvernightFee)}");
+        else if (p.OvernightFee > 0)
+            breakdown.Add($"Nếu gửi qua khung {p.OvernightStart}–{p.OvernightEnd} thì cộng thêm {Money.Format(p.OvernightFee)} mỗi đêm");
+
         breakdown.Add("Đây là ước tính theo bảng giá hiện hành của bãi; phí chính thức tính theo giờ vào/ra thực tế" +
                       (p.MaxDynamicMultiplier > 1 ? $" và có thể tăng tối đa {BackendLotMapper.Surge(p)} lần khi bãi đông." : "."));
-        return new FeeQuote(lot.Id, lot.Name, durationMinutes, p.FirstBlockPrice + hourly + extended * p.ExtendedBlockPrice, breakdown);
+        return new FeeQuote(lot.Id, lot.Name, durationMinutes,
+            p.FirstBlockPrice + hourly + extended * p.ExtendedBlockPrice + nights * p.OvernightFee, breakdown);
+    }
+
+    /// <summary>Overnight windows (Vietnam time) the stay overlaps, the way SessionFeeCalculator.CountOvernightPeriods counts them.</summary>
+    internal static int OvernightWindows(DateTimeOffset entry, DateTimeOffset exit, string? from, string? to)
+    {
+        if (exit <= entry) return 0;
+        var start = TimeOnly.TryParse(from, out var s) ? s : new TimeOnly(22, 0);
+        var end = TimeOnly.TryParse(to, out var e) ? e : new TimeOnly(6, 0);
+        var entryVn = entry.ToOffset(VietnamTime.Offset).DateTime;
+        var exitVn = exit.ToOffset(VietnamTime.Offset).DateTime;
+
+        var count = 0;
+        for (var day = DateOnly.FromDateTime(entryVn).AddDays(-1); day <= DateOnly.FromDateTime(exitVn); day = day.AddDays(1))
+        {
+            var windowStart = day.ToDateTime(start);
+            var windowEnd = start > end ? day.AddDays(1).ToDateTime(end) : day.ToDateTime(end);
+            if ((exitVn < windowEnd ? exitVn : windowEnd) > (entryVn > windowStart ? entryVn : windowStart)) count++;
+        }
+        return count;
     }
 }
