@@ -42,14 +42,20 @@ public static partial class PriceQuestion
         if (!(comparison || statedStay || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
 
         var lots = await backend.GetParkingLotsAsync(ct);
-        if (lots.Count is 0 or > MaxComparedLots) return null;
+        if (lots.Count == 0) return null;
+        // The cap only limits listing every lot; a question naming one lot is answered whatever the number of lots
+        var tooManyToList = lots.Count > MaxComparedLots;
+        var statedStart = DurationMention.FindStart(message, now);
+        var start = statedStart ?? now;
 
-        if (comparison) return new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, now, backend, ct));
+        if (comparison)
+            return tooManyToList ? null : new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, start, statedStart is not null, backend, ct));
 
         var named = LotNameMatcher.FindMentioned(message, lots);
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
-            return new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, now, backend, ct) : AllTariffs(lots));
+            return tooManyToList ? null
+                : new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, start, statedStart is not null, backend, ct) : AllTariffs(lots));
         if (mentioned is not [var lot]) return null;
         if (lot.PriceNote is null or "chưa có bảng giá")
             return new ServerAnswer($"{lot.Name} chưa có bảng giá trên hệ thống nên mình chưa báo giá được. Bạn hỏi giúp mình bãi khác nhé.");
@@ -58,9 +64,9 @@ public static partial class PriceQuestion
             return new ServerAnswer($"Bảng giá {lot.Name}: {lot.PriceNote}." + (lot.OvernightNote is { } night ? $" Ngoài ra, {night}." : "") +
                                     " Bạn cho mình biết định gửi bao lâu, mình tính luôn số tiền cụ thể nhé!");
 
-        var quote = await backend.EstimateFeeAsync(lot.Id, now, stay, isGuest: false, ct);
+        var quote = await backend.EstimateFeeAsync(lot.Id, start, stay, isGuest: false, ct);
         return new ServerAnswer(quote.Success
-            ? $"Gửi xe {Stay(stay)} ở {lot.Name} khoảng **{Money.Format(quote.Value!.Amount)}**: " +
+            ? $"Gửi xe {Stay(stay)}{(statedStart is { } s ? $" từ {Clock(s, now)}" : "")} ở {lot.Name} khoảng **{Money.Format(quote.Value!.Amount)}**: " +
               string.Join(". ", quote.Value.Breakdown).TrimEnd('.') + "."
             : quote.ErrorMessage ?? "Mình chưa tính được phí lúc này, bạn thử lại sau ít phút nhé.");
     }
@@ -85,14 +91,21 @@ public static partial class PriceQuestion
     internal static string Stay(int minutes) =>
         minutes < 60 ? $"{minutes} phút" : $"{minutes / 60} tiếng" + (minutes % 60 > 0 ? $" {minutes % 60} phút" : "");
 
-    private static async Task<string> CompareAsync(IReadOnlyList<ParkingLotInfo> lots, int minutes, DateTimeOffset now,
+    /// <summary>"21:00", with the date when the stay starts on another day than today.</summary>
+    private static string Clock(DateTimeOffset start, DateTimeOffset now)
+    {
+        var vn = start.ToVietnam();
+        return vn.Date == now.ToVietnam().Date ? $"{vn:HH:mm}" : $"{vn:HH:mm dd/MM}";
+    }
+
+    private static async Task<string> CompareAsync(IReadOnlyList<ParkingLotInfo> lots, int minutes, DateTimeOffset start, bool startStated,
         IParkingBackendClient backend, CancellationToken ct)
     {
         var priced = new List<(ParkingLotInfo Lot, decimal Amount)>();
         var unpriced = new List<string>();
         foreach (var lot in lots)
         {
-            var quote = await backend.EstimateFeeAsync(lot.Id, now, minutes, isGuest: false, ct);
+            var quote = await backend.EstimateFeeAsync(lot.Id, start, minutes, isGuest: false, ct);
             if (quote.Success) priced.Add((lot, quote.Value!.Amount));
             else unpriced.Add(lot.Name);
         }
@@ -105,6 +118,9 @@ public static partial class PriceQuestion
                (priced.Count > 1
                    ? allSame ? "Các bãi đang cùng mức giá, bạn chọn bãi tiện đường nhất là được nhé!" : $"Rẻ nhất là **{cheapest.Lot.Name}**."
                    : "") +
-               (unpriced.Count > 0 ? $" {string.Join(", ", unpriced)} chưa có bảng giá." : "");
+               (unpriced.Count > 0 ? $" {string.Join(", ", unpriced)} chưa có bảng giá." : "") +
+               // Bare totals read as final prices; the overnight fee makes them depend on when the stay starts
+               $"\nĐây là ước tính theo bảng giá, tính từ {(startStated ? Clock(start, start) : $"bây giờ ({start.ToVietnam():HH:mm})")}" +
+               ", đã gồm phí qua đêm nếu lượt gửi chạm khung đêm.";
     }
 }

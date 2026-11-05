@@ -299,8 +299,9 @@ public sealed class EstimateParkingFeeTool(IParkingBackendClient backend) : Assi
     public override string Name => "estimate_parking_fee";
 
     public override string Description =>
-        "Ước tính phí gửi xe tại một bãi cho một khoảng thời gian (Backend tính theo block 15 phút, miễn phí 15 phút/ngày, " +
-        "phí qua đêm với khách vãng lai). LUÔN dùng tool này khi cần con số tiền, không tự nhẩm.";
+        "Ước tính phí gửi xe tại một bãi cho một khoảng thời gian, cùng cách tính với lúc thu phí khi xe ra (cả lượt gửi không quá " +
+        "thời gian miễn phí thì 0đ; cộng phí qua đêm cho mỗi khung đêm lượt gửi chạm vào, áp dụng cho mọi khách). " +
+        "Người dùng nói giờ bắt đầu thì truyền start_time. LUÔN dùng tool này khi cần con số tiền, không tự nhẩm.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
         Required("lot_id", Integer("ID bãi đỗ.")),
