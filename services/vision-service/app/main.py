@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 from app.application.analyze_spots import AnalyzeSpots
 from app.application.face_scan import CheckFace, EnrollFace, FaceScan, VerifyFace
+from app.application.read_registration import ReadRegistration
 from app.application.recognize_plate import RecognizePlate
-from app.core.config import Settings
+from app.core.config import DOC_OCR_MODEL_FILES, Settings
 
 log = logging.getLogger("vision")
 
@@ -114,6 +115,46 @@ def build_face_scan(settings: Settings) -> FaceScan | None:
                     CheckFace(detector, images, lock))
 
 
+def build_registration_reader(settings: Settings) -> ReadRegistration | None:
+    """Đọc cà vẹt: rapidocr (ONNX, model có sẵn trong gói) | easyocr (cần PyTorch + file model trong thư mục) | none.
+    auto = rapidocr nếu đã cài, không thì easyocr. Không bao giờ tự tải model; thiếu thì không mở API."""
+    engine = settings.doc_ocr_engine.lower()
+    if engine == "none":
+        log.info("VISION_DOC_OCR_ENGINE=none → không mở API đọc cà vẹt (/api/v1/registrations).")
+        return None
+    if engine not in ("auto", "rapidocr", "easyocr"):
+        log.warning("VISION_DOC_OCR_ENGINE=%s không hợp lệ (auto | rapidocr | easyocr | none) → không mở API đọc cà vẹt.",
+                    engine)
+        return None
+    from app.infrastructure.imaging.opencv_images import OpenCvImages
+
+    if engine in ("auto", "rapidocr"):
+        try:
+            from app.infrastructure.ocr.document_rapidocr import RapidOcrDocumentReader
+            reader = RapidOcrDocumentReader()
+        except ImportError:
+            if engine == "rapidocr":
+                log.warning("Chưa cài rapidocr (requirements.txt) → không mở API đọc cà vẹt.")
+                return None
+        else:
+            log.info("Đọc cà vẹt: RapidOCR (PP-OCR, ONNX Runtime)")
+            return ReadRegistration(reader, OpenCvImages())
+
+    missing = [f for f in DOC_OCR_MODEL_FILES if not (settings.doc_ocr_model_dir / f).is_file()]
+    if missing:
+        log.warning("Thiếu %s trong %s → không mở API đọc cà vẹt (/api/v1/registrations).", ", ".join(missing),
+                    settings.doc_ocr_model_dir)
+        return None
+    try:
+        from app.infrastructure.ocr.document_easyocr import EasyOcrDocumentReader
+    except ImportError:
+        log.warning("Chưa cài EasyOCR (requirements-ml.txt) → không mở API đọc cà vẹt.")
+        return None
+    log.info("Đọc cà vẹt: EasyOCR, model trong %s", settings.doc_ocr_model_dir)
+    reader = EasyOcrDocumentReader(settings.doc_ocr_model_dir, use_gpu=resolve_device(settings.device) == "cuda")
+    return ReadRegistration(reader, OpenCvImages())
+
+
 def resolve_ocr_engine(settings: Settings) -> str:
     if settings.ocr_engine != "auto":
         return settings.ocr_engine
@@ -138,7 +179,7 @@ def main() -> None:
     settings = Settings()
     parts = build_components(settings)     # một bộ model dùng chung cho cả 2 use case
     app = create_app(build_recognizer(settings, parts), settings, build_spot_analyzer(settings, parts),
-                     build_face_scan(settings))
+                     build_face_scan(settings), build_registration_reader(settings))
     uvicorn.run(app, host=settings.host, port=settings.port)
 
 

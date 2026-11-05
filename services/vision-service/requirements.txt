@@ -5,3 +5,5 @@ opencv-python-headless==5.0.0.93
 numpy==2.5.3
 fastapi==0.120.4
 uvicorn==0.38.0
+# Đọc cà vẹt (/api/v1/registrations): PP-OCR chạy ONNX Runtime, model nằm sẵn trong gói (không tải thêm).
+rapidocr==3.10.0

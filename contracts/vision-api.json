@@ -1172,6 +1172,236 @@
      }
     }
    }
+  },
+  "/api/v1/registrations/read": {
+   "post": {
+    "tags": [
+     "Registrations"
+    ],
+    "summary": "Read plate, brand, model code and colour from a vehicle registration certificate",
+    "description": "Photo of a Vietnamese car / motorbike registration certificate (cà vẹt) → exactly four values: `plate`, `brand`, `modelCode`, `color`. Nothing else on the card (owner, address, engine / chassis numbers) is read, returned, logged or stored. A value that cannot be read is `null`; `fields.<name>.needsReview = true` means staff should check or type it (always true for `null`). The brand is snapped to a list of brands sold in Vietnam; an unknown brand comes back as read with `needsReview = true`. A photo with no readable value at all (blank template, not a certificate, too blurry) → **400** `REGISTRATION_UNREADABLE`.",
+    "operationId": "read_registration_api_v1_registrations_read_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegistrationRequest"
+       },
+       "examples": {
+        "card": {
+         "summary": "Photo of the certificate (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+         },
+         "description": "Flat, well lit, the whole card in frame. Long side 1600–2500 px reads best; a small image is enlarged and a card photographed sideways or upside down is rotated automatically."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Certificate read (check fields.*.needsReview)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_RegistrationResult_"
+        },
+        "examples": {
+         "car": {
+          "summary": "Car card, all four values read",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "plate": "71F-000.76",
+            "brand": "Hyundai",
+            "modelCode": "SOLATI",
+            "color": "Bạc",
+            "fields": {
+             "plate": {
+              "confidence": 0.93,
+              "needsReview": false
+             },
+             "brand": {
+              "confidence": 0.91,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.88,
+              "needsReview": false
+             },
+             "color": {
+              "confidence": 0.86,
+              "needsReview": false
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "plate_blurred": {
+          "summary": "Plate blurred (the card's plate is often masked) → plate null, staff types it",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "brand": "Isuzu",
+            "modelCode": "QKR77HE4",
+            "color": "Trắng",
+            "fields": {
+             "plate": {
+              "confidence": 0.0,
+              "needsReview": true
+             },
+             "brand": {
+              "confidence": 0.9,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.82,
+              "needsReview": false
+             },
+             "color": {
+              "confidence": 0.88,
+              "needsReview": false
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape whenever a value cannot be read: the value is null, confidence 0 and needsReview true."
+         },
+         "needs_review": {
+          "summary": "Motorbike card read with doubt → staff checks the flagged fields",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "plate": "59H2-204.88",
+            "brand": "Honda",
+            "modelCode": "PCX",
+            "color": "Xanh Đen",
+            "fields": {
+             "plate": {
+              "confidence": 0.74,
+              "needsReview": true
+             },
+             "brand": {
+              "confidence": 0.9,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.66,
+              "needsReview": true
+             },
+             "color": {
+              "confidence": 0.71,
+              "needsReview": true
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "needsReview = true when the plate needed an OCR fix, the model code is uncertain or a colour word was guessed from a noisy read."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image, unreadable certificate or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unreadable": {
+          "summary": "Blank template / not a certificate / too blurry",
+          "value": {
+           "success": false,
+           "message": "Không đọc được giấy đăng ký xe – chụp rõ, đủ sáng, thẳng mặt sau rồi thử lại.",
+           "errorCode": "REGISTRATION_UNREADABLE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -1375,6 +1605,50 @@
      "message"
     ],
     "title": "ApiResponse[PlateResult]"
+   },
+   "ApiResponse_RegistrationResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegistrationResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[RegistrationResult]"
    },
    "ApiResponse_SpotsResult_": {
     "properties": {
@@ -1720,6 +1994,129 @@
      "image"
     ],
     "title": "RecognizeRequest"
+   },
+   "RegistrationFieldInfo": {
+    "properties": {
+     "confidence": {
+      "type": "number",
+      "title": "Confidence",
+      "description": "OCR confidence of the value (0..1, 3 decimals); 0 when the value is null"
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview",
+      "description": "true = staff should check or type the value (always true when it is null)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "confidence",
+     "needsReview"
+    ],
+    "title": "RegistrationFieldInfo"
+   },
+   "RegistrationFieldsInfo": {
+    "properties": {
+     "plate": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "brand": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "modelCode": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "color": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "brand",
+     "modelCode",
+     "color"
+    ],
+    "title": "RegistrationFieldsInfo"
+   },
+   "RegistrationRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "Photo of the vehicle registration certificate (cà vẹt) as base64 or data URL: the side with Nhãn hiệu / Số loại / Màu sơn / Biển số, flat, well lit, the whole card in frame. A phone photo with a long side of 600–2000 px reads well; images under 480 px are enlarged automatically."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "RegistrationRequest"
+   },
+   "RegistrationResult": {
+    "properties": {
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Plate as printed on the card (e.g. 71F-000.76); null when blurred / unreadable"
+     },
+     "brand": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Brand",
+      "description": "Brand snapped to the known list (Hyundai, VinFast, Mercedes-Benz...); an unknown brand is returned as read, title-cased, with needsReview = true"
+     },
+     "modelCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Modelcode",
+      "description": "Model code (Số loại) as read, upper case, e.g. SOLATI, QKR77HE4"
+     },
+     "color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Color",
+      "description": "Colour words in Vietnamese with diacritics, in card order (Trắng Đen)"
+     },
+     "fields": {
+      "$ref": "#/components/schemas/RegistrationFieldsInfo",
+      "description": "Confidence and review flag of each of the four values"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "brand",
+     "modelCode",
+     "color",
+     "fields"
+    ],
+    "title": "RegistrationResult"
    },
    "SpotIn": {
     "properties": {

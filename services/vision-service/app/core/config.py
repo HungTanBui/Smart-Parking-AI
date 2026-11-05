@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
+# File model EasyOCR tiếng Anh phải có trong doc_ocr_model_dir (phát hiện chữ + nhận dạng).
+DOC_OCR_MODEL_FILES = ("craft_mdl.pth", "english_g2.pth")
 
 
 def _env(name: str, default: str = "") -> str:
@@ -45,6 +47,11 @@ class Settings:
     face_match_threshold: float = field(default_factory=lambda: float(_env("VISION_FACE_MATCH_THRESHOLD", "0.363")))
     # Kiểm tra người thật: đầu phải quay ít nhất chừng này (tỉ lệ lệch mũi / khoảng cách hai mắt) giữa các khung hình.
     face_min_yaw_spread: float = field(default_factory=lambda: float(_env("VISION_FACE_MIN_YAW_SPREAD", "0.15")))
+    # Đọc giấy đăng ký xe (cà vẹt): auto | rapidocr | easyocr | none. auto = rapidocr nếu đã cài (ONNX, model có sẵn
+    # trong gói), không thì easyocr khi có file model trong doc_ocr_model_dir. Không tự tải model.
+    doc_ocr_engine: str = field(default_factory=lambda: _env("VISION_DOC_OCR_ENGINE", "auto"))
+    doc_ocr_model_dir: Path = field(default_factory=lambda: Path(
+        _env("VISION_DOC_OCR_MODEL_DIR", str(SERVICE_ROOT / "models" / "easyocr"))))
     max_upload_mb: float = field(default_factory=lambda: float(_env("VISION_MAX_UPLOAD_MB", "8")))
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))

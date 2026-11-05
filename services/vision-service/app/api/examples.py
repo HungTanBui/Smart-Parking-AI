@@ -221,6 +221,53 @@ CHECK_200 = _json({
 
 HEALTH_200 = _json({"ok": _example("Service is ready", {"status": "ok"})})
 
+# ───────────────────────────── Đọc cà vẹt ─────────────────────────────
+REGISTRATION_MESSAGES = {
+    "REGISTRATION_UNREADABLE": "Không đọc được giấy đăng ký xe – chụp rõ, đủ sáng, thẳng mặt sau rồi thử lại.",
+}
+REGISTRATION_MESSAGE = "Đọc giấy đăng ký xe thành công."
+CARD = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+
+REGISTRATION_REQUEST = {
+    "card": _example("Photo of the certificate (data URL)", {"image": CARD},
+                     "Flat, well lit, the whole card in frame. Long side 1600–2500 px reads best; a small image is "
+                     "enlarged and a card photographed sideways or upside down is rotated automatically."),
+}
+
+
+def _registration(plate: str | None, brand: str | None, model_code: str | None, color: str | None,
+                  confidences: tuple[float, float, float, float], review: tuple[bool, bool, bool, bool]) -> dict:
+    values = (plate, brand, model_code, color)
+    names = ("plate", "brand", "modelCode", "color")
+    return {"plate": plate, "brand": brand, "modelCode": model_code, "color": color,
+            "fields": {name: {"confidence": 0.0 if value is None else conf, "needsReview": True if value is None else rv}
+                       for name, value, conf, rv in zip(names, values, confidences, review)}}
+
+
+REGISTRATION_200 = _json({
+    "car": _example("Car card, all four values read", _envelope(True, REGISTRATION_MESSAGE, _registration(
+        "71F-000.76", "Hyundai", "SOLATI", "Bạc", (0.93, 0.91, 0.88, 0.86), (False, False, False, False)))),
+    "plate_blurred": _example("Plate blurred (the card's plate is often masked) → plate null, staff types it",
+                              _envelope(True, REGISTRATION_MESSAGE, _registration(
+                                  None, "Isuzu", "QKR77HE4", "Trắng", (0.0, 0.9, 0.82, 0.88),
+                                  (True, False, False, False))),
+                              "Same shape whenever a value cannot be read: the value is null, confidence 0 and "
+                              "needsReview true."),
+    "needs_review": _example("Motorbike card read with doubt → staff checks the flagged fields", _envelope(
+        True, REGISTRATION_MESSAGE, _registration("59H2-204.88", "Honda", "PCX", "Xanh Đen",
+                                                  (0.74, 0.9, 0.66, 0.71), (True, False, True, True))),
+        "needsReview = true when the plate needed an OCR fix, the model code is uncertain or a colour word was "
+        "guessed from a noisy read."),
+})
+REGISTRATION_400 = _json({
+    "unreadable": _example("Blank template / not a certificate / too blurry", _envelope(
+        False, REGISTRATION_MESSAGES["REGISTRATION_UNREADABLE"], error_code="REGISTRATION_UNREADABLE")),
+    "invalid_image": _example("Broken file / not an image", _envelope(
+        False, "Ảnh không hợp lệ hoặc không giải mã được.", error_code="INVALID_IMAGE")),
+    "invalid_request": _example("Bad JSON (missing field, wrong type)", _envelope(
+        False, "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).", error_code="INVALID_REQUEST")),
+})
+
 
 def responses(ok: dict, auth: bool = True, upload: bool = True, bad_request: dict | None = None,
               ok_description: str = "Image processed (check autoAccepted / errorCode)",

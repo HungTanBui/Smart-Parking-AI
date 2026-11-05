@@ -137,3 +137,31 @@ class FaceCheckResult(CamelModel):
     box: FaceBox | None = Field(description="Picked face box on the image, to draw it; null when no face was picked")
     image_width: int = Field(description="Width of the received image (pixels), to scale the box")
     image_height: int = Field(description="Height of the received image (pixels), to scale the box")
+
+
+class RegistrationRequest(BaseModel):
+    image: str = Field(description=(
+        "Photo of the vehicle registration certificate (cà vẹt) as base64 or data URL: the side with Nhãn hiệu / Số "
+        "loại / Màu sơn / Biển số, flat, well lit, the whole card in frame. A phone photo with a long side of "
+        "600–2000 px reads well; images under 480 px are enlarged automatically."))
+
+
+class RegistrationFieldInfo(CamelModel):
+    confidence: float = Field(description="OCR confidence of the value (0..1, 3 decimals); 0 when the value is null")
+    needs_review: bool = Field(description="true = staff should check or type the value (always true when it is null)")
+
+
+class RegistrationFieldsInfo(CamelModel):
+    plate: RegistrationFieldInfo
+    brand: RegistrationFieldInfo
+    model_code: RegistrationFieldInfo
+    color: RegistrationFieldInfo
+
+
+class RegistrationResult(CamelModel):
+    plate: str | None = Field(description="Plate as printed on the card (e.g. 71F-000.76); null when blurred / unreadable")
+    brand: str | None = Field(description="Brand snapped to the known list (Hyundai, VinFast, Mercedes-Benz...); an "
+                                          "unknown brand is returned as read, title-cased, with needsReview = true")
+    model_code: str | None = Field(description="Model code (Số loại) as read, upper case, e.g. SOLATI, QKR77HE4")
+    color: str | None = Field(description="Colour words in Vietnamese with diacritics, in card order (Trắng Đen)")
+    fields: RegistrationFieldsInfo = Field(description="Confidence and review flag of each of the four values")

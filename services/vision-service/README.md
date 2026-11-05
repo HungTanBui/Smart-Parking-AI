@@ -175,6 +175,39 @@ dao động 0,09 < ngưỡng 0,15). **Giới hạn:** ngưỡng mới chỉnh tr
 (nhìn thẳng / quay trái / quay phải / giơ ảnh in / giơ điện thoại); không chặn được video quay sẵn → vẫn cần geofence và
 quản lý duyệt. Muốn chặt hơn: thêm model chống giả mạo riêng (ví dụ MiniFASNet).
 
+## Đọc cà vẹt – `POST /api/v1/registrations/read`
+
+Form "Thêm xe": ảnh giấy đăng ký xe → đúng **4 trường** `plate`, `brand`, `modelCode` (Số loại), `color` (Màu sơn).
+Tên chủ xe, địa chỉ, số máy, số khung là dữ liệu cá nhân: không đọc, không trả, không ghi log, không lưu (log chỉ ghi
+số trường đọc được và thời gian).
+
+- **Engine** `VISION_DOC_OCR_ENGINE=auto|rapidocr|easyocr|none`: auto = RapidOCR (PP-OCR chạy ONNX Runtime, model nằm
+  sẵn trong gói `rapidocr`, không tải thêm) nếu đã cài, không thì EasyOCR (cần PyTorch + model trong
+  `VISION_DOC_OCR_MODEL_DIR`).
+- **Cách đọc** (`app/domain/registration.py`, không phụ thuộc engine): nhãn song ngữ, phần tiếng Anh trong ngoặc là
+  mỏ neo – "Nhãn hiệu(Brand)", "Số loại(Model code)", "Màu sơn(Color)", "Biển số đăng ký (N° plate)" – so khớp mờ để
+  chịu lỗi OCR; giá trị là chữ bên phải nhãn trên cùng dòng (dừng ở nhãn kế tiếp / ô có dạng "(...):"), biển số là chữ
+  in to bên dưới nhãn (kiểm bằng `parse_plate`). Nhãn hiệu gắn về danh sách hãng bán ở VN; màu gắn về từ vựng màu
+  tiếng Việt (kể cả khi OCR rơi nguyên âm có dấu: "Bc" → Bạc, cần xem lại). Số loại và biển số được đọc lại trên vùng
+  cắt (chỉ bước nhận dạng); hai lần đọc khác nhau → `needsReview`.
+- **Không bịa**: không đọc được → `null` + `needsReview`; biển ghép ra khác seri in trước dấu "-" (biển xe máy thiếu số
+  "59H2-204.8" ghép thành "59H-220.48") → `needsReview`; ảnh không có trường nào (mẫu trắng, không phải cà vẹt) → 400
+  `REGISTRATION_UNREADABLE`.
+- **Thử**: ảnh thật để ngoài repo (dữ liệu cá nhân), `VISION_REGISTRATION_SAMPLES=<thư mục có labels.csv>` rồi
+  `pytest tests/test_integration_registration.py`. Ảnh giả có nhãn: `python -m training.registration.synth --out <dir>
+  --count 300` (xem `training/registration/README.md`).
+
+Kết quả (CPU, RapidOCR, ~3 s / ảnh):
+
+| Bộ ảnh | Nhãn hiệu | Số loại | Màu sơn | Biển số | Sai mà không gắn `needsReview` |
+|---|---|---|---|---|---|
+| 5 ảnh thật (2 ô tô Isuzu, Hyundai Solati, 2 thẻ xe máy; nhiều biển bị che) | 5/5 | 5/5 | 5/5 | 1/1 biển còn đọc được | 0 |
+| 60 ảnh giả (seed 1, mẫu cũ + Thông tư 79/2024, nghiêng, mờ, lóa) | 60/60 | 53/60 | 58/60 | 59/60 | 2 (số loại "520I" đọc thành "5201" – I và 1 gần như giống hệt trong font có chân) |
+
+So engine trên cùng ảnh thật: EasyOCR tiếng Anh đọc sai nhiều ký tự ("YAMAHLA", "QKRTTHEA", "Tring Dca") và mất 4–8 s;
+RapidOCR đọc được cả chữ có dấu ("Tráng Đen") và nhanh hơn. Phóng ảnh 550–800 px lên ×2 làm RapidOCR đọc kém hơn
+("Bąc" → "Bc") và chậm gấp đôi → chỉ phóng ảnh < 480 px.
+
 ## Chất lượng hiện tại (eval/labels.csv, 14 ảnh)
 
 | | python-ai (bản gốc) | vision-service (license_plate_detector.pt) | **+ plate_yolov8n_vn.pt, nới khung 15%** |

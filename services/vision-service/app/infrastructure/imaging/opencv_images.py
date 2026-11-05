@@ -39,6 +39,14 @@ class OpenCvImages:
         ok, buffer = cv2.imencode(".jpg", image)
         return buffer.tobytes() if ok else None
 
+    def upscale(self, image: np.ndarray, factor: int) -> np.ndarray:
+        h, w = image.shape[:2]
+        return cv2.resize(image, (w * factor, h * factor), interpolation=cv2.INTER_CUBIC)
+
+    def rotate(self, image: np.ndarray, quarter_turns: int) -> np.ndarray:
+        code = {1: cv2.ROTATE_90_CLOCKWISE, 2: cv2.ROTATE_180, 3: cv2.ROTATE_90_COUNTERCLOCKWISE}.get(quarter_turns % 4)
+        return image if code is None else cv2.rotate(image, code)
+
     def sharpness(self, image: np.ndarray) -> float:
         gray = cv2.cvtColor(cv2.resize(image, MEASURE_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
         return float(cv2.Laplacian(gray, cv2.CV_64F).var())

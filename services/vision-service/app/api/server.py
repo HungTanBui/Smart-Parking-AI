@@ -16,12 +16,15 @@ from fastapi.responses import JSONResponse
 from app.api import examples as ex
 from app.api.schemas import (AnalyzeSpotsRequest, ApiResponse, CheckFaceRequest, EnrollFaceRequest, FaceBox,
                              FaceCheckResult, FaceEnrollment, FaceVerification,
-                             PlateResult, RecognizeRequest, SpotOut, SpotsResult, VerifyFaceRequest)
+                             PlateResult, RecognizeRequest, RegistrationFieldInfo, RegistrationFieldsInfo,
+                             RegistrationRequest, RegistrationResult, SpotOut, SpotsResult, VerifyFaceRequest)
 from app.application.analyze_spots import AnalyzeSpots, SpotResult
 from app.application.face_scan import FaceScan
+from app.application.read_registration import ReadRegistration, RegistrationError
 from app.application.recognize_plate import PlateRecognition, RecognizePlate
 from app.core.config import Settings
 from app.domain.face import Challenge
+from app.domain.registration import FieldReading
 from app.domain.spot import Spot
 from app.domain.vehicle import VehicleType
 
@@ -33,6 +36,7 @@ MESSAGES = {
     "LOW_CONFIDENCE": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
     "MULTIPLE_PLATES": "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng.",
     **ex.FACE_MESSAGES,
+    **ex.REGISTRATION_MESSAGES,
 }
 
 
@@ -42,7 +46,8 @@ class ApiError(Exception):
 
 
 def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
-               spot_analyzer: AnalyzeSpots | None = None, faces: FaceScan | None = None) -> FastAPI:
+               spot_analyzer: AnalyzeSpots | None = None, faces: FaceScan | None = None,
+               registrations: ReadRegistration | None = None) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Smart Parking – Vision Service",
                   description="Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
@@ -203,6 +208,39 @@ def create_app(recognizer: RecognizePlate, settings: Settings | None = None,
             return ApiResponse[FaceCheckResult](success=True, message=MESSAGES[result.issue] if result.issue
                                                 else ex.CHECK_OK_MESSAGE, error_code=result.issue, data=data)
 
+    # Đọc cà vẹt: chỉ trả 4 trường (biển số, nhãn hiệu, số loại, màu sơn). Họ tên, địa chỉ, số máy, số khung không bao giờ
+    # được trích; ảnh và kết quả không được ghi log hay lưu.
+    if registrations is not None:
+        @app.post("/api/v1/registrations/read", tags=["Registrations"], response_model=ApiResponse[RegistrationResult],
+                  response_model_by_alias=True, dependencies=[Depends(require_api_key)],
+                  summary="Read plate, brand, model code and colour from a vehicle registration certificate",
+                  description="Photo of a Vietnamese car / motorbike registration certificate (cà vẹt) → exactly four "
+                              "values: `plate`, `brand`, `modelCode`, `color`. Nothing else on the card (owner, address, "
+                              "engine / chassis numbers) is read, returned, logged or stored. A value that cannot be "
+                              "read is `null`; `fields.<name>.needsReview = true` means staff should check or type it "
+                              "(always true for `null`). The brand is snapped to a list of brands sold in Vietnam; an "
+                              "unknown brand comes back as read with `needsReview = true`. A photo with no readable "
+                              "value at all (blank template, not a certificate, too blurry) → **400** "
+                              "`REGISTRATION_UNREADABLE`.",
+                  responses=ex.responses(ex.REGISTRATION_200, bad_request=ex.REGISTRATION_400, upload=False,
+                                         ok_description="Certificate read (check fields.*.needsReview)",
+                                         bad_request_description="Invalid image, unreadable certificate or JSON"))
+        def read_registration(body: Annotated[RegistrationRequest, Body(openapi_examples=ex.REGISTRATION_REQUEST)]):
+            try:
+                reading = registrations.execute(_decode(body.image, settings))
+            except RegistrationError as error:
+                raise ApiError(400, error.code, MESSAGES[error.code])
+            fields = reading.fields
+            log.info("Đọc cà vẹt: %d / 4 trường, xoay %d°, %d ms", fields.found, reading.rotation * 90,
+                     reading.elapsed_ms)       # chỉ ghi số lượng, không ghi giá trị
+            data = RegistrationResult(
+                plate=fields.plate.value, brand=fields.brand.value, model_code=fields.model_code.value,
+                color=fields.color.value,
+                fields=RegistrationFieldsInfo(plate=_field_dto(fields.plate), brand=_field_dto(fields.brand),
+                                              model_code=_field_dto(fields.model_code),
+                                              color=_field_dto(fields.color)))
+            return ApiResponse[RegistrationResult](success=True, message=ex.REGISTRATION_MESSAGE, data=data)
+
     def openapi() -> dict:
         if app.openapi_schema is None:
             schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
@@ -235,6 +273,10 @@ def _face_message(code: str, image_index: int | None, image_count: int) -> str:
     """Nhiều ảnh thì nói rõ ảnh thứ mấy có vấn đề."""
     message = MESSAGES[code]
     return f"Ảnh {image_index}: {message}" if image_index and image_count > 1 else message
+
+
+def _field_dto(field: FieldReading) -> RegistrationFieldInfo:
+    return RegistrationFieldInfo(confidence=round(field.confidence, 3), needs_review=field.needs_review)
 
 
 def _to_dto(r: PlateRecognition) -> PlateResult:

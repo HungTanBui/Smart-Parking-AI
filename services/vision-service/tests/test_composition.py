@@ -191,11 +191,34 @@ def test_main_serves_the_app_with_uvicorn(tmp_path, monkeypatch):
     monkeypatch.setattr(main_module, "build_components", lambda settings: parts)
     import app.api.server as server
     monkeypatch.setattr(main_module, "build_face_scan", lambda settings: "faces")
+    monkeypatch.setattr(main_module, "build_registration_reader", lambda settings: "registrations")
     monkeypatch.setattr(server, "create_app",
-                        lambda recognizer, settings, analyzer, faces: ("app", recognizer, analyzer, faces))
+                        lambda recognizer, settings, analyzer, faces, registrations:
+                        ("app", recognizer, analyzer, faces, registrations))
     monkeypatch.setenv("VISION_PORT", "5099")
     main_module.main()
     assert served["port"] == 5099 and served["app"][0] == "app" and served["app"][3] == "faces"
+    assert served["app"][4] == "registrations"
+
+
+def test_build_registration_reader_picks_the_engine(tmp_path, monkeypatch):
+    import app.infrastructure.ocr.document_easyocr as easy
+    import app.infrastructure.ocr.document_rapidocr as rapid
+    monkeypatch.setattr(rapid, "RapidOcrDocumentReader", lambda: "rapid")
+    monkeypatch.setattr(easy, "EasyOcrDocumentReader", lambda path, use_gpu: ("easy", path))
+    model_dir = tmp_path / "easyocr"
+
+    assert main_module.build_registration_reader(settings_in(tmp_path, doc_ocr_engine="none")) is None
+    assert main_module.build_registration_reader(settings_in(tmp_path, doc_ocr_engine="paddle")) is None
+    # auto → RapidOCR khi đã cài (model nằm trong gói)
+    assert main_module.build_registration_reader(settings_in(tmp_path, doc_ocr_engine="auto"))._reader == "rapid"
+    # easyocr → cần file model trong thư mục, không tự tải
+    easy_settings = settings_in(tmp_path, doc_ocr_engine="easyocr", doc_ocr_model_dir=model_dir)
+    assert main_module.build_registration_reader(easy_settings) is None
+    model_dir.mkdir()
+    for name in ("craft_mdl.pth", "english_g2.pth"):
+        (model_dir / name).write_bytes(b"x")
+    assert main_module.build_registration_reader(easy_settings)._reader == ("easy", model_dir)
 
 
 def test_build_face_scan_is_optional(tmp_path, monkeypatch):
