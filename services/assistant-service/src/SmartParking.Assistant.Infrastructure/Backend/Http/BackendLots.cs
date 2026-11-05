@@ -37,6 +37,8 @@ internal sealed class LotIds
     });
 
     public Guid? GuidOf(int id) => _guids.TryGetValue(id, out var guid) ? guid : null;
+
+    public int? IdOf(Guid guid) => _ids.TryGetValue(guid, out var id) ? id : null;
 }
 
 internal static class BackendLotMapper

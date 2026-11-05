@@ -5,6 +5,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using SmartParking.Assistant.Application.Common;
+using SmartParking.Assistant.Domain.Enums;
+using SmartParking.Assistant.Domain.ValueObjects;
 using SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 namespace SmartParking.Assistant.Infrastructure.Backend.Http;
@@ -14,8 +17,9 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Http;
 /// Real today: the signed-in user's profile (Identity, GET /api/user/profile) and vehicles (Vehicle service, GET /api/vehicles, or the older
 /// GET /api/user/vehicle/my-vehicles),
 /// and the lots (Parking service: GET /api/v1/parking-lots with their spot counts, GET …/{id}/pricing for the tariff, the floors
-/// from GET /api/v1/slots/facility-info?lotId=).
-/// No Backend API yet (general policies, sessions, reservations, account) → BackendFeatureUnavailableException:
+/// from GET /api/v1/slots/facility-info?lotId=), and reservations (GET /api/v1/reservations/active|availability|{id},
+/// POST …/pending, PATCH …/{id}/cancel).
+/// No Backend API yet (general policies, sessions, account) → BackendFeatureUnavailableException:
 /// ToolRegistry turns it into NOT_AVAILABLE and the assistant says the feature is not ready. Add the API call here when the Backend has it.
 /// A Backend failure is thrown too: ToolRegistry turns it into BACKEND_ERROR and the assistant tells the user to try again.
 /// </summary>
@@ -73,9 +77,10 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     }
 
     /// <param name="bearer">The user's JWT (the Backend reads the user from it); null for public data such as lots.</param>
-    private async Task<HttpResponseMessage> SendAsync(string path, string? bearer, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendAsync(string path, string? bearer, CancellationToken ct, HttpMethod? method = null, object? body = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
+        if (body is not null) request.Content = JsonContent.Create(body, options: Json);
         if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         var response = await http.CreateClient(HttpClientName).SendAsync(request, ct);
         // The user's token was refused: an expired or ended session, not a Backend failure
@@ -248,14 +253,143 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");
     public Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("tìm xe đang gửi");
-    public Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("xem chỗ đã đặt");
     public Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("tài khoản, vé tháng và hoá đơn");
-    public Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct) =>
-        throw new BackendFeatureUnavailableException("đặt chỗ trước");
-    public Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct) =>
-        throw new BackendFeatureUnavailableException("đặt chỗ trước");
-    public Task<BackendResult<CancellationQuote>> PreviewCancellationAsync(string userId, int reservationId, CancellationToken ct) =>
-        throw new BackendFeatureUnavailableException("huỷ chỗ đã đặt");
-    public Task<BackendResult<CancellationQuote>> CancelReservationAsync(string userId, int reservationId, CancellationToken ct) =>
-        throw new BackendFeatureUnavailableException("huỷ chỗ đã đặt");
+    // ── Reservations: the Parking service's reservation API (US-4.1 pending hold, task 23 slot availability) ──
+    private const int MinBookingMinutes = 30, MaxBookingMinutes = 24 * 60;   // SRS 3.4.2
+    private readonly ConcurrentDictionary<Guid, int> _reservationIds = new();
+    private readonly ConcurrentDictionary<int, Guid> _reservationGuids = new();
+    private int _nextReservationId;
+
+    public async Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct)
+    {
+        if (token.Current is not { } bearer) return [];
+        var body = await GetAsync<ApiEnvelope<BackendReservation>>("api/v1/reservations/active", bearer, ct);
+        return body?.Data is { } r ? [await ToReservationInfoAsync(r, ct)] : [];
+    }
+
+    public async Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
+    {
+        if (request.DurationMinutes < MinBookingMinutes)
+            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_SHORT", "Thời lượng đặt chỗ tối thiểu là 30 phút.");
+        if (request.DurationMinutes > MaxBookingMinutes)
+            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 24 giờ.");
+        if (request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-10))   // the Backend's own tolerance
+            return BackendResult<ReservationDraft>.Fail("START_IN_PAST", "Thời gian bắt đầu đã qua.");
+        if (token.Current is not { } bearer)
+            return BackendResult<ReservationDraft>.Fail("LOGIN_REQUIRED", "Bạn cần đăng nhập để đặt chỗ.");
+
+        var (lots, _) = await LotsAsync(ct);
+        if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } lotGuid)
+            return BackendResult<ReservationDraft>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
+
+        var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
+        if (vehicle is null)
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} không có trong danh sách xe đã đăng ký của bạn.");
+
+        var end = request.StartTime.AddMinutes(request.DurationMinutes);
+        var free = await GetAsync<ApiEnvelope<List<JsonElement>>>(
+            $"api/v1/reservations/availability?lotId={lotGuid}&startTime={Utc(request.StartTime)}&endTime={Utc(end)}", bearer, ct);
+        if (free?.Data is not { Count: > 0 })
+            return BackendResult<ReservationDraft>.Fail("LOT_FULL", $"{lot.Name} không còn ô trống trong khung giờ này.");
+
+        var fee = await EstimateFeeAsync(lot.Id, request.StartTime, request.DurationMinutes, isGuest: false, ct);
+        return fee.Success
+            ? BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee.Value!))
+            : BackendResult<ReservationDraft>.Fail(fee.ErrorCode!, fee.ErrorMessage!);
+    }
+
+    public async Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
+    {
+        // Re-validate: the lot may have filled up since the draft was shown
+        var draft = await ValidateReservationAsync(userId, request, ct);
+        if (!draft.Success) return BackendResult<ReservationInfo>.Fail(draft.ErrorCode!, draft.ErrorMessage!);
+
+        var d = draft.Value!;
+        var body = new
+        {
+            ParkingLotId = _ids.GuidOf(d.Lot.Id),
+            SlotId = (Guid?)null,   // the Backend picks the first free slot
+            d.PlateNumber,
+            VehicleType = "car4",
+            StartTime = d.StartTime.UtcDateTime,
+            EndTime = d.EndTime.UtcDateTime
+        };
+        var result = await SendForResultAsync<BackendReservation>("api/v1/reservations/pending", HttpMethod.Post, body, ct);
+        return result.Success
+            ? BackendResult<ReservationInfo>.Ok(await ToReservationInfoAsync(result.Value!, ct))
+            : BackendResult<ReservationInfo>.Fail(result.ErrorCode!, result.ErrorMessage!);
+    }
+
+    public async Task<BackendResult<CancellationQuote>> PreviewCancellationAsync(string userId, int reservationId, CancellationToken ct)
+    {
+        if (!_reservationGuids.TryGetValue(reservationId, out var guid))
+            return BackendResult<CancellationQuote>.Fail("RESERVATION_NOT_FOUND", $"Không tìm thấy đặt chỗ #{reservationId} trong tài khoản của bạn.");
+
+        var found = await SendForResultAsync<BackendReservation>($"api/v1/reservations/{guid}", HttpMethod.Get, null, ct);
+        if (!found.Success) return BackendResult<CancellationQuote>.Fail(found.ErrorCode!, found.ErrorMessage!);
+
+        var info = await ToReservationInfoAsync(found.Value!, ct);
+        // The Backend cancels only unpaid holds, so there is never a refund to quote
+        return info.Status == ReservationStatus.PendingPayment
+            ? BackendResult<CancellationQuote>.Ok(new CancellationQuote(info, 0, 0, "Đặt chỗ chưa thanh toán nên không phát sinh hoàn tiền."))
+            : BackendResult<CancellationQuote>.Fail("RESERVATION_NOT_CANCELLABLE", "Chỉ có thể hủy lượt đặt chỗ khi đang ở trạng thái chờ thanh toán.");
+    }
+
+    public async Task<BackendResult<CancellationQuote>> CancelReservationAsync(string userId, int reservationId, CancellationToken ct)
+    {
+        var quote = await PreviewCancellationAsync(userId, reservationId, ct);
+        if (!quote.Success) return quote;
+
+        var cancelled = await SendForResultAsync<BackendReservation>(
+            $"api/v1/reservations/{_reservationGuids[reservationId]}/cancel", HttpMethod.Patch, null, ct);
+        return cancelled.Success
+            ? BackendResult<CancellationQuote>.Ok(quote.Value! with { Reservation = await ToReservationInfoAsync(cancelled.Value!, ct) })
+            : BackendResult<CancellationQuote>.Fail(cancelled.ErrorCode!, cancelled.ErrorMessage!);
+    }
+
+    /// <summary>A user call whose 4xx answer is a business rule (slot taken, already has a hold...) to show, not a failure.</summary>
+    private async Task<BackendResult<T>> SendForResultAsync<T>(string path, HttpMethod method, object? body, CancellationToken ct) where T : class
+    {
+        if (token.Current is not { } bearer) return BackendResult<T>.Fail("LOGIN_REQUIRED", "Bạn cần đăng nhập để đặt chỗ.");
+
+        using var response = await SendAsync(path, bearer, ct, method, body);
+        if ((int)response.StatusCode >= 500) response.EnsureSuccessStatusCode();
+        var envelope = response.Content.Headers.ContentLength == 0 ? null : await response.Content.ReadFromJsonAsync<ApiResult<T>>(Json, ct);
+        return response.IsSuccessStatusCode && envelope?.Data is { } data
+            ? BackendResult<T>.Ok(data)
+            : BackendResult<T>.Fail(envelope?.ErrorCode ?? $"HTTP_{(int)response.StatusCode}", envelope?.Message ?? "Hệ thống từ chối yêu cầu đặt chỗ.");
+    }
+
+    private async Task<ReservationInfo> ToReservationInfoAsync(BackendReservation r, CancellationToken ct)
+    {
+        var id = _reservationIds.GetOrAdd(r.Id, guid =>
+        {
+            var next = Interlocked.Increment(ref _nextReservationId);
+            _reservationGuids[next] = guid;
+            return next;
+        });
+        await LotsAsync(ct);   // fills the lot id map
+        var lotId = _ids.IdOf(r.ParkingLotId) ?? 0;
+        var lotName = (await GetParkingLotAsync(lotId, ct))?.Name ?? "Bãi đỗ";
+        var status = r.Status switch
+        {
+            "Pending" => ReservationStatus.PendingPayment,
+            "Confirmed" => ReservationStatus.Confirmed,
+            "Cancelled" => ReservationStatus.Cancelled,
+            "Expired" => ReservationStatus.Expired,
+            _ => ReservationStatus.Completed
+        };
+        var isPaid = status is ReservationStatus.Confirmed or ReservationStatus.Completed;
+        return new ReservationInfo(id, r.PlateNumber, lotId, lotName, r.SlotCode, Vn(r.StartTime), Vn(r.EndTime),
+            status == ReservationStatus.PendingPayment ? Vn(r.HoldExpiresAt) : null, status, isPaid, r.TotalAmount);
+    }
+
+    // The Parking service stores and returns UTC without an offset
+    private static DateTimeOffset Vn(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToOffset(VietnamTime.Offset);
+    private static string Utc(DateTimeOffset t) => Uri.EscapeDataString(t.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+
+    private sealed record ApiResult<T>(T? Data, string? ErrorCode, string? Message);
+    private sealed record BackendReservation(
+        Guid Id, string ReservationCode, Guid ParkingLotId, Guid SlotId, string SlotCode, string PlateNumber, string VehicleType,
+        DateTime StartTime, DateTime EndTime, DateTime HoldExpiresAt, int RemainingHoldSeconds, string Status, long TotalAmount);
 }
