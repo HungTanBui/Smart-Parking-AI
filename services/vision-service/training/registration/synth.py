@@ -39,20 +39,25 @@ INK = (32, 28, 24)
 RED_INK = (178, 28, 32)
 BLUE_INK = (28, 48, 138)
 
+# Khoảng một nửa danh sách là mã số loại kiểu nhà máy – khó cho OCR vì trộn chữ với số và đầy cặp ký tự nhìn giống
+# nhau (0/O, 1/I, 2/Z, 5/S, 7/T, 8/B): QKR77HE4, NLR55E, NMR85H, FRR90N, KDH222L, NCP150L, GUN125L, ZRE172L, 520I,
+# 330I, C200, GLC300, VF8, VF E34, FC9JLTA, XL7, D-MAX, MU-X, CX-5, CX-30, HR-V, BR-V, SANTA FE, LAND CRUISER, ATTO3,
+# EV6, K5, 3008. Nhãn luôn là đúng chuỗi đã in trên thẻ (kể cả dấu cách / gạch nối).
 BRAND_MODELS: dict[str, tuple[str, ...]] = {
-    "TOYOTA": ("VIOS", "CAMRY", "COROLLA", "FORTUNER", "INNOVA", "HILUX", "LAND CRUISER", "RAV4", "YARIS", "ALPHARD"),
+    "TOYOTA": ("VIOS", "CAMRY", "COROLLA", "FORTUNER", "INNOVA", "HILUX", "LAND CRUISER", "RAV4", "YARIS", "ALPHARD",
+               "KDH222L", "NCP150L", "GUN125L", "ZRE172L"),
     "HYUNDAI": ("ACCENT", "ELANTRA", "SANTA FE", "TUCSON", "SOLATI", "KONA", "CRETA", "STARIA"),
-    "KIA": ("K3", "SELTOS", "SORENTO", "CARNIVAL", "CERATO", "SEDONA"),
+    "KIA": ("K3", "SELTOS", "SORENTO", "CARNIVAL", "CERATO", "SEDONA", "EV6", "K5"),
     "MAZDA": ("CX-5", "MAZDA3", "CX-8", "CX-30", "BT-50"),
     "FORD": ("RANGER", "EVEREST", "TRANSIT", "TERRITORY"),
-    "VINFAST": ("VF8", "VF9", "VF5", "VFE34", "LUX A2.0"),
+    "VINFAST": ("VF8", "VF9", "VF5", "VFE34", "LUX A2.0", "VF E34"),
     "MITSUBISHI": ("XPANDER", "OUTLANDER", "TRITON", "PAJERO"),
-    "HONDA": ("CITY", "CR-V", "CIVIC", "ACCORD", "HR-V"),
-    "ISUZU": ("QKR77HE4", "NLR55E", "D-MAX", "MU-X"),
+    "HONDA": ("CITY", "CR-V", "CIVIC", "ACCORD", "HR-V", "BR-V"),
+    "ISUZU": ("QKR77HE4", "NLR55E", "D-MAX", "MU-X", "NMR85H", "FRR90N"),
     "SUZUKI": ("SWIFT", "ERTIGA", "JIMNY", "XL7"),
     "NISSAN": ("NAVARA", "X-TRAIL", "ALMERA"),
     "MERCEDES-BENZ": ("C200", "E300", "GLC300", "S450"),
-    "BMW": ("320I", "520I", "X3", "X5"),
+    "BMW": ("320I", "520I", "330I", "X3", "X5"),
     "LEXUS": ("ES250", "RX350", "LX570"),
     "PEUGEOT": ("3008", "5008", "2008"),
     "THACO": ("FORLAND", "K165", "OLINGO"),
