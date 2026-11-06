@@ -209,7 +209,7 @@ FE và Gateway chờ tối đa **5 phút**. Mỗi lần gọi model chờ tối 
 | Bấm 🎤 không có gì / báo lỗi micro | Trình duyệt không hỗ trợ, chưa cho quyền micro, hoặc không có internet (STT của Chrome cần mạng) | Dùng Chrome/Edge, cho phép micro |
 | Navi đọc bằng giọng tiếng Anh lạ | Server chưa có giọng đọc, máy không có giọng tiếng Việt | Đặt `AzureSpeech__Key` (Azure Speech gói F0 miễn phí), hoặc cài giọng tiếng Việt cho Windows |
 | `dotnet run` báo file DLL bị khoá | Một bản assistant khác đang chạy | Tắt bản cũ (Ctrl+C) rồi chạy lại |
-| Cổng 5001 / 5002 bị chiếm | vision-service (5001) và Piper (5002) của repo AI trùng cổng Identity / Parking | Không bật chúng khi chạy cùng BE |
+| Cổng 5002 bị chiếm | Piper (5002) của repo AI trùng cổng Parking | Không bật Piper khi chạy cùng BE. vision-service chạy ở 5005 (cổng backend gọi tới), không còn trùng Identity (5001) |
 | Đăng nhập lỗi "An unexpected error occurred" | SQL Server chưa chạy, hoặc SQL trên máy và SQL trong Docker tranh nhau cổng 1433 | Chỉ chạy **một** trong hai |
 
 ## 10. Bảng tra cứu cổng và cấu hình

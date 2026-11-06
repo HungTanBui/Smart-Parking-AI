@@ -56,7 +56,7 @@ class Settings:
     cors_origins: tuple[str, ...] = field(default_factory=lambda: tuple(
         o.strip() for o in _env("VISION_CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()))
     host: str = field(default_factory=lambda: _env("VISION_HOST", "0.0.0.0"))
-    port: int = field(default_factory=lambda: int(_env("VISION_PORT", "5001")))
+    port: int = field(default_factory=lambda: int(_env("VISION_PORT", "5005")))
 
     @property
     def max_upload_bytes(self) -> int:
