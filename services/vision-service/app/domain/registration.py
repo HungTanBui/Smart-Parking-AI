@@ -261,6 +261,34 @@ def _slice_box(box: Box, length: int, start: float) -> Box:
     return (min(x2, x1 + max(0.0, start - 0.5) * (x2 - x1) / length), y1, x2, y2)
 
 
+def _value_box_and_confidence(box: TextBox, start: int, stop: int) -> tuple[Box, float]:
+    """Cắt vùng và tính độ tin cậy của đoạn text[start:stop] trong box.
+
+    Nếu box có `chars`:
+    - vùng = union của các CharBox thuộc đoạn (ánh xạ chỉ số text gốc → chỉ số ký tự không khoảng trắng trong chars);
+    - độ tin cậy = min confidence của các CharBox này (một ký tự xấu kéo giảm độ tin cậy của cả giá trị).
+    Nếu không có chars (hoặc không khớp được ký tự nào):
+    - vùng = ước lượng _slice_box;
+    - độ tin cậy = box.confidence.
+    """
+    if box.chars:
+        mapping = {}
+        c_idx = 0
+        for t_idx, ch in enumerate(box.text):
+            if not ch.isspace():
+                mapping[t_idx] = c_idx
+                c_idx += 1
+        val_chars = [box.chars[mapping[t]] for t in range(start, stop)
+                     if t in mapping and mapping[t] < len(box.chars)]
+        if val_chars:
+            char_boxes = [c.box for c in val_chars]
+            union_box = _union(char_boxes)
+            if union_box is not None:
+                min_conf = min(c.confidence for c in val_chars)
+                return union_box, min_conf
+    return _slice_box(box.box, len(box.text), start), box.confidence
+
+
 def _value_parts(boxes: list[TextBox], anchors: list[list[_Anchor]], i: int, k: int, line: list[int],
                  anchored: set[int]) -> list[_Part]:
     """Giá trị của nhãn thứ k trong ô i: phần chữ sau nhãn trong cùng ô, nếu chưa có / chưa hết thì các ô bên phải trên
@@ -271,7 +299,10 @@ def _value_parts(boxes: list[TextBox], anchors: list[list[_Anchor]], i: int, k: 
     tail, offset = _clean_tail(anchor.label, box.text[anchor.end:end])
     parts: list[_Part] = []
     if tail:
-        parts.append(_Part(tail, _slice_box(box.box, len(box.text), anchor.end + offset), box.confidence))
+        start = anchor.end + offset
+        stop = start + len(tail)
+        part_box, part_conf = _value_box_and_confidence(box, start, stop)
+        parts.append(_Part(tail, part_box, part_conf))
     if k + 1 < len(per):
         return parts
     height = max(box.box[3] - box.box[1], 1.0)
@@ -290,7 +321,14 @@ def _value_parts(boxes: list[TextBox], anchors: list[list[_Anchor]], i: int, k: 
             break
         text = other.text.strip()
         if text:
-            parts.append(_Part(text, other.box, other.confidence))
+            other_box = other.box
+            other_conf = other.confidence
+            if other.chars:
+                u = _union([c.box for c in other.chars])
+                if u is not None:
+                    other_box = u
+                other_conf = min(c.confidence for c in other.chars)
+            parts.append(_Part(text, other_box, other_conf))
             previous = other.box
     return parts
 
@@ -535,30 +573,103 @@ def _plate_fallback(boxes: list[TextBox], anchored: set[int]) -> FieldReading:
     return best or EMPTY
 
 
-# ───────────────────────────── Ghép kết quả ─────────────────────────────
+# ───────────────────────────── Ghép kết quả & bỏ phiếu ─────────────────────────────
+
+def _key(value: str) -> str:
+    """Khoá so sánh: chỉ chữ + số, viết hoa ("CR-V" → "CRV") – dấu "-" "." "/" và khoảng trắng hay bị đọc lệch."""
+    return "".join(ch for ch in value.upper() if ch.isalnum())
+
+
+def _is_truncation(short: str, long: str) -> bool:
+    """short (đã qua _key) là đoạn đầu hoặc đoạn cuối của long, ngắn hơn: bản cắt lẹm mất ký tự ở rìa."""
+    return 0 < len(short) < len(long) and (long.startswith(short) or long.endswith(short))
+
+
+LOOKALIKE_GROUPS = [
+    frozenset("0O"),
+    frozenset("1IL"),
+    frozenset("2Z"),
+    frozenset("5S"),
+    frozenset("7T"),
+    frozenset("8B"),
+    frozenset("6G"),
+    frozenset("4A"),
+    frozenset("UV"),
+]
+
 
 def merge_readings(first: FieldReading, second: FieldReading) -> FieldReading:
-    """Lần đọc cả ảnh (first) và lần đọc lại bản cắt phóng to (second) của cùng một trường.
+    """Lần đọc cả ảnh (first) và lần đọc lại vùng cắt (second) của cùng một trường.
 
-    Giống nhau → tin hơn. Khác nhau → luôn cần xem lại (không có từ điển số loại để biết bản nào đúng):
-    - bản cắt NGẮN hơn → giữ lần đầu: vùng cắt được ước theo độ rộng ký tự trung bình nên hay lẹm mất ký tự đầu của giá
-      trị ("CR-V" → "RV", "SWIFT" → "WIFT" khi nhãn in nghiêng hẹp hơn);
-    - còn lại (sửa ký tự, "QKR7THE4" → "QKR77HE4") → giữ bản tự tin hơn."""
+    - Một bản không đọc ra → giữ bản kia.
+    - Giống nhau (so chữ + số) → tin hơn; chỉ cần xem lại khi cả hai đều cần.
+    - Bản cắt chỉ mất ký tự ở rìa ("CR-V" → "RV", "TERRITORY" → "ERRITORY") → lỗi cắt ảnh, không phải bất đồng: giữ
+      lần đầu với cờ của chính nó.
+    - Bất đồng thực sự → giữ bản tự tin hơn (hoà → bản đọc lại), luôn cần xem lại.
+    """
     if second.value is None:
         return first
     if first.value is None:
         return second
     box = first.box or second.box
-    if first.value == second.value:
+    k1, k2 = _key(first.value), _key(second.value)
+    if k1 == k2:
         return FieldReading(first.value, max(first.confidence, second.confidence),
                             first.needs_review and second.needs_review, box)
-    if len(second.value.replace(" ", "")) < len(first.value.replace(" ", "")):
-        chosen = first
-    else:
-        chosen = max((first, second), key=lambda r: (not r.needs_review, r.confidence))
-        if chosen is first and first.confidence == second.confidence:
-            chosen = second
+    if _is_truncation(k2, k1):
+        return FieldReading(first.value, first.confidence, first.needs_review, box)
+    chosen = max((first, second), key=lambda r: (not r.needs_review, r.confidence))
+    if chosen is first and first.confidence == second.confidence:
+        chosen = second
     return FieldReading(chosen.value, chosen.confidence, True, box)
+
+
+def vote_model_code(first: FieldReading, variants: list[FieldReading]) -> FieldReading:
+    """Bỏ phiếu số loại giữa lần đọc cả ảnh (first) và các lần đọc lại vùng cắt trên vài biến thể ảnh (variants).
+
+    Lần đầu (tìm chữ trên cả ảnh) quyết định độ dài; các biến thể chỉ để xác nhận. Một biến thể:
+    - giống lần đầu, hoặc dài hơn mà chứa trọn lần đầu ở đầu / cuối (vùng cắt dính thêm chữ của nhãn) → đồng ý;
+    - ngắn hơn, chỉ mất ký tự ở rìa → bỏ qua (lỗi cắt ảnh);
+    - còn lại → một phiếu cho giá trị của nó.
+    Không cần xem lại CHỈ KHI lần đầu được ≥ 2 biến thể đồng ý (một biến thể lạc – "CRY" bên cạnh hai "CR-V" – không
+    phủ quyết) và độ tin cậy của lần đầu (ký tự kém nhất, khi có) ≥ MODEL_REVIEW_CONFIDENCE. Còn lại: lấy giá trị nhiều phiếu nhất (hoà → nhóm tự tin
+    hơn), luôn cần xem lại. Độ tin cậy = cao nhất trong nhóm thắng.
+    """
+    readings = [v for v in variants if v is not None and v.value and _key(v.value)]
+    if first.value is None or not _key(first.value):
+        if not readings:
+            return first
+        groups: dict[str, list[FieldReading]] = {}
+        for v in readings:
+            groups.setdefault(_key(v.value), []).append(v)
+        best = max(groups.values(), key=lambda g: (len(g), max(r.confidence for r in g)))
+        return FieldReading(best[0].value, round(max(r.confidence for r in best), 3), True,
+                            first.box or best[0].box)
+
+    k1 = _key(first.value)
+    agree: list[FieldReading] = []
+    others: dict[str, list[FieldReading]] = {}
+    for v in readings:
+        kv = _key(v.value)
+        if kv == k1 or (len(kv) > len(k1) and (kv.startswith(k1) or kv.endswith(k1))):
+            agree.append(v)
+        elif _is_truncation(kv, k1):
+            continue
+        else:
+            others.setdefault(kv, []).append(v)
+
+    if len(agree) >= 2 and first.confidence >= MODEL_REVIEW_CONFIDENCE:
+        return FieldReading(first.value, round(max([first.confidence] + [min(v.confidence, 1.0) for v in agree
+                                                                          if _key(v.value) == k1]), 3), False,
+                            first.box)
+
+    first_group = [first] + agree
+    best_other = max(others.values(), key=lambda g: (len(g), max(r.confidence for r in g)), default=None)
+    if best_other is not None and (len(best_other), max(r.confidence for r in best_other)) >             (len(first_group), max(r.confidence for r in first_group)):
+        return FieldReading(best_other[0].value, round(max(r.confidence for r in best_other), 3), True,
+                            first.box or best_other[0].box)
+    return FieldReading(first.value, round(max([first.confidence] + [v.confidence for v in agree
+                                                                     if _key(v.value) == k1]), 3), True, first.box)
 
 
 def _ordered(boxes: list[TextBox]) -> list[TextBox]:

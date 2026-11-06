@@ -11,7 +11,7 @@ from app.api.server import MESSAGES, create_app
 from app.application.read_registration import (INVALID_IMAGE, REGISTRATION_UNREADABLE, ReadRegistration,
                                                RegistrationError)
 from app.core.config import Settings
-from app.domain.registration import TextBox
+from app.domain.registration import TextBox, clean_model_code
 from tests.fakes import recognizer
 from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb
 
@@ -49,13 +49,16 @@ class DocImages:
 
 
 class FakeDocReader:
-    """read() trả ô chữ theo số lần xoay của ảnh; read_region() trả `region` cố định và ghi lại lời gọi."""
+    """read() trả ô chữ theo số lần xoay của ảnh; read_region() trả `region` cố định và ghi lại lời gọi;
+    read_region_variants() trả 3 biến thể từ `variants` hoặc `region` (hoặc ô chữ khớp vùng trong thẻ)."""
 
-    def __init__(self, boxes=None, by_turns=None, region=()):
+    def __init__(self, boxes=None, by_turns=None, region=(), variants=None):
         self.by_turns = by_turns if by_turns is not None else {0: list(boxes or [])}
         self.region = list(region)
+        self.variants = [list(v) for v in variants] if variants is not None else None
         self.reads: list[tuple[int, int, int]] = []
         self.region_calls: list[tuple] = []
+        self.variant_calls: list[tuple] = []
 
     def read(self, image):
         self.reads.append((image.width, image.height, image.turns))
@@ -64,6 +67,22 @@ class FakeDocReader:
     def read_region(self, image, box, allowlist):
         self.region_calls.append((box, allowlist))
         return list(self.region)
+
+    def read_region_variants(self, image, box, allowlist):
+        self.variant_calls.append((box, allowlist))
+        if self.variants is not None:
+            return [list(v) for v in self.variants]
+        if self.region:
+            return [list(self.region), list(self.region), list(self.region)]
+        matching = []
+        for b in self.by_turns.get(0, []):
+            if not (b.box[2] < box[0] or b.box[0] > box[2] or b.box[3] < box[1] or b.box[1] > box[3]):
+                val = clean_model_code(b.text)
+                if val:
+                    matching.append(TextBox(val, box, b.confidence))
+        if matching:
+            return [list(matching), list(matching), list(matching)]
+        return [[], [], []]
 
 
 def use_case(reader) -> ReadRegistration:
@@ -229,7 +248,8 @@ def test_model_code_is_re_read_from_the_value_crop_and_the_better_reading_wins()
     reading = use_case(reader).execute(b"card")
     assert reading.fields.model_code.value == "QKR77HE4"
     assert reading.fields.model_code.needs_review is True      # hai lần đọc khác nhau → người dùng xem lại
-    box, allowlist = reader.region_calls[0]
+    # C3 Rule 4: Số loại xe gọi read_region_variants thay vì read_region.
+    box, allowlist = reader.variant_calls[0]
     assert 60 <= box[0] and box[2] == 460 and box[1] == 160 and box[3] == 190     # chỉ phần giá trị trong ô
     assert set("0123456789") <= set(allowlist) and ":" not in allowlist
 
@@ -257,3 +277,47 @@ def test_failed_re_read_keeps_the_first_reading():
     boxes = [tb("Bien so dang ky (N° plate)", 60, 300, 330), tb("71F-000.76", 60, 340, 260, 60, 0.93)]
     reading = use_case(FakeDocReader(boxes, region=[TextBox("???", (0, 0, 10, 10), 0.2)])).execute(b"card")
     assert reading.fields.plate.value == "71F-000.76" and reading.fields.plate.confidence == 0.93
+
+
+class ReaderWithoutVariants:
+    """Bộ đọc chỉ hỗ trợ read_region, không có read_region_variants."""
+
+    def __init__(self, boxes=None, region=()):
+        self.boxes = list(boxes or [])
+        self.region = list(region)
+        self.region_calls: list[tuple] = []
+
+    def read(self, image):
+        return list(self.boxes)
+
+    def read_region(self, image, box, allowlist):
+        self.region_calls.append((box, allowlist))
+        return list(self.region)
+
+
+def test_reader_without_read_region_variants_falls_back_to_read_region():
+    """Bộ đọc không có read_region_variants thì lùi về dùng read_region + merge_readings."""
+    boxes = [tb("i(Model code):QKRTTHEA", 60, 160, 400, 30, 0.5)]
+    region = [TextBox("QKR77HE4", (0, 0, 300, 60), 0.9)]
+    reader = ReaderWithoutVariants(boxes, region=region)
+    reading = use_case(reader).execute(b"card")
+    assert reading.fields.model_code.value == "QKR77HE4"
+    assert reading.fields.model_code.needs_review is True
+    assert len(reader.region_calls) == 1
+    assert reader.region_calls[0][0][2] == 460
+
+
+def test_use_case_voting_model_code_unflags_confident_match():
+    """Use case bỏ phiếu số loại xe: 2/3 biến thể đồng thuận với first và tự tin → không gắn cờ."""
+    boxes = [tb("So loai (Model code): CR-V", 60, 160, 400, 30, 0.85)]
+    variants = [
+        [TextBox("CR-V", (220, 160, 420, 190), 0.92)],
+        [TextBox("CR-V", (220, 160, 420, 190), 0.90)],
+        [TextBox("RV", (260, 160, 420, 190), 0.99)],  # bị cắt cụt, bỏ qua
+    ]
+    reader = FakeDocReader(boxes, variants=variants)
+    reading = use_case(reader).execute(b"card")
+    assert reading.fields.model_code.value == "CR-V"
+    assert reading.fields.model_code.needs_review is False
+    assert reading.fields.model_code.confidence == 0.92
+    assert len(reader.variant_calls) == 1

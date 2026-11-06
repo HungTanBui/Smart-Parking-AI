@@ -58,6 +58,10 @@ class EasyOcrDocumentReader:
         return result
 
 
+    def read_region_variants(self, image: np.ndarray, box, allowlist: str) -> list[list[TextBox]]:
+        return [self.read_region(image, box, allowlist)]
+
+
 def _box(polygon) -> tuple[float, float, float, float]:
     xs = [float(p[0]) for p in polygon]
     ys = [float(p[1]) for p in polygon]

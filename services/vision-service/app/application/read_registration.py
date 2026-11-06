@@ -10,7 +10,7 @@ from typing import Any
 
 from app.application.ports import DocumentTextReader, ImageProcessor
 from app.domain.registration import (FieldReading, RegistrationFields, extract_fields, merge_readings,
-                                     model_code_from_region, plate_from_region)
+                                     model_code_from_region, plate_from_region, vote_model_code)
 
 INVALID_IMAGE = "INVALID_IMAGE"
 REGISTRATION_UNREADABLE = "REGISTRATION_UNREADABLE"
@@ -62,13 +62,22 @@ class ReadRegistration:
             raise RegistrationError(REGISTRATION_UNREADABLE)
 
         fields = replace(best_fields,
-                         model_code=self._reread(best_image, best_fields.model_code, MODEL_CODE_ALLOWLIST,
-                                                 model_code_from_region),
+                         model_code=self._reread_model_code(best_image, best_fields.model_code),
                          plate=self._reread(best_image, best_fields.plate, PLATE_ALLOWLIST, plate_from_region))
         return RegistrationReading(fields, best_turns, int((time.perf_counter() - started) * 1000))
 
     def _extract(self, image: Any) -> RegistrationFields:
         return extract_fields(self._reader.read(image))
+
+    def _reread_model_code(self, image: Any, first: FieldReading) -> FieldReading:
+        if first.box is None:
+            return first
+        variants_fn = getattr(self._reader, "read_region_variants", None)
+        if callable(variants_fn):
+            raw_variants = variants_fn(image, first.box, MODEL_CODE_ALLOWLIST)
+            variant_fields = [model_code_from_region(boxes) for boxes in raw_variants]
+            return vote_model_code(first, variant_fields)
+        return self._reread(image, first, MODEL_CODE_ALLOWLIST, model_code_from_region)
 
     def _reread(self, image: Any, first: FieldReading, allowlist: str, to_field) -> FieldReading:
         """Đọc lại vùng giá trị (phóng to, chỉ cho phép chữ + số) rồi giữ lần đọc hợp lệ / tự tin hơn."""

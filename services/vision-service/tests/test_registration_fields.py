@@ -1,9 +1,10 @@
 """Đọc cà vẹt – luật domain thuần (không model, không ảnh): nhãn song ngữ, nhiễu OCR, từ vựng hãng xe / màu, biển số."""
 import pytest
 
-from app.domain.registration import (FieldReading, TextBox, clean_model_code, extract_fields, fold, merge_readings,
-                                     model_code_from_region, plate_from_region, read_brand, read_color, strip_accents)
-from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb
+from app.domain.registration import (CharBox, FieldReading, TextBox, _slice_box, clean_model_code,
+                                     extract_fields, fold, merge_readings, model_code_from_region,
+                                     plate_from_region, read_brand, read_color, strip_accents, vote_model_code)
+from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb, tb_chars
 
 
 def values(fields):
@@ -238,9 +239,10 @@ def test_plate_assembled_with_another_series_needs_review():
 
 
 def test_merge_keeps_the_first_reading_when_the_crop_lost_characters():
-    """Vùng cắt lẹm mất ký tự đầu ("CR-V" → "RV") mà tự tin hơn → vẫn giữ lần đọc đầu, gắn cần xem lại."""
+    """Vùng cắt lẹm mất ký tự đầu ("CR-V" → "RV") mà tự tin hơn → giữ lần đọc đầu.
+    C3 Rule 2: Cắt cụt là lỗi crop chứ không phải bất đồng → không gắn cờ nếu bản dài tự tin."""
     merged = merge_readings(FieldReading("CR-V", 0.8, False), FieldReading("RV", 0.99, False))
-    assert merged.value == "CR-V" and merged.needs_review
+    assert merged.value == "CR-V" and not merged.needs_review
 
 
 def test_colour_with_a_dropped_vowel_is_kept_but_flagged():
@@ -254,3 +256,157 @@ def test_value_ignores_the_next_line_glued_to_it_on_a_tilted_photo():
     fields = extract_fields([tb("Màu son (Color): Vàng", 150, 400, 200, 22, 0.97),
                              tb("Hoạt dông trong pham vi:", 152, 412, 220, 22, 0.95)])
     assert fields.color.value == "Vàng" and not fields.color.needs_review
+
+
+# ── C3: Vùng cắt chính xác từ ký tự (Exact value box with CharBox) ─────────────────────────
+
+def test_chars_based_value_box_gives_exact_box_for_narrow_italic_label():
+    """Nhãn in nghiêng hẹp: 'Só loai (Model code): CR-V'.
+    Dùng chars cho ra đúng toạ độ 'CR-V' thay vì cắt lẹm theo _slice_box giả định độ rộng đều."""
+    chars = []
+    # 21 ký tự nhãn không khoảng trắng chiếm từ x=60 đến x=200 (hẹp hơn nhiều so với ước tính)
+    for idx, ch in enumerate("Soloai(Modelcode):"):
+        chars.append(CharBox(ch, (60.0 + idx * 7.0, 160.0, 60.0 + (idx + 1) * 7.0, 190.0), 0.95))
+    # 4 ký tự "CR-V" chiếm từ x=220 đến x=420
+    val_boxes = [(220.0, 160.0, 270.0, 190.0), (270.0, 160.0, 320.0, 190.0),
+                 (320.0, 160.0, 370.0, 190.0), (370.0, 160.0, 420.0, 190.0)]
+    for ch, box in zip("CR-V", val_boxes):
+        chars.append(CharBox(ch, box, 0.92))
+
+    text = "Số loại (Model code): CR-V"
+    box_total = (60.0, 160.0, 480.0, 190.0)
+    tb_item = tb_chars(text, 60.0, 160.0, 420.0, 30.0, conf=0.90, chars=chars)
+
+    reading = extract_fields([tb_item]).model_code
+    assert reading.value == "CR-V"
+    assert reading.box == (220.0, 160.0, 420.0, 190.0)
+    assert reading.confidence == 0.92
+    assert reading.needs_review is False
+
+    # So sánh với _slice_box: ước lượng cắt muộn hơn nhiều (x1 > 350) làm mất "CR-"
+    slice_est = _slice_box(box_total, len(text), text.index("CR-V"))
+    assert slice_est[0] > 350 > 220.0
+
+
+def test_chars_value_confidence_is_minimum_of_value_chars():
+    """Độ tin cậy của giá trị là min char confidence – một ký tự xấu phải hạ độ tin cậy của cả giá trị."""
+    chars = [CharBox(ch, (60.0 + i * 10, 160.0, 70.0 + i * 10, 190.0), 0.95)
+             for i, ch in enumerate("Soloai(Modelcode):")]
+    chars.append(CharBox("C", (200.0, 160.0, 220.0, 190.0), 0.95))
+    chars.append(CharBox("R", (220.0, 160.0, 240.0, 190.0), 0.55))  # bad char kéo tụt
+    chars.append(CharBox("-", (240.0, 160.0, 250.0, 190.0), 0.95))
+    chars.append(CharBox("V", (250.0, 160.0, 270.0, 190.0), 0.95))
+
+    tb_item = tb_chars("Số loại (Model code): CR-V", 60.0, 160.0, 340.0, 30.0, conf=0.90, chars=chars)
+    reading = extract_fields([tb_item]).model_code
+    assert reading.value == "CR-V"
+    assert reading.confidence == 0.55
+    assert reading.needs_review is True  # 0.55 < MODEL_REVIEW_CONFIDENCE (0.70)
+
+
+def test_fallback_to_slice_box_when_chars_empty():
+    """Khi chars rỗng: lùi về ước lượng _slice_box và độ tin cậy của box."""
+    text = "Số loại (Model code): CR-V"
+    tb_item = tb(text, 60.0, 160.0, 420.0, 30.0, conf=0.88)
+    reading = extract_fields([tb_item]).model_code
+    assert reading.value == "CR-V"
+    assert reading.confidence == 0.88
+    start_offset = text.index("CR-V")
+    assert reading.box == _slice_box((60.0, 160.0, 480.0, 190.0), len(text), start_offset)
+
+
+def test_chars_missing_for_value_does_not_result_in_none_box():
+    """chars chỉ có phần nhãn mà không có phần giá trị: không bị lỗi box is None."""
+    label_chars = [CharBox(ch, (60.0 + i * 10, 160.0, 70.0 + i * 10, 190.0), 0.9)
+                   for i, ch in enumerate("Soloai(Modelcode):")]
+    tb_item = tb_chars("Số loại (Model code): CR-V", 60.0, 160.0, 420.0, 30.0, conf=0.85, chars=label_chars)
+    reading = extract_fields([tb_item]).model_code
+    assert reading.value == "CR-V"
+    assert reading.box is not None
+
+
+# ── C3: Ghép kết quả khi bị cắt cụt (Truncation is not disagreement) ────────────────────────
+
+def test_merge_truncation_territory_and_civic_not_flagged():
+    """Cắt cụt đầu ('TERRITORY' vs 'ERRITORY') hoặc cuối ('CIVIC' vs 'CIVI') đều không bị gắn cờ."""
+    m1 = merge_readings(FieldReading("TERRITORY", 0.85, False), FieldReading("ERRITORY", 0.98, False))
+    assert m1.value == "TERRITORY" and not m1.needs_review
+    assert m1.confidence == 0.85
+
+    m2 = merge_readings(FieldReading("CIVIC", 0.88, False), FieldReading("CIVI", 0.95, False))
+    assert m2.value == "CIVIC" and not m2.needs_review
+
+
+def test_merge_truncation_preserves_own_low_confidence_flag():
+    """Bản dài vốn có độ tin cậy thấp → vẫn phải gắn cờ vì lý do của chính nó."""
+    merged = merge_readings(FieldReading("CR-V", 0.60, True), FieldReading("RV", 0.99, False))
+    assert merged.value == "CR-V" and merged.needs_review
+    assert merged.confidence == 0.60
+
+
+def test_merge_real_disagreement_still_flagged():
+    """Bất đồng thực sự (không phải cắt cụt đầu/cuối) → giữ bản tự tin hơn, luôn gắn cờ."""
+    merged = merge_readings(FieldReading("QKRTTHEA", 0.5, True), FieldReading("QKR77HE4", 0.9, False))
+    assert merged.value == "QKR77HE4" and merged.needs_review
+
+
+# ── C3: Bỏ phiếu số loại xe (Voting for model code) ─────────────────────────────────────────
+
+def test_vote_all_agree_not_flagged():
+    first = FieldReading("CR-V", 0.85, False)
+    variants = [FieldReading("CR-V", 0.92, False), FieldReading("CR-V", 0.88, False),
+                FieldReading("CR-V", 0.95, False)]
+    result = vote_model_code(first, variants)
+    assert result.value == "CR-V" and not result.needs_review
+    assert result.confidence == 0.95
+
+
+def test_vote_two_of_three_agree_with_first_not_flagged():
+    first = FieldReading("CR-V", 0.85, False)
+    variants = [FieldReading("CR-V", 0.90, False), FieldReading("CR-V", 0.88, False),
+                FieldReading("CITY", 0.95, False)]
+    result = vote_model_code(first, variants)
+    assert result.value == "CR-V" and not result.needs_review
+    assert result.confidence == 0.90
+
+
+def test_vote_lookalike_split_picks_majority_and_flags():
+    """Tách nhóm nhìn giống nhau ('QKR7THE4' vs 'QKR77HE4') → lấy đa số, gắn cờ xem lại."""
+    first = FieldReading("QKR7THE4", 0.80, False)
+    variants = [FieldReading("QKR77HE4", 0.92, False), FieldReading("QKR77HE4", 0.90, False),
+                FieldReading("QKR7THE4", 0.75, False)]
+    result = vote_model_code(first, variants)
+    assert result.value == "QKR77HE4"
+    assert result.needs_review is True
+    assert result.confidence == 0.92
+
+
+def test_vote_full_disagreement_flags():
+    """Mọi bản đọc đều khác nhau hoàn toàn → chọn đa số (hoà ưu tiên first), gắn cờ."""
+    first = FieldReading("VIOS", 0.85, False)
+    variants = [FieldReading("CAMRY", 0.80, False), FieldReading("ALTIS", 0.80, False)]
+    result = vote_model_code(first, variants)
+    assert result.value == "VIOS"
+    assert result.needs_review is True
+
+
+def test_vote_low_char_confidence_flags_even_when_all_agree():
+    """Độ tin cậy của first thấp (< 0.70) → dù mọi biến thể đồng thuận vẫn phải gắn cờ."""
+    first = FieldReading("CR-V", 0.65, True)
+    variants = [FieldReading("CR-V", 0.95, False), FieldReading("CR-V", 0.92, False),
+                FieldReading("CR-V", 0.90, False)]
+    result = vote_model_code(first, variants)
+    assert result.value == "CR-V"
+    assert result.needs_review is True
+    assert result.confidence == 0.95
+
+
+def test_vote_ignores_none_and_truncated_variants():
+    """Bỏ qua biến thể None và biến thể bị cắt cụt ('RV' so với 'CR-V')."""
+    first = FieldReading("CR-V", 0.85, False)
+    variants = [FieldReading("CR-V", 0.90, False), FieldReading("CR-V", 0.88, False),
+                FieldReading("RV", 0.99, False), FieldReading(None, 0.0, True)]
+    result = vote_model_code(first, variants)
+    assert result.value == "CR-V"
+    assert not result.needs_review
+    assert result.confidence == 0.90

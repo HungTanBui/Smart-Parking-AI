@@ -6,6 +6,11 @@ def tb(text: str, x: float, y: float, w: float = 300, h: float = 30, conf: float
     return TextBox(text, (x, y, x + w, y + h), conf)
 
 
+def tb_chars(text: str, x: float, y: float, w: float = 300, h: float = 30, conf: float = 0.9,
+             chars: tuple = ()) -> TextBox:
+    return TextBox(text, (x, y, x + w, y + h), conf, tuple(chars))
+
+
 def hyundai_card() -> list[TextBox]:
     """Thẻ ô tô: nhãn + giá trị cùng ô (trừ màu sơn tách ô), có số máy / số khung (dữ liệu cá nhân, không được lấy)."""
     return [
