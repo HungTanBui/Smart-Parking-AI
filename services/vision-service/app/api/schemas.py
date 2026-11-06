@@ -71,3 +71,97 @@ class SpotOut(CamelModel):
 class SpotsResult(CamelModel):
     spots: list[SpotOut]
     vehicles: int = Field(description="Number of vehicles detected in the image")
+
+
+FACE_IMAGE_HELP = ("Selfie as base64 or data URL, as the camera captures it (NOT mirrored). Resize the long side to "
+                   "≤ 800 px; the face should fill at least 80 px.")
+
+
+class EnrollFaceRequest(CamelModel):
+    images: list[str] = Field(min_length=2, max_length=6, description=(
+        "2–6 frames taken in one go: first look straight at the camera (1–3 frames), then turn the head "
+        f"(the direction in challenge when given). {FACE_IMAGE_HELP}"))
+    challenge: Literal["turnLeft", "turnRight"] | None = Field(default=None, description=(
+        "Direction the Backend asked the person to turn (their own left / right). null = any direction"))
+
+
+class FaceEnrollment(CamelModel):
+    template: str = Field(description=(
+        "Face template ('sface-2021dec.' + base64). Biometric data: the Backend stores it encrypted, only with the "
+        "staff member's consent, and sends it back to verify"))
+    image_count: int = Field(description="Number of frontal frames the template was built from")
+
+
+class VerifyFaceRequest(CamelModel):
+    template: str = Field(min_length=1, max_length=4096, description="Template returned by /api/v1/faces/enroll")
+    images: list[str] = Field(min_length=1, max_length=5, description=(
+        "1 photo = face match only. 2–5 frames taken while the person turns their head = face match + liveness "
+        f"check (a printed photo or a photo on a screen does not pass). {FACE_IMAGE_HELP}"))
+    challenge: Literal["turnLeft", "turnRight"] | None = Field(default=None, description=(
+        "Direction the Backend asked the person to turn (their own left / right). null = any direction"))
+
+
+class FaceVerification(CamelModel):
+    matched: bool = Field(description="true = same person as the template (and liveness passed when it was checked)")
+    score: float | None = Field(description="Cosine similarity between the most frontal frame and the template "
+                                            "(-1..1); null when no face could be compared")
+    threshold: float = Field(description="score ≥ threshold → same person (VISION_FACE_MATCH_THRESHOLD)")
+    liveness_checked: bool = Field(description="true when 2 or more frames were sent")
+    liveness_passed: bool | None = Field(description="null when not checked")
+
+
+class CheckFaceRequest(BaseModel):
+    image: str = Field(description=(
+        "One small frame as base64 or data URL, as the camera captures it (NOT mirrored). Sent several times per "
+        "second by the guided capture page; a long side of ~480 px is enough."))
+
+
+class FaceBox(CamelModel):
+    x: float = Field(description="Left edge of the face box in the image (pixels, 1 decimal)")
+    y: float = Field(description="Top edge of the face box in the image (pixels, 1 decimal)")
+    width: float = Field(description="Width of the face box (pixels, 1 decimal)")
+    height: float = Field(description="Height of the face box (pixels, 1 decimal)")
+
+
+class FaceCheckResult(CamelModel):
+    face_found: bool = Field(description="true = one face was picked (it may still have an issue); false = none or "
+                                         "several comparable faces (issue FACE_NOT_FOUND | MULTIPLE_FACES)")
+    issue: str | None = Field(description="null = usable frame; else FACE_NOT_FOUND | MULTIPLE_FACES | FACE_TOO_SMALL "
+                                          "| FACE_TOO_DARK | FACE_TOO_BRIGHT | FACE_BLURRY. Never FACE_NOT_FRONTAL: "
+                                          "turning the head is expected, decide with yaw")
+    yaw: float | None = Field(description="Head turn (3 decimals): 0 = looking straight, positive = the person turned to "
+                                          "their own LEFT (image not mirrored), negative = RIGHT; same measure and "
+                                          "frontal limit as enroll / verify; null when no face was picked")
+    frontal: bool = Field(description="true = no issue and |yaw| <= the frontal limit (0.15): the server accepts this "
+                                      "frame as a straight-looking frame")
+    box: FaceBox | None = Field(description="Picked face box on the image, to draw it; null when no face was picked")
+    image_width: int = Field(description="Width of the received image (pixels), to scale the box")
+    image_height: int = Field(description="Height of the received image (pixels), to scale the box")
+
+
+class RegistrationRequest(BaseModel):
+    image: str = Field(description=(
+        "Photo of the vehicle registration certificate (cà vẹt) as base64 or data URL: the side with Nhãn hiệu / Số "
+        "loại / Màu sơn / Biển số, flat, well lit, the whole card in frame. A phone photo with a long side of "
+        "600–2000 px reads well; images under 480 px are enlarged automatically."))
+
+
+class RegistrationFieldInfo(CamelModel):
+    confidence: float = Field(description="OCR confidence of the value (0..1, 3 decimals); 0 when the value is null")
+    needs_review: bool = Field(description="true = staff should check or type the value (always true when it is null)")
+
+
+class RegistrationFieldsInfo(CamelModel):
+    plate: RegistrationFieldInfo
+    brand: RegistrationFieldInfo
+    model_code: RegistrationFieldInfo
+    color: RegistrationFieldInfo
+
+
+class RegistrationResult(CamelModel):
+    plate: str | None = Field(description="Plate as printed on the card (e.g. 71F-000.76); null when blurred / unreadable")
+    brand: str | None = Field(description="Brand snapped to the known list (Hyundai, VinFast, Mercedes-Benz...); an "
+                                          "unknown brand is returned as read, title-cased, with needsReview = true")
+    model_code: str | None = Field(description="Model code (Số loại) as read, upper case, e.g. SOLATI, QKR77HE4")
+    color: str | None = Field(description="Colour words in Vietnamese with diacritics, in card order (Trắng Đen)")
+    fields: RegistrationFieldsInfo = Field(description="Confidence and review flag of each of the four values")
