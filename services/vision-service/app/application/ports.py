@@ -60,6 +60,10 @@ class DocumentTextReader(Protocol):
     def read_region(self, image: Image, box: Box, allowlist: str) -> list[TextBox]:
         """Đọc lại một vùng (cắt, phóng to) chỉ với các ký tự trong allowlist; toạ độ theo ảnh đưa vào."""
 
+    def read_region_variants(self, image: Image, box: Box, allowlist: str) -> list[list[TextBox]]:
+        """Đọc lại cùng một vùng một dòng trên vài biến thể ảnh (gốc, phóng ×2, tăng tương phản...) – mỗi phần tử là
+        kết quả của một biến thể, để bỏ phiếu. Biến thể lỗi / không đọc ra thì là danh sách rỗng."""
+
 
 class ImageProcessor(Protocol):
     def decode(self, data: bytes) -> Image | None: ...

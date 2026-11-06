@@ -38,11 +38,21 @@ COLOR_CONFIDENT = 0.85
 
 
 @dataclass(frozen=True)
-class TextBox:
-    """Một ô chữ OCR đọc được; box = (x1, y1, x2, y2) theo ảnh đưa vào bộ đọc."""
+class CharBox:
+    """Một ký tự trong ô chữ (engine nào trả được thì có): vị trí thật + độ tin cậy riêng của ký tự đó."""
     text: str
     box: Box
     confidence: float
+
+
+@dataclass(frozen=True)
+class TextBox:
+    """Một ô chữ OCR đọc được; box = (x1, y1, x2, y2) theo ảnh đưa vào bộ đọc. chars: từng ký tự (cùng thứ tự với
+    text, bỏ khoảng trắng) khi engine trả được – để biết chính xác giá trị bắt đầu ở đâu sau nhãn; rỗng = không có."""
+    text: str
+    box: Box
+    confidence: float
+    chars: tuple[CharBox, ...] = ()
 
 
 @dataclass(frozen=True)
