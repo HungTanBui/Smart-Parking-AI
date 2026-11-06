@@ -31,7 +31,7 @@ services/vision-service/
 cd services/vision-service
 python -m venv .venv; .venv\Scripts\pip install -r requirements.txt     # chỉ chạy service (~250 MB, không PyTorch)
 $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = không kiểm tra (chỉ dùng trên máy dev)
-.venv\Scripts\python -m app.main                           # http://localhost:5001/docs
+.venv\Scripts\python -m app.main                           # http://localhost:5005/docs
 
 # phát triển / train / chạy test đầy đủ
 .venv\Scripts\pip install -r requirements-dev.txt --extra-index-url https://download.pytorch.org/whl/cpu
@@ -54,7 +54,7 @@ HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL
 | `VISION_DEVICE` | `auto` | `cpu` / `cuda` (chỉ với `torch`) |
 | `VISION_MAX_UPLOAD_MB` | `8` | Ảnh lớn hơn → 413 |
 | `VISION_CORS_ORIGINS` | `http://localhost:5173` | Phân tách bằng dấu phẩy |
-| `VISION_PORT` | `5001` | |
+| `VISION_PORT` | `5005` | Cổng backend (Session / Parking / Vehicle) gọi tới; 5001 là Identity |
 | `VISION_VEHICLE_MODEL`, `VISION_PLATE_MODEL`, `VISION_OCR_MODEL` | `models/...` | Đổi model không cần sửa code |
 | `VISION_FACE_DETECTOR_MODEL`, `VISION_FACE_RECOGNIZER_MODEL` | `models/face_*.onnx` | Thiếu file → không mở API `/faces` |
 | `VISION_FACE_MATCH_THRESHOLD` | `0.363` | Cosine ≥ ngưỡng → cùng người (ngưỡng OpenCV công bố cho SFace) |

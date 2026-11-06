@@ -93,7 +93,7 @@ Import the fine-tuned model into the container, enable the `/demo` page (`ASSIST
 
 ## Running vision-service
 
-See [services/vision-service/README.md](services/vision-service/README.md) – `python -m app.main`, API at http://localhost:5001/docs.
+See [services/vision-service/README.md](services/vision-service/README.md) – `python -m app.main`, API at http://localhost:5005/docs.
 
 ## Testing
 

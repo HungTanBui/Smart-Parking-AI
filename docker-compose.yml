@@ -64,13 +64,13 @@ services:
   vision:
     build: ./services/vision-service     # ONNX Runtime, no PyTorch – see services/vision-service/Dockerfile
     ports:
-      - "5001:5001"
+      - "5005:5005"     # backend (Session, Parking, Vehicle) calls the vision-service on 5005; 5001 is Identity
     environment:
       VISION_API_KEY: ${VISION_API_KEY:-}
       VISION_CORS_ORIGINS: ${FRONTEND_ORIGIN:-http://localhost:5173}
       VISION_AUTO_ACCEPT_CONFIDENCE: ${VISION_AUTO_ACCEPT_CONFIDENCE:-0.90}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
