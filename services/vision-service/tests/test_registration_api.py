@@ -8,10 +8,11 @@ from fastapi.testclient import TestClient
 from app.api import examples as ex
 from app.api.schemas import ApiResponse, RegistrationResult
 from app.api.server import MESSAGES, create_app
-from app.application.read_registration import (INVALID_IMAGE, REGISTRATION_UNREADABLE, ReadRegistration,
+from app.application.read_registration import (BRAND_ALLOWLIST, COLOR_ALLOWLIST, MODEL_CODE_ALLOWLIST,
+                                               INVALID_IMAGE, REGISTRATION_UNREADABLE, ReadRegistration,
                                                RegistrationError)
 from app.core.config import Settings
-from app.domain.registration import TextBox, clean_model_code
+from app.domain.registration import CharBox, TextBox, clean_model_code, extract_fields
 from tests.fakes import recognizer
 from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb
 
@@ -75,9 +76,11 @@ class FakeDocReader:
         if self.region:
             return [list(self.region), list(self.region), list(self.region)]
         matching = []
-        for b in self.by_turns.get(0, []):
+        for b in self.by_turns.get(image.turns, []):
             if not (b.box[2] < box[0] or b.box[0] > box[2] or b.box[3] < box[1] or b.box[1] > box[3]):
-                val = clean_model_code(b.text)
+                val = b.text.rsplit(":", 1)[-1].strip()
+                if allowlist == MODEL_CODE_ALLOWLIST:
+                    val = clean_model_code(val)
                 if val:
                     matching.append(TextBox(val, box, b.confidence))
         if matching:
@@ -321,3 +324,64 @@ def test_use_case_voting_model_code_unflags_confident_match():
     assert reading.fields.model_code.needs_review is False
     assert reading.fields.model_code.confidence == 0.92
     assert len(reader.variant_calls) == 1
+
+
+@pytest.mark.parametrize("field, label, raw, variants, expected, review", [
+    ("brand", "Brand", "IOYOTA", ["TOYOTA", "TOYOTA", "T0YOTA"], "Toyota", False),
+    ("brand", "Brand", "TH\\(O", ["THACO", "THACO", "THACO"], "Thaco", False),
+    ("brand", "Brand", "Toyota", ["Toyota", "Honda", "Honda"], "Toyota", True),
+    ("brand", "Brand", "MAYBACH", ["MAYBACH"] * 3, "Maybach", True),
+    ("color", "Color", "Tráng Đen", ["Trắng Đen", "Trang Den", "Tráng Đen"], "Trắng Đen", False),
+    ("color", "Color", "Bc", ["Bạc", "Bac"], "Bạc", False),
+])
+def test_api_votes_on_snapped_brand_and_color(field, label, raw, variants, expected, review):
+    # Exact character boxes ensure only the value is passed to the region reader.
+    prefix = f"({label}): "
+    chars = [CharBox(ch, (10 + i * 5, 100, 15 + i * 5, 120), 0.95)
+             for i, ch in enumerate(prefix.replace(" ", ""))]
+    value_chars = [CharBox(ch, (100 + i * 10, 100, 110 + i * 10, 120), 0.2)
+                   for i, ch in enumerate(raw.replace(" ", ""))]
+    boxes = [TextBox(prefix + raw, (10, 100, 300, 120), 0.95, tuple(chars + value_chars))]
+    reader = FakeDocReader(boxes, variants=[[tb(text, 100, 100, conf=0.3)] for text in variants])
+    response = post(client(reader))
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data[field] == expected and data["fields"][field]["needsReview"] is review
+    assert reader.variant_calls == [((100, 100, value_chars[-1].box[2], 120),
+                                     BRAND_ALLOWLIST if field == "brand" else COLOR_ALLOWLIST)]
+    assert reader.region_calls == []
+    assert set(BRAND_ALLOWLIST) == set("ABCDEFGHIJKLMNOPQRSTUVWXYZ -")
+    assert COLOR_ALLOWLIST == ""
+
+
+def test_reader_without_variants_keeps_original_brand_and_color_behavior():
+    boxes = [tb("(Brand): IOYOTA", 60, 120, conf=0.2), tb("(Color): Bc", 60, 180, conf=0.2)]
+    reader = ReaderWithoutVariants(boxes, region=[tb("TOYOTA", 0, 0)])
+    expected = extract_fields(boxes)
+    actual = use_case(reader).execute(b"card").fields
+    assert actual.brand == expected.brand and actual.color == expected.color
+    assert actual.brand.needs_review and actual.color.needs_review
+    assert reader.region_calls == []
+
+
+@pytest.mark.parametrize("allowlist, expected", [("", "Trắng Đen - Bạc"), (BRAND_ALLOWLIST, "TRNG EN - BC")])
+def test_rapidocr_empty_allowlist_preserves_vietnamese_in_every_variant(allowlist, expected):
+    import threading
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from app.infrastructure.ocr.document_rapidocr import RapidOcrDocumentReader
+
+    reader = RapidOcrDocumentReader.__new__(RapidOcrDocumentReader)
+    calls = []
+
+    def engine(image, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(txts=[" Trắng Đen - Bạc "], scores=[0.9])
+
+    reader._engine = engine
+    reader._lock = threading.Lock()
+    variants = reader.read_region_variants(np.zeros((60, 180, 3), dtype=np.uint8), (10, 10, 160, 40), allowlist)
+    assert [[box.text for box in boxes] for boxes in variants] == [[expected]] * 3
+    assert len(calls) == 3 and all(call["use_det"] is False for call in calls)

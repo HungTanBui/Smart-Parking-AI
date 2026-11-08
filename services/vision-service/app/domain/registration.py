@@ -63,6 +63,7 @@ class FieldReading:
     confidence: float = 0.0
     needs_review: bool = True
     box: Box | None = None
+    snap_score: float = 0.0  # Vocabulary evidence, independent of OCR character confidence; unknown = 0.
 
 
 EMPTY = FieldReading()
@@ -397,7 +398,7 @@ def read_brand(text: str, confidence: float, box: Box | None = None) -> FieldRea
     if snapped:
         name, score = snapped
         return FieldReading(name, round(_clamp(confidence * score), 3),
-                            score < BRAND_CONFIDENT or confidence < TEXT_REVIEW_CONFIDENCE, box)
+                            score < BRAND_CONFIDENT or confidence < TEXT_REVIEW_CONFIDENCE, box, score)
     cleaned = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]|_|\d", " ", strip_accents(text))).strip(" -")
     letters = sum(ch.isalpha() for ch in cleaned)
     if letters >= 2 and len(cleaned) <= 30 and letters >= 0.8 * len(cleaned.replace(" ", "")):
@@ -466,7 +467,8 @@ def read_color(text: str, confidence: float, box: Box | None = None) -> FieldRea
     if not words:
         return FieldReading(None, 0.0, True, box)
     review = dropped or min(scores) < COLOR_CONFIDENT or confidence < TEXT_REVIEW_CONFIDENCE
-    return FieldReading(" ".join(words), round(_clamp(confidence * _mean(scores)), 3), review, box)
+    return FieldReading(" ".join(words), round(_clamp(confidence * _mean(scores)), 3), review, box,
+                        0.0 if dropped else min(scores))
 
 
 # ───────────────────────────── Số loại ─────────────────────────────
@@ -624,6 +626,23 @@ def merge_readings(first: FieldReading, second: FieldReading) -> FieldReading:
     return FieldReading(chosen.value, chosen.confidence, True, box)
 
 
+# Số loại dễ đọc nhầm mà bỏ phiếu không phát hiện được (mọi lần đọc cùng nhầm):
+# - "." giữa hai chữ cái: số loại dùng "-" ("CR-V" đọc thành "CR.V"); "." giữa hai số là hợp lệ ("VIOS 1.5G");
+# - BMW "320I", "520I": chữ I cuối in serif trông như số 1 → đọc thành "3201", "5201".
+_DOT_BETWEEN_LETTERS = re.compile(r"[A-Z]\.[A-Z]")
+_BMW_I_AS_ONE = re.compile(r"(?:^|\s)\d{3}1(?:\s|$)")
+
+
+def model_code_is_doubtful(model_code: str | None, brand: str | None) -> bool:
+    """Số loại có dạng hay bị đọc nhầm (xem trên) → luôn cần người dùng xem lại. Chỉ gắn cờ, không sửa chữ."""
+    if not model_code:
+        return False
+    code = model_code.upper()
+    if _DOT_BETWEEN_LETTERS.search(code):
+        return True
+    return brand == "BMW" and bool(_BMW_I_AS_ONE.search(code))
+
+
 def vote_model_code(first: FieldReading, variants: list[FieldReading]) -> FieldReading:
     """Bỏ phiếu số loại giữa lần đọc cả ảnh (first) và các lần đọc lại vùng cắt trên vài biến thể ảnh (variants).
 
@@ -635,45 +654,96 @@ def vote_model_code(first: FieldReading, variants: list[FieldReading]) -> FieldR
     phủ quyết) và độ tin cậy của lần đầu (ký tự kém nhất, khi có) ≥ MODEL_REVIEW_CONFIDENCE. Còn lại: lấy giá trị nhiều phiếu nhất (hoà → nhóm tự tin
     hơn), luôn cần xem lại. Độ tin cậy = cao nhất trong nhóm thắng.
     """
-    readings = [v for v in variants if v is not None and v.value and _key(v.value)]
-    if first.value is None or not _key(first.value):
+    return _vote_readings(first, variants)
+
+
+def vote_brand(first: FieldReading, variants: list[FieldReading]) -> FieldReading:
+    """Vote on canonical brands; unknown brands have no snap evidence and remain flagged."""
+    return _vote_readings(first, variants, snap_threshold=BRAND_CONFIDENT)
+
+
+def vote_color(first: FieldReading, variants: list[FieldReading]) -> FieldReading:
+    """Vote on the complete sequence of snapped colour words, without accepting truncations."""
+    return _vote_readings(first, variants, snap_threshold=COLOR_CONFIDENT)
+
+
+def _vote_readings(first: FieldReading, variants: list[FieldReading], *,
+                   snap_threshold: float | None = None) -> FieldReading:
+    """Shared majority vote. Model codes use crop tolerance and first-pass OCR confidence;
+    vocabulary fields require exact snapped agreement and one confident vocabulary match.
+    """
+    model_code = snap_threshold is None
+    key = _key if model_code else lambda value: " ".join(value.casefold().split())
+    readings = [v for v in variants if v is not None and v.value and key(v.value)]
+    if first.value is None or not key(first.value):
         if not readings:
             return first
         groups: dict[str, list[FieldReading]] = {}
         for v in readings:
-            groups.setdefault(_key(v.value), []).append(v)
+            groups.setdefault(key(v.value), []).append(v)
         best = max(groups.values(), key=lambda g: (len(g), max(r.confidence for r in g)))
         return FieldReading(best[0].value, round(max(r.confidence for r in best), 3), True,
-                            first.box or best[0].box)
+                            first.box or best[0].box, max(r.snap_score for r in best))
 
-    k1 = _key(first.value)
+    k1 = key(first.value)
     agree: list[FieldReading] = []
     others: dict[str, list[FieldReading]] = {}
     for v in readings:
-        kv = _key(v.value)
-        if kv == k1 or (len(kv) > len(k1) and (kv.startswith(k1) or kv.endswith(k1))):
+        kv = key(v.value)
+        # Biến thể dài hơn mà chữ thừa ở ĐẦU = dính đuôi nhãn ("CODE SOLATI") → đồng ý. Chữ thừa ở CUỐI nghĩa là lần
+        # đầu đọc thiếu ("SG8JTK" so với "SG8JTKA") → không phải đồng ý.
+        if kv == k1 or (model_code and len(kv) > len(k1) and kv.endswith(k1)):
             agree.append(v)
-        elif _is_truncation(kv, k1):
+        elif model_code and _is_truncation(kv, k1):
             continue
         else:
             others.setdefault(kv, []).append(v)
 
-    if len(agree) >= 2 and first.confidence >= MODEL_REVIEW_CONFIDENCE:
+    snap_score = max(r.snap_score for r in [first] + agree)
+    confident = (first.confidence >= MODEL_REVIEW_CONFIDENCE if model_code
+                 else snap_score >= snap_threshold)
+    if len(agree) >= 2 and confident:
         return FieldReading(first.value, round(max([first.confidence] + [min(v.confidence, 1.0) for v in agree
-                                                                          if _key(v.value) == k1]), 3), False,
-                            first.box)
+                                                                          if key(v.value) == k1]), 3), False,
+                            first.box, snap_score)
 
     first_group = [first] + agree
     best_other = max(others.values(), key=lambda g: (len(g), max(r.confidence for r in g)), default=None)
-    if best_other is not None and (len(best_other), max(r.confidence for r in best_other)) >             (len(first_group), max(r.confidence for r in first_group)):
+    if best_other is not None and (len(best_other), max(r.confidence for r in best_other)) > (
+            len(first_group), max(r.confidence for r in first_group)):
         return FieldReading(best_other[0].value, round(max(r.confidence for r in best_other), 3), True,
-                            first.box or best_other[0].box)
+                            first.box or best_other[0].box, max(r.snap_score for r in best_other))
     return FieldReading(first.value, round(max([first.confidence] + [v.confidence for v in agree
-                                                                     if _key(v.value) == k1]), 3), True, first.box)
+                                                                     if key(v.value) == k1]), 3), True,
+                        first.box, snap_score)
+
+
+def mostly_vertical(boxes: list[TextBox]) -> bool:
+    """Phần lớn ô chữ (≥ 4 ký tự) cao hơn rộng rõ rệt → chữ đang nằm dọc (ảnh xoay 90°). OCR vẫn đọc được chữ dọc nên
+    vẫn thấy nhãn, nhưng vùng giá trị khi đó là dải dọc – đọc lại ra rác. Ảnh như vậy phải xoay cho chữ nằm ngang."""
+    long_boxes = [b for b in boxes if len(b.text.strip()) >= 4]
+    if not long_boxes:
+        return False
+    vertical = sum(1 for b in long_boxes if (b.box[3] - b.box[1]) > 1.5 * (b.box[2] - b.box[0]))
+    return vertical * 2 > len(long_boxes)
 
 
 def _ordered(boxes: list[TextBox]) -> list[TextBox]:
     return [boxes[j] for line in _group_lines(boxes) for j in line]
+
+
+def _text_from_region(boxes: list[TextBox], read_field) -> FieldReading:
+    ordered = _ordered([b for b in boxes if b.text.strip()])
+    return read_field(" ".join(b.text for b in ordered), _mean([b.confidence for b in ordered]),
+                      _union([b.box for b in ordered]))
+
+
+def brand_from_region(boxes: list[TextBox]) -> FieldReading:
+    return _text_from_region(boxes, read_brand)
+
+
+def color_from_region(boxes: list[TextBox]) -> FieldReading:
+    return _text_from_region(boxes, read_color)
 
 
 def model_code_from_region(boxes: list[TextBox]) -> FieldReading:

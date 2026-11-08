@@ -3,7 +3,8 @@ import pytest
 
 from app.domain.registration import (CharBox, FieldReading, TextBox, _slice_box, clean_model_code,
                                      extract_fields, fold, merge_readings, model_code_from_region,
-                                     plate_from_region, read_brand, read_color, strip_accents, vote_model_code)
+                                     plate_from_region, read_brand, read_color, strip_accents, vote_brand,
+                                     vote_color, vote_model_code)
 from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb, tb_chars
 
 
@@ -410,3 +411,84 @@ def test_vote_ignores_none_and_truncated_variants():
     assert result.value == "CR-V"
     assert not result.needs_review
     assert result.confidence == 0.90
+
+
+@pytest.mark.parametrize("read, vote, raw, variants, expected", [
+    (read_brand, vote_brand, "IOYOTA", ["TOYOTA", "TOYOTA", "T0YOTA"], "Toyota"),
+    (read_brand, vote_brand, "TH\\(O", ["THACO", "THACO", "TOYOTA"], "Thaco"),
+    (read_color, vote_color, "Tráng Đen", ["Trắng Đen", "Trang Den", "Đỏ"], "Trắng Đen"),
+    (read_color, vote_color, "Bc", ["Bạc", "Bac"], "Bạc"),
+])
+def test_vocabulary_agreement_overcomes_weak_character_confidence(read, vote, raw, variants, expected):
+    box = (10, 20, 120, 40)
+    first = read(raw, 0.2, box)
+    assert first.needs_review
+    result = vote(first, [read(text, 0.3) for text in variants])
+    assert result.value == expected and not result.needs_review
+    assert result.box == box
+    assert result.confidence <= 0.3  # Agreement clears review without inventing OCR confidence.
+
+
+@pytest.mark.parametrize("read, vote, raw, variants, expected", [
+    (read_brand, vote_brand, "Toyota", ["Toyota", "Honda", "Honda"], "Toyota"),
+    (read_brand, vote_brand, "Toyota", ["Honda", "Honda", "Honda"], "Honda"),
+    (read_brand, vote_brand, "MAYBACH", ["MAYBACH"] * 3, "Maybach"),
+    (read_brand, vote_brand, "IOYOTA", ["IOYOTA"] * 3, "Toyota"),
+    (read_brand, vote_brand, "IOYOTA", ["TOYOTA", "", ""], "Toyota"),
+    (read_color, vote_color, "Bc", ["Bc"] * 3, "Bạc"),
+    (read_color, vote_color, "Trắng Đen", ["Trắng"] * 3, "Trắng"),
+    (read_color, vote_color, "Trắng", ["Trắng Đen"] * 3, "Trắng Đen"),
+    (read_color, vote_color, "Trắng Đen", ["Đen Trắng"] * 3, "Đen Trắng"),
+    (read_color, vote_color, "Bc", ["Bc", "Bc", "Đỏ"], "Bạc"),
+    (read_color, vote_color, "Bạc zzzzz", ["Bạc zzzzz"] * 3, "Bạc"),
+])
+def test_vocabulary_insufficient_evidence_uses_majority_and_flags(read, vote, raw, variants, expected):
+    result = vote(read(raw, 0.7), [read(text, 0.9) for text in variants])
+    assert result.value == expected and result.needs_review
+
+
+@pytest.mark.parametrize("read, vote, raw, variants", [
+    (read_brand, vote_brand, "TOYOTA", ["IOYOTA", "IOYOTA"]),
+    (read_color, vote_color, "Bạc", ["Bc", "Bc"]),
+])
+def test_first_reading_can_supply_the_best_snap_score(read, vote, raw, variants):
+    result = vote(read(raw, 0.1), [read(text, 0.1) for text in variants])
+    assert not result.needs_review
+
+
+@pytest.mark.parametrize("read, vote, raw", [(read_brand, vote_brand, "TOYOTA"),
+                                           (read_color, vote_color, "Bạc")])
+def test_vocabulary_missing_first_reading_never_clears_review(read, vote, raw):
+    result = vote(FieldReading(), [read(raw, 0.9)] * 3)
+    assert result.value == read(raw, 0.9).value and result.needs_review
+    assert vote(FieldReading(), [FieldReading()] * 3) == FieldReading()
+
+
+def test_doubtful_model_codes_are_flagged_not_rewritten():
+    """Dạng hay đọc nhầm mà mọi lần đọc cùng nhầm: "." giữa hai chữ cái, BMW "ddd1" (chữ I in serif)."""
+    from app.domain.registration import model_code_is_doubtful
+    assert model_code_is_doubtful("CR.V", "Honda")
+    assert not model_code_is_doubtful("VIOS 1.5G", "Toyota")
+    assert model_code_is_doubtful("5201", "BMW") and model_code_is_doubtful("3301", "BMW")
+    assert not model_code_is_doubtful("5201", "Isuzu") and not model_code_is_doubtful("520I", "BMW")
+    assert not model_code_is_doubtful(None, "BMW")
+
+
+def test_longer_variant_with_extra_end_chars_is_not_agreement():
+    """Lần đầu thiếu ký tự cuối ("SG8JTK"), các biến thể đọc đủ ("SG8JTKA") → không được coi là đồng ý → gắn cờ."""
+    from app.domain.registration import vote_model_code
+    first = FieldReading("SG8JTK", 0.97, False)
+    result = vote_model_code(first, [FieldReading("SG8JTKA", 0.95, False), FieldReading("SG8JTKA", 0.96, False),
+                                     FieldReading("SG8JTK", 0.9, False)])
+    assert result.needs_review
+    # chữ thừa ở đầu (dính đuôi nhãn) vẫn là đồng ý
+    ok = vote_model_code(FieldReading("SOLATI", 0.95, False), [FieldReading("CODE SOLATI", 0.9, False),
+                                                                FieldReading("SOLATI", 0.9, False)])
+    assert ok.value == "SOLATI" and not ok.needs_review
+
+
+def test_mostly_vertical_detects_rotated_text():
+    from app.domain.registration import mostly_vertical
+    vertical = [TextBox("Nhan hieu (Brand): HINO", (497, 118, 537, 375), 0.9), TextBox("Mau son", (450, 100, 480, 200), 0.9)]
+    horizontal = [TextBox("Nhan hieu (Brand): HINO", (60, 120, 420, 150), 0.9)]
+    assert mostly_vertical(vertical) and not mostly_vertical(horizontal) and not mostly_vertical([])

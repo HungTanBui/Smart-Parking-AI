@@ -79,7 +79,7 @@ class RapidOcrDocumentReader:
             for text, conf in zip(single.txts or (), single.scores or ()):
                 if not text:
                     continue
-                text = "".join(ch for ch in text.upper() if ch in allowed).strip()
+                text = ("".join(ch for ch in text.upper() if ch in allowed) if allowed else text).strip()
                 if text:
                     kept.append(TextBox(text, bounds, float(conf)))
             return kept

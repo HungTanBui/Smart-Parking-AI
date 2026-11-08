@@ -197,12 +197,19 @@ số trường đọc được và thời gian).
   `pytest tests/test_integration_registration.py`. Ảnh giả có nhãn: `python -m training.registration.synth --out <dir>
   --count 300` (xem `training/registration/README.md`).
 
-Kết quả (CPU, RapidOCR, ~3 s / ảnh):
+Kết quả (CPU, RapidOCR; `python -m training.registration.eval_registration`, 300 ảnh giả seed 7 – nhiều mã nhà máy
+khó, 10 % ảnh xoay – + 7 ảnh thật):
 
-| Bộ ảnh | Nhãn hiệu | Số loại | Màu sơn | Biển số | Sai mà không gắn `needsReview` |
-|---|---|---|---|---|---|
-| 5 ảnh thật (2 ô tô Isuzu, Hyundai Solati, 2 thẻ xe máy; nhiều biển bị che) | 5/5 | 5/5 | 5/5 | 1/1 biển còn đọc được | 0 |
-| 60 ảnh giả (seed 1, mẫu cũ + Thông tư 79/2024, nghiêng, mờ, lóa) | 60/60 | 53/60 | 58/60 | 59/60 | 2 (số loại "520I" đọc thành "5201" – I và 1 gần như giống hệt trong font có chân) |
+| Trường | Đọc đúng | Đúng nhưng vẫn gắn `needsReview` | Sai mà KHÔNG gắn `needsReview` |
+|---|---|---|---|
+| Biển số | 301/302 | 0 | 0 |
+| Nhãn hiệu | 304/305 | 0 | 0 |
+| Số loại | 284/305 | 21 (7 %) – trước đây 166 (59 %) | 0 – trước đây 7 |
+| Màu sơn | 289/305 | 5 (2 %) – trước đây 26 | 0 |
+
+Thời gian p50 ~2,7 s, p90 ~5 s / ảnh. Cách giảm cờ thừa: hộp từng ký tự để cắt đúng vùng giá trị; đọc lại vùng trên
+3 biến thể ảnh rồi bỏ phiếu (nhãn hiệu / màu: bỏ phiếu theo từ trong từ vựng); bản đọc lại chỉ mất ký tự ở rìa không
+tính là bất đồng; chữ nằm dọc (ảnh xoay 90°) thì xoay ảnh; dạng hay nhầm ("CR.V", BMW "ddd1") luôn gắn cờ.
 
 So engine trên cùng ảnh thật: EasyOCR tiếng Anh đọc sai nhiều ký tự ("YAMAHLA", "QKRTTHEA", "Tring Dca") và mất 4–8 s;
 RapidOCR đọc được cả chữ có dấu ("Tráng Đen") và nhanh hơn. Phóng ảnh 550–800 px lên ×2 làm RapidOCR đọc kém hơn
