@@ -35,10 +35,18 @@ public static partial class SpotSuggestion
     {
         var folded = TextSearch.Fold(message);
         var wantsCharging = AskedCharging().IsMatch(folded);
-        if (!(Asked().IsMatch(folded) || wantsCharging) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
+        // "Bãi xe ngầm C" right after "Bạn muốn đỗ xe ở bãi nào?" answers that question: the slot is still what was asked
+        var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
+        if (!(Asked().IsMatch(folded) || wantsCharging || answersAskBack) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
         var lots = await backend.GetParkingLotsAsync(ct);
         var named = LotNameMatcher.FindMentioned(message, lots);
-        if ((named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named) is not [var lot]) return null;
+        if (answersAskBack && named.Count == 0) return null;   // something else than a lot name: the model takes it
+        var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
+        // No single lot: ask instead of letting the model guess one (Khôi 11/11: the chat chips no longer name a lot).
+        // "... gần Bến Thành" names a place, not a lot: the model searches lots near it.
+        if (mentioned.Count != 1 && (Asked().IsMatch(folded) || answersAskBack) && !NearPlace().IsMatch(folded))
+            return new ServerAnswer(LotNameMatcher.AskWhichLot(AskBackTopic, mentioned.Count > 1 ? mentioned : lots), null);
+        if (mentioned is not [var lot]) return null;
 
         IReadOnlyList<LotSlot> slots;
         try
@@ -57,7 +65,7 @@ public static partial class SpotSuggestion
 
         // "bãi B có trụ sạc không?" only asks whether there is one (team audit 29/10: Navi picked a slot nobody asked for);
         // right after a suggestion it means "an EV slot instead" (live test 22/10)
-        var pickSlot = Asked().IsMatch(folded) || previousReply?.Contains(PickedPrefix, StringComparison.Ordinal) == true;
+        var pickSlot = Asked().IsMatch(folded) || answersAskBack || previousReply?.Contains(PickedPrefix, StringComparison.Ordinal) == true;
         return Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging, pickSlot);
     }
 
@@ -78,7 +86,8 @@ public static partial class SpotSuggestion
 
     /// <summary>
     /// Only standard slots, or a charging slot for an electric car or when the user asks for one (VIP, accessible and monthly-pass
-    /// slots belong to their users). Order: charging slot when wanted → near the elevator → lower floor → zone and slot number.
+    /// slots belong to their users). Order: charging slot when wanted → near the elevator → lower floor → shortest way from the
+    /// floor's entrance → zone and slot number.
     /// </summary>
     internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots,
         bool signedIn = true, bool wantsCharging = false, bool pickSlot = true)
@@ -112,6 +121,7 @@ public static partial class SpotSuggestion
             .OrderByDescending(s => s.Type == LotSlotType.EvCharging)
             .ThenByDescending(s => s.IsNearElevator)
             .ThenBy(s => s.FloorNumber)
+            .ThenBy(s => FromEntrance(lot.Code, s) ?? float.MaxValue)
             .ThenBy(s => s.ZoneName, StringComparer.Ordinal)
             .ThenBy(s => s.Number)
             .ToList();
@@ -127,7 +137,10 @@ public static partial class SpotSuggestion
                 : "Có trụ sạc xe điện, bạn vừa gửi xe vừa sạc đầy pin");
         if (best.IsNearElevator) reasons.Add("Sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))
-            reasons.Add("Ở tầng thấp nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng lên dốc");
+            reasons.Add("Ở tầng gần lối vào nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng qua dốc");
+        // Distance only ranks after the elevator, so "nearest the entrance" holds for a slot that is not near the elevator
+        if (!best.IsNearElevator && best.Type != LotSlotType.EvCharging && FromEntrance(lot.Code, best) is not null)
+            reasons.Add("Gần cổng vào nhất trong các ô trống ở tầng này, chạy vào là tới, khỏi lòng vòng tìm chỗ");
         else if (reasons.Count == 1 && best.Number == candidates.Where(s => s.ZoneName == best.ZoneName).Min(s => s.Number))
             reasons.Add($"Nằm đầu dãy {best.ZoneName} nên rất dễ tìm");
 
@@ -155,6 +168,29 @@ public static partial class SpotSuggestion
     }
 
     private const string PickedPrefix = "Mình đã chọn cho bạn ô";
+    private const string AskBackTopic = "đỗ xe";
+    private static readonly string AskBackPrefix = $"Bạn muốn {AskBackTopic} ở bãi nào?";
+
+    [GeneratedRegex(@"\bgan\b")]
+    private static partial Regex NearPlace();
+
+    // shortcut: entrance of each floor (index = floor number, last entry for higher floors) copied from the start points of Navi's
+    // routes in the FE (naviRoute.ts), in the slots' map units; move to the Backend when lots carry their gate position.
+    // Lot B is left out: its FE map shifts the slots, so its gate is not in the Backend's units.
+    private static readonly Dictionary<string, (float X, float Z)[]> Entrances = new(StringComparer.Ordinal)
+    {
+        ["bai-xe-nguyen-hue"] = [(-32.5f, 9.4f), (28f, 9.4f)],
+        ["lot-underground"] = [(-24f, 11f), (5.8f, 2.8f)],
+        ["lot-diagonal"] = [(-48.4f, 34.5f)],
+    };
+
+    /// <summary>Walking distance from the floor's entrance along the lot's right-angled lanes; null for a lot or slot without positions.</summary>
+    private static float? FromEntrance(string lotCode, LotSlot slot)
+    {
+        if (!Entrances.TryGetValue(lotCode, out var gates) || (slot.X == 0 && slot.Z == 0)) return null;
+        var (x, z) = gates[Math.Clamp(slot.FloorNumber, 0, gates.Length - 1)];
+        return Math.Abs(slot.X - x) + Math.Abs(slot.Z - z);
+    }
 
     private static string Join(string? first, string second) => first is null ? second : $"{first}\n{second}";
 }

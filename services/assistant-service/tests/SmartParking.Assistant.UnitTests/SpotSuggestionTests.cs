@@ -39,7 +39,7 @@ public class SpotSuggestionTests
         Assert.Equal(("select_slot", "bai-xe-nguyen-hue", 0), (answer.Action!.Type, answer.Action.LotCode, answer.Action.FloorNumber));
         Assert.Contains("**G-D10** ở Khu D, Tầng G – Bãi xe nhiều tầng A", answer.Reply);
         Assert.Contains("\n- Sát thang máy nên bạn đi lại nhẹ nhàng", answer.Reply);
-        Assert.Contains("\n- Ở tầng thấp nhất còn chỗ nên vào ra nhanh", answer.Reply);
+        Assert.Contains("\n- Ở tầng gần lối vào nhất còn chỗ nên vào ra nhanh", answer.Reply);
         Assert.EndsWith("chúc bạn đỗ xe thật thuận lợi nhé!", answer.Reply);
     }
 
@@ -200,6 +200,90 @@ public class SpotSuggestionTests
         // Assert
         Assert.Null(answer);
     }
+
+    [Theory]
+    [InlineData("Gợi ý chỗ đỗ tối ưu cho mình")]
+    [InlineData("chọn giúp mình một chỗ đỗ")]
+    public async Task A_slot_request_without_a_lot_asks_which_lot(string message)
+    {
+        // Arrange
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        var backend = System.Reflection.DispatchProxy.Create<IParkingBackendClient, LotsOnlyBackend>();
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync(message, null, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.NotNull(answer);
+        Assert.Null(answer.Action);
+        Assert.Equal("Bạn muốn đỗ xe ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**. Bạn nhắn tên bãi giúp mình nhé.", answer.Reply);
+    }
+
+    [Fact]
+    public async Task The_lot_name_answering_the_ask_back_gets_the_slot()
+    {
+        // Arrange: the previous reply is Navi's "which lot?" question
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        var backend = System.Reflection.DispatchProxy.Create<IParkingBackendClient, LotsOnlyBackend>();
+        var askBack = SmartParking.Assistant.Application.Tools.ParkingLots.LotNameMatcher.AskWhichLot("đỗ xe", [LotA, LotC]);
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync("Bãi xe ngầm C", askBack, context, backend, NullLogger.Instance, CancellationToken.None);
+        var other = await SpotSuggestion.AnswerAsync("thôi khỏi", askBack, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.Equal("B-E07", answer?.Action?.SlotCode);
+        Assert.Null(other);
+    }
+
+    public class LotsOnlyBackend : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            nameof(IParkingBackendClient.GetParkingLotsAsync) => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotC]),
+            nameof(IParkingBackendClient.GetLotSlotsAsync) => Task.FromResult<IReadOnlyList<LotSlot>>([At("B-A01", -30, -24), At("B-E07", -10, 14)]),
+            _ => throw new InvalidOperationException($"{method?.Name} must not be called")
+        };
+    }
+
+    private static readonly ParkingLotInfo LotC = LotA with { Id = 100_003, Code = "lot-underground", Name = "Bãi xe ngầm C" };
+
+    private static LotSlot At(string code, float x, float z, int floor = 0) => Slot(code, floor) with { X = x, Z = z };
+
+    [Fact]
+    public void Without_an_elevator_the_free_slot_nearest_the_entrance_is_picked()
+    {
+        // Arrange: lot C B1 enters at the south-west corner (-24, 11); A01 is on the north lane
+        IReadOnlyList<LotSlot> slots = [At("B-A01", -30, -24), At("B-E07", -10, 14), At("B-E02", -22, 14, floor: 1)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotC, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal("B-E07", answer.Action?.SlotCode);
+        Assert.Contains("- Gần cổng vào nhất trong các ô trống ở tầng này", answer.Reply);
+    }
+
+    [Fact]
+    public void A_lot_without_known_entrance_keeps_the_zone_order()
+    {
+        // Arrange
+        var other = LotC with { Code = "bai-moi" };
+        IReadOnlyList<LotSlot> slots = [At("G-E07", -10, 14), At("G-A01", -30, -24)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(other, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal("G-A01", answer.Action?.SlotCode);
+        Assert.DoesNotContain("cổng vào", answer.Reply);
+    }
 }
 
 public class FloorQuestionTests
@@ -239,8 +323,27 @@ public class FloorQuestionTests
 
     [Theory]
     [InlineData("bãi nào còn nhiều chỗ nhất?")]                    // no floor question
-    [InlineData("tầng nào còn nhiều chỗ nhất?")]                   // no lot named
+    [InlineData("xe tôi đỗ ở tầng nào?")]                          // no lot named, not about free spots
     [InlineData("bãi xe ngoài trời B tầng nào còn chỗ?")]          // lot without per-floor counts
     public void Other_questions_are_left_to_the_model(string message) =>
         Assert.Null(FloorQuestion.Answer(message, [ThaoDien, NoFloors]));
+
+    [Fact]
+    public void A_free_spots_question_without_a_lot_asks_which_lot() =>
+        Assert.Equal("Bạn muốn xem tầng còn chỗ ở bãi nào? Hiện có: **Bãi xe Thảo Điền**, **Bãi xe ngoài trời B**. Bạn nhắn tên bãi giúp mình nhé.",
+            FloorQuestion.Answer("tầng nào còn nhiều chỗ nhất?", [ThaoDien, NoFloors]));
+
+    [Theory]
+    [InlineData("tầng nào còn nhiều chỗ nhất?", "Bãi xe Thảo Điền mở cửa 24/7.")]                    // the lot of the conversation
+    [InlineData("Bãi xe Thảo Điền", "Bạn muốn xem tầng còn chỗ ở bãi nào? Hiện có: ...")]         // answers our ask-back
+    public void The_lot_comes_from_the_previous_reply(string message, string previousReply)
+    {
+        // Act
+        var asked = FloorQuestion.IsAsked(message, previousReply);
+        var answer = FloorQuestion.Answer(message, [ThaoDien, NoFloors], previousReply);
+
+        // Assert
+        Assert.True(asked);
+        Assert.StartsWith("Ở Bãi xe Thảo Điền, **Tầng 1**", answer);
+    }
 }

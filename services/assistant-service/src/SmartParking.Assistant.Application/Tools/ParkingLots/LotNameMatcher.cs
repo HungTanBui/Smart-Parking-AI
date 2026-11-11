@@ -40,6 +40,10 @@ public static partial class LotNameMatcher
                && new[] { lot.Name, lot.Address, lot.Area }.Any(field => Tokens(field).ToHashSet() is var tokens && wanted.All(tokens.Contains));
     }
 
+    /// <summary>Asks the user to name the lot instead of guessing one; lists the lots from the Backend so the answer is a real lot.</summary>
+    public static string AskWhichLot(string topic, IEnumerable<ParkingLotInfo> lots) =>
+        $"Bạn muốn {topic} ở bãi nào? Hiện có: {string.Join(", ", lots.Select(l => $"**{l.Name}**"))}. Bạn nhắn tên bãi giúp mình nhé.";
+
     /// <summary>
     /// Lots the user's sentence names. A lot counts when the sentence holds ≥ 2 distinctive words of the name ("Tao Đàn" for
     /// "Công viên Tao Đàn"), or 1 special word: letters with digits / a "/" ("24/24", "20k/chiec"), or the whole name
