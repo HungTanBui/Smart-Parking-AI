@@ -178,12 +178,12 @@ public sealed class AssistantOrchestrator
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
 
-                // shortcut: rewrites every spot claim of the reply, right while the Backend has one lot; match per lot name once it has several
-                if (!replyIsSynthetic && working.Skip(turnStart).Any(m => m.ToolResult?.ToJsonString().Contains("\"spots_note\"") == true)
-                    && ReplyGuard.WithoutSpotClaims(reply) is var withoutClaims && withoutClaims != reply)
+                if (!replyIsSynthetic
+                    && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
+                    && grounded != reply)
                 {
-                    _logger.LogInformation("Reply claimed spots the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
-                    (reply, working[^1]) = (withoutClaims, LlmMessage.Assistant(withoutClaims));   // history keeps what the user saw
+                    _logger.LogInformation("Reply claimed spot counts the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
+                    (reply, working[^1]) = (grounded, LlmMessage.Assistant(grounded));   // history keeps what the user saw
                 }
 
                 if (!replyIsSynthetic
