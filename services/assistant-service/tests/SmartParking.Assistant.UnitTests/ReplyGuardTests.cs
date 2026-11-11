@@ -31,6 +31,92 @@ public class ReplyGuardTests
         Assert.Same(reply, ReplyGuard.WithoutSpotClaims(reply));
     }
 
+    // ── Several lots in one reply: each claim is checked against the lot it follows ──
+    private static readonly ReplyGuard.LotSpots NguyenHue = new("Bãi xe Nguyễn Huệ", 74, 401) { Counts = new HashSet<int> { 74, 401, 12, 101 } };
+    private static readonly ReplyGuard.LotSpots ThaoDien = new("Bãi xe Thảo Điền", 0, 50) { Counts = new HashSet<int> { 0, 50 } };
+    private static readonly ReplyGuard.LotSpots Landmark = new("Bãi đỗ Landmark 81", 230, 500) { Counts = new HashSet<int> { 230, 500 } };
+    private static readonly ReplyGuard.LotSpots NoCount = new("Bãi xe Lê Lợi", null, null);
+
+    [Fact]
+    public void A_reply_listing_lots_with_their_true_counts_is_kept()
+    {
+        // Arrange
+        const string reply = "1. **Bãi xe Nguyễn Huệ** – còn **74/401** chỗ\n2. **Bãi xe Thảo Điền** – đã hết chỗ\n3. **Bãi đỗ Landmark 81** – còn 230 chỗ trống";
+
+        // Act + Assert
+        Assert.Same(reply, ReplyGuard.WithGroundedSpots(reply, [NguyenHue, ThaoDien, Landmark]));
+    }
+
+    [Fact]
+    public void A_wrong_count_for_one_lot_is_corrected_without_touching_the_others()
+    {
+        // Arrange: the old shortcut assumed one lot and rewrote every claim
+        const string reply = "Bãi xe Nguyễn Huệ còn 74 chỗ, Bãi đỗ Landmark 81 còn 74 chỗ trống, Bãi xe Thảo Điền còn 5 chỗ.";
+
+        // Act
+        var result = ReplyGuard.WithGroundedSpots(reply, [NguyenHue, ThaoDien, Landmark]);
+
+        // Assert
+        Assert.Equal("Bãi xe Nguyễn Huệ còn 74 chỗ, Bãi đỗ Landmark 81 còn 230 chỗ trống, Bãi xe Thảo Điền hết chỗ.", result);
+    }
+
+    [Fact]
+    public void Only_the_lot_without_a_count_loses_its_claim()
+    {
+        // Act
+        var result = ReplyGuard.WithGroundedSpots("Bãi xe Lê Lợi còn 20 chỗ; Bãi xe Nguyễn Huệ còn **74/401** chỗ.", [NguyenHue, NoCount]);
+
+        // Assert
+        Assert.Equal("Bãi xe Lê Lợi chưa rõ số chỗ trống; Bãi xe Nguyễn Huệ còn **74/401** chỗ." + Note, result);
+    }
+
+    [Fact]
+    public void A_floor_count_of_the_lot_is_not_taken_for_a_wrong_lot_count() =>
+        Assert.Equal("Bãi xe Nguyễn Huệ còn 74 chỗ, Tầng G còn 12 chỗ.",
+            ReplyGuard.WithGroundedSpots("Bãi xe Nguyễn Huệ còn 90 chỗ, Tầng G còn 12 chỗ.", [NguyenHue]));
+
+    [Fact]
+    public void With_one_lot_a_claim_before_its_name_is_checked_too() =>
+        Assert.Equal("Còn 74 chỗ ở Bãi xe Nguyễn Huệ.", ReplyGuard.WithGroundedSpots("Còn 9 chỗ ở Bãi xe Nguyễn Huệ.", [NguyenHue]));
+
+    [Theory]
+    [InlineData("Bãi xe Nguyễn Huệ đã hết chỗ.", "Bãi xe Nguyễn Huệ còn 74 chỗ.")]   // no floor of it is full
+    [InlineData("Bãi xe Nguyễn Huệ còn 30000 chỗ.", "Bãi xe Nguyễn Huệ còn 74 chỗ.")]   // the price is not a spot count
+    public void A_claim_matching_no_spot_count_of_the_lot_is_corrected(string reply, string expected)
+    {
+        // Arrange: counts as read from a tool result that also has prices and ids
+        var spots = ReplyGuard.SpotsIn([System.Text.Json.Nodes.JsonNode.Parse("""
+            {"lot_id":100000,"name":"Bãi xe Nguyễn Huệ","available_spots":74,"total_capacity":401,"hourly_rate":"30000","first_block_price":30000,
+             "floors":[{"floor":"Tầng G","available_spots":12,"total_spots":101}],"monthly_plans":[{"remaining":0}]}
+            """)]);
+
+        // Act + Assert
+        Assert.Equal(expected, ReplyGuard.WithGroundedSpots(reply, spots));
+    }
+
+    [Fact]
+    public void A_count_that_is_not_a_whole_number_is_read_as_unknown_instead_of_failing() =>
+        Assert.Null(Assert.Single(ReplyGuard.SpotsIn([System.Text.Json.Nodes.JsonNode.Parse("""{"name":"Bãi A","available_spots":"nhiều"}""")])).Available);
+
+    [Fact]
+    public void Lots_and_counts_are_read_from_the_tool_results()
+    {
+        // Arrange
+        var result = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"status":"ok","data":{"lots":[
+              {"lot_id":100000,"name":"Bãi xe Nguyễn Huệ","available_spots":74,"total_capacity":401,
+               "floors":[{"floor":"Tầng G","available_spots":12,"total_spots":101}]},
+              {"lot_id":100001,"name":"Bãi xe Lê Lợi","spots_note":"Chưa lấy được số chỗ trống"}]}}
+            """);
+
+        // Act
+        var spots = ReplyGuard.SpotsIn([result, null]);
+
+        // Assert
+        Assert.Equal([("Bãi xe Nguyễn Huệ", (int?)74, (int?)401), ("Bãi xe Lê Lợi", null, null)], spots.Select(s => (s.Name, s.Available, s.Total)));
+        Assert.Contains(12, spots[0].Counts);
+    }
+
     [Fact]
     public void A_round_of_only_not_ready_features_is_answered_word_for_word()
     {

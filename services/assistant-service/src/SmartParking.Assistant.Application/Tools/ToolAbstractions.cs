@@ -113,6 +113,13 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
     public static AssistantAction SelectSlot(ParkingLotInfo lot, LotSlot slot) =>
         new("select_slot", $"Xem ô {slot.Code}", Url: null, lot.Id) { LotCode = lot.Code, SlotCode = slot.Code, FloorNumber = slot.FloorNumber };
 
+    /// <summary>
+    /// The frontend opens its own payment page for the reservation in <see cref="Detail"/>. Never a URL: where the user pays is
+    /// fixed by the frontend, so neither the model nor a tampered reply can send them to another page.
+    /// </summary>
+    public static AssistantAction OpenPayment(ReservationInfo reservation) =>
+        new("open_payment", "Thanh toán", Url: null, reservation.LotId) { Detail = reservation.Code ?? reservation.Id.ToString() };
+
     public string? Detail { get; init; }
     public string? LotCode { get; init; }
     public string? SlotCode { get; init; }

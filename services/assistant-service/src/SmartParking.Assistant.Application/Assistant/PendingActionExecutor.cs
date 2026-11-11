@@ -38,7 +38,10 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
                 : "");
 
         var lot = await backend.GetParkingLotAsync(r.LotId, ct);
-        return new PendingActionOutcome(true, message, null, lot is null ? [] : [AssistantAction.Navigate(lot)]);
+        var actions = new List<AssistantAction>();
+        if (lot is not null) actions.Add(AssistantAction.Navigate(lot));
+        if (!r.IsPaid) actions.Add(AssistantAction.OpenPayment(r));
+        return new PendingActionOutcome(true, message, null, actions);
     }
 
     private async Task<PendingActionOutcome> CancelReservationAsync(PendingAction action, CancellationToken ct)

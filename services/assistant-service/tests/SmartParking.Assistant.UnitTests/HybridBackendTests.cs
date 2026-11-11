@@ -218,7 +218,7 @@ public class HybridBackendTests
         await client.GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);   // within 15 s: served from cache
 
         // Assert
-        Assert.Equal(7, backend.Requests.Count);   // lots, 2 tariffs, 2 facility-info, 2 slot lists – once
+        Assert.Equal(8, backend.Requests.Count);   // lots, 2 tariffs, 1 dynamic pricing (only the lot that may raise), 2 facility-info, 2 slot lists – once
         var nguyenHue = Assert.Single(lots, l => l.Id == NguyenHueLot.Id);
         Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
         Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
@@ -347,7 +347,6 @@ public class HybridBackendTests
         Func<Task>[] calls =
         [
             () => client.GetPoliciesAsync(CancellationToken.None),
-            () => client.GetActiveSessionsAsync("u1", CancellationToken.None),
             () => client.GetAccountAsync("u1", CancellationToken.None),
         ];
 
@@ -875,5 +874,234 @@ public class HybridBackendTests
 
         // Assert
         Assert.Equal("RESERVATION_NOT_FOUND", result.ErrorCode);
+    }
+
+    // ── Sprint 4: fee-estimate, dynamic pricing, the car in a lot, money data ──
+    private static string FeeEstimate(long fee, long baseFee, long extraHours, long hourlyFee, int nights = 0, long overnightFee = 0, bool grace = false) => $$"""
+        {"success":true,"data":{"lotId":"{{NguyenHueGuid}}","totalMinutes":120,"feeVnd":{{fee}},"formattedDuration":"02h 00m",
+         "breakdown":{"graceApplied":{{(grace ? "true" : "false")}},"billedMinutes":120,"firstBlockFeeVnd":30000,"extraHours":{{extraHours}},
+           "hourlyFeeVnd":{{hourlyFee}},"extendedBlocks":0,"extendedFeeVnd":0,"baseFeeVnd":{{baseFee}},"overnightPeriods":{{nights}},
+           "overnightFeeVnd":{{overnightFee}}},
+         "pricing":{"hasTariff":true,"graceMinutes":15,"roundingMinutes":15,"firstBlockMinutes":90,"firstBlockPriceVnd":30000,
+           "hourlyPriceVnd":10000,"extendedBlockMinutes":720,"extendedBlockPriceVnd":75000,"overnightFeeVnd":50000,
+           "overnightStart":"22:00","overnightEnd":"06:00","maxDynamicMultiplier":1.5} } }
+        """;
+
+    private static string DynamicPricing(bool active, decimal multiplier = 1.0m, string reason = "None") =>
+        $$"""{"success":true,"data":{"active":{{(active ? "true" : "false")}},"multiplier":{{multiplier.ToString(System.Globalization.CultureInfo.InvariantCulture)}},"reason":"{{reason}}","peakStart":"17:00","peakEnd":"19:00","occupancyRate":92.5,"occupancyThresholdPercent":90,"peakWeekdaysOnly":false,"peakMultiplier":1.3,"occupancyMultiplier":1.5,"maxDynamicMultiplier":1.5} }""";
+
+    private static RoutedBackend FeeService(string? feeEstimate, string? dynamicPricing) => new(new()
+    {
+        ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+        [$"api/v1/parking-lots/{NguyenHueGuid}/dynamic-pricing"] = dynamicPricing is null ? (HttpStatusCode.InternalServerError, "") : (HttpStatusCode.OK, dynamicPricing),
+        ["api/v1/sessions/fee-estimate"] = feeEstimate is null ? (HttpStatusCode.ServiceUnavailable, "") : (HttpStatusCode.OK, feeEstimate)
+    });
+
+    [Fact]
+    public async Task The_fee_comes_from_the_session_service_with_utc_times()
+    {
+        // Arrange
+        var backend = FeeService(FeeEstimate(40_000, 40_000, 1, 10_000), DynamicPricing(active: false));
+        var start = new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(7));
+
+        // Act
+        var quote = await LotClient(backend).EstimateFeeAsync(NguyenHueLot.Id, start, 120, isGuest: true, CancellationToken.None);
+
+        // Assert
+        Assert.True(quote.Success);
+        Assert.Equal(40_000, quote.Value!.Amount);
+        var request = Assert.Single(backend.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("fee-estimate"));
+        Assert.Equal($"?lotId={NguyenHueGuid}&entryTime=2026-11-20T01%3A00%3A00Z&exitTime=2026-11-20T03%3A00%3A00Z", request.RequestUri!.Query);
+        Assert.Null(request.Headers.Authorization);   // public API
+        Assert.Contains("Giá tạm tính, chốt khi thanh toán theo giờ vào/ra thực tế; giờ đông khách giá có thể tăng tối đa 1,5 lần.", quote.Value.Breakdown);
+    }
+
+    [Fact]
+    public async Task A_stay_starting_now_at_a_raised_lot_is_quoted_with_the_multiplier_and_never_on_the_overnight_fee()
+    {
+        // Arrange: 2 hours crossing 22:00 = 40.000đ time fee + 50.000đ night; × 1,5 → 60.000đ + 50.000đ
+        var backend = FeeService(FeeEstimate(90_000, 40_000, 1, 10_000, nights: 1, overnightFee: 50_000), DynamicPricing(true, 1.5m, "HighOccupancy"));
+
+        // Act
+        var quote = await LotClient(backend).EstimateFeeAsync(NguyenHueLot.Id, DateTimeOffset.UtcNow, 120, isGuest: false, CancellationToken.None);
+        var lot = await LotClient(backend).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(110_000, quote.Value!.Amount);
+        Assert.Contains("Bãi đang tăng giá 1,5 lần (bãi gần đầy): tiền gửi theo giờ 40.000đ × 1,5 = 60.000đ", quote.Value.Breakdown);
+        Assert.Contains("Giá tạm tính, chốt khi thanh toán theo giờ vào/ra thực tế.", quote.Value.Breakdown);
+        Assert.Contains("hiện bãi đang tăng giá 1,5 lần (bãi gần đầy)", lot!.PriceNote);
+        Assert.Contains("giá tạm tính, chốt khi thanh toán", lot.PriceNote);
+    }
+
+    [Fact]
+    public async Task A_later_stay_gets_the_cap_not_todays_multiplier()
+    {
+        // Arrange
+        var backend = FeeService(FeeEstimate(40_000, 40_000, 1, 10_000), DynamicPricing(true, 1.5m, "PeakHour"));
+
+        // Act
+        var quote = await LotClient(backend).EstimateFeeAsync(NguyenHueLot.Id, DateTimeOffset.UtcNow.AddHours(5), 120, false, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(40_000, quote.Value!.Amount);
+        Assert.DoesNotContain(quote.Value.Breakdown, b => b.Contains("đang tăng"));
+        Assert.Contains(quote.Value.Breakdown, b => b.Contains("tăng tối đa 1,5 lần"));
+    }
+
+    [Fact]
+    public async Task A_fee_api_failure_falls_back_to_navis_own_estimate_and_says_so()
+    {
+        // Arrange: no dynamic pricing either – nothing is said about a multiplier that was not read
+        var backend = FeeService(feeEstimate: null, dynamicPricing: null);
+        var start = new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(7));
+
+        // Act
+        var quote = await LotClient(backend).EstimateFeeAsync(NguyenHueLot.Id, start, 120, false, CancellationToken.None);
+        var lot = await LotClient(backend).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(40_000, quote.Value!.Amount);
+        Assert.Contains(quote.Value.Breakdown, b => b.StartsWith("Hệ thống tính phí chưa phản hồi nên đây là ước tính của Navi"));
+        Assert.DoesNotContain("đang tăng", lot!.PriceNote);
+        Assert.Contains("tăng tối đa 1,5 lần", lot.PriceNote);
+    }
+
+    private const string ActiveSession = $$"""
+        {"success":true,"data":{"id":"77777777-0000-0000-0000-000000000001","sessionCode":"SES-1","parkingLotId":"{{NguyenHueGuid}}",
+         "slotId":"99999999-0000-0000-0000-000000000001","slotCode":"G-A01","status":"Active","entryLicensePlate":"51K12345",
+         "entryDate":"11-11-2026","entryTime":"08:00:00","entryFullImageUrl":"data:image/jpeg;base64,AAAA","entryConfidence":0.97,
+         "totalDuration":"","totalFeeVnd":0,"entryTimeUtc":"2026-11-11T01:00:00"} }
+        """;
+
+    private const string NguyenHueFloors = $$"""{"success":true,"data":[{"id":"88888888-0000-0000-0000-000000000001","floorNumber":0,"name":"Tầng G"}]}""";
+    private const string NguyenHueSlots = """
+        {"success":true,"data":[{"slotCode":"G-A01","floorId":"88888888-0000-0000-0000-000000000001","zoneName":"A","slotNumber":1,
+          "status":"Occupied","slotType":"Standard","isNearElevator":false}]}
+        """;
+
+    [Fact]
+    public async Task The_users_car_in_a_lot_is_found_by_the_plates_of_their_own_vehicles()
+    {
+        // Arrange: 51K-123.45 is in Nguyễn Huệ, 59X-000.00 is not in any lot
+        var backend = new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+            ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles),
+            ["api/v1/sessions/active-lookup?plate=51K-123.45"] = (HttpStatusCode.OK, ActiveSession),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/floors"] = (HttpStatusCode.OK, NguyenHueFloors),
+            [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, NguyenHueSlots),
+            ["api/v1/sessions/fee-estimate"] = (HttpStatusCode.OK, FeeEstimate(40_000, 40_000, 1, 10_000))
+        });
+
+        // Act
+        var sessions = await SignedInClient(backend).GetActiveSessionsAsync("u1", CancellationToken.None);
+
+        // Assert
+        var s = Assert.Single(sessions);
+        Assert.Equal(("51K12345", NguyenHueLot.Id, "Bãi xe Nguyễn Huệ", "Tầng G", "G-A01", 40_000m),
+            (s.PlateNumber, s.LotId, s.LotName, s.Floor, s.SlotCode, s.EstimatedFee));
+        Assert.Equal(new DateTimeOffset(2026, 11, 11, 8, 0, 0, TimeSpan.FromHours(7)), s.CheckInTime);
+        var lookups = backend.Requests.Where(r => r.RequestUri!.AbsolutePath.EndsWith("active-lookup")).ToList();
+        Assert.Equal(2, lookups.Count);   // one per vehicle of the user, never another plate
+        Assert.All(lookups, r => Assert.Equal("Bearer jwt-abc", r.Headers.Authorization!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_guest_has_no_car_in_a_lot() =>
+        Assert.Empty(await LotClient(ParkingService()).GetActiveSessionsAsync("u1", CancellationToken.None));
+
+    [Fact]
+    public async Task Wallet_payments_and_unread_notifications_are_read_with_the_users_token()
+    {
+        // Arrange
+        var backend = new RoutedBackend(new()
+        {
+            ["api/v1/wallet"] = (HttpStatusCode.OK, """{"success":true,"data":{"id":"w1","balance":125000.00,"currency":"VND","status":"Active"}}"""),
+            ["api/v1/payments/history?page=1&pageSize=5"] = (HttpStatusCode.OK, """
+                {"success":true,"data":{"items":[
+                  {"id":"p1","amount":40000,"status":"Completed","payDate":"2026-11-10T07:30:00","createdAt":"2026-11-10T07:29:00","orderInfo":"MST 0312345678"},
+                  {"id":"p2","amount":20000,"status":"Failed","payDate":null,"createdAt":"2026-11-09T02:00:00"}],
+                 "totalCount":2,"page":1,"pageSize":5,"totalPages":1}}
+                """),
+            ["api/v1/notifications/unread-count"] = (HttpStatusCode.OK, """{"success":true,"data":{"count":3}}""")
+        });
+        var client = SignedInClient(backend);
+
+        // Act
+        var balance = await client.GetWalletBalanceAsync("u1", CancellationToken.None);
+        var payments = await client.GetRecentPaymentsAsync("u1", 5, CancellationToken.None);
+        var unread = await client.GetUnreadNotificationCountAsync("u1", CancellationToken.None);
+
+        // Assert
+        Assert.Equal(125_000m, balance);
+        Assert.Equal([new PaymentRecord(new DateTimeOffset(2026, 11, 10, 14, 30, 0, TimeSpan.FromHours(7)), 40_000m, "thành công"),
+                      new PaymentRecord(new DateTimeOffset(2026, 11, 9, 9, 0, 0, TimeSpan.FromHours(7)), 20_000m, "thất bại")], payments);
+        Assert.Equal(3, unread);
+        Assert.All(backend.Requests, r => Assert.Equal("Bearer jwt-abc", r.Headers.Authorization!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_draft_at_a_raised_lot_shows_what_the_parking_service_charges_for_the_reservation()
+    {
+        // Arrange: lot raised ×1,5 now, but reservations are charged by ReservationFeeCalculator, without any multiplier
+        var backend = new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/dynamic-pricing"] = (HttpStatusCode.OK, DynamicPricing(true, 1.5m, "HighOccupancy")),
+            ["api/v1/sessions/fee-estimate"] = (HttpStatusCode.OK, FeeEstimate(40_000, 40_000, 1, 10_000)),
+            ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles),
+            ["api/v1/reservations/availability"] = (HttpStatusCode.OK, OneFreeSlot),
+            ["api/v1/reservations/pending"] = (HttpStatusCode.Created, ReservationJson("Pending"))
+        });
+        var client = SignedInClient(backend);
+        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.UtcNow.AddMinutes(5), 120);
+
+        // Act
+        var draft = await client.ValidateReservationAsync("u1", request, CancellationToken.None);
+        var created = await client.CreateReservationAsync("u1", request, CancellationToken.None);
+
+        // Assert: 30.000đ for 90 minutes + one started hour; the hold the Backend creates asks for the same amount
+        Assert.Equal(40_000m, draft.Value!.Fee.Amount);
+        Assert.Equal(created.Value!.EstimatedFee, draft.Value.Fee.Amount);
+        Assert.DoesNotContain(draft.Value.Fee.Breakdown, b => b.Contains("đang tăng"));
+        Assert.DoesNotContain(backend.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("fee-estimate"));
+    }
+
+    [Theory]
+    [InlineData(20, 30_000)]   // a reservation has no grace period: the first block is charged
+    [InlineData(150, 40_000)]
+    public async Task A_reservation_draft_follows_the_reservation_calculator(int minutes, int expected)
+    {
+        // Arrange: a 30-minute grace period and an hourly price of 0, which the reservation calculator reads as 10.000đ
+        var lot = (await LotClient(ParkingService()).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None))!;
+        var start = new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(7));
+
+        // Act
+        var fee = LotTariff.ReservationFee(lot, new BackendPricing(30, 15, 90, 30_000, 0, 720, 75_000, 50_000, "22:00", "06:00", 1_600_000, 1.5m), start, minutes);
+
+        // Assert
+        Assert.Equal(expected, fee.Amount);
+    }
+
+    [Theory]
+    [InlineData("51K-123.45", "ev")]    // the VinFast VF8 of NewApiVehicles is electric
+    [InlineData("59X-000.00", "car4")]
+    public async Task The_reservation_vehicle_type_follows_the_users_vehicle(string plate, string expected)
+    {
+        // Arrange
+        var backend = ReservationService();
+        var request = TwoHoursAtNguyenHue() with { PlateNumber = plate };
+
+        // Act
+        var result = await SignedInClient(backend).CreateReservationAsync("u1", request, CancellationToken.None);
+
+        // Assert
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Contains($"\"vehicleType\":\"{expected}\"", Assert.Single(backend.Bodies));
+        Assert.Equal("RES-20261104-000001", result.Value!.Code);
     }
 }

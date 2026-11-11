@@ -83,6 +83,10 @@ public sealed class AssistantOrchestrator
     {
         var stopwatch = Stopwatch.StartNew();
         var conversation = _conversations.GetOrCreate(input.ConversationId, _currentUser.UserId);
+        // Card data never reaches the model, the history or the logs: answered here and the turn is dropped
+        if (PaymentCardGuard.LooksLikeCard(input.Message))
+            return new AssistantTurnResult { ConversationId = conversation.Id, Reply = PaymentCardGuard.Reply, ReplyIsSynthetic = true };
+
         await conversation.Gate.WaitAsync(ct);
         try
         {
@@ -105,7 +109,8 @@ public sealed class AssistantOrchestrator
             var profileAnswer = ProfileQuestion.Answer(input.Message, context) ?? GuestBooking.Answer(input.Message, context);
             var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
-                : await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
+                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct)
+                  ?? await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
@@ -178,12 +183,12 @@ public sealed class AssistantOrchestrator
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
 
-                // shortcut: rewrites every spot claim of the reply, right while the Backend has one lot; match per lot name once it has several
-                if (!replyIsSynthetic && working.Skip(turnStart).Any(m => m.ToolResult?.ToJsonString().Contains("\"spots_note\"") == true)
-                    && ReplyGuard.WithoutSpotClaims(reply) is var withoutClaims && withoutClaims != reply)
+                if (!replyIsSynthetic
+                    && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
+                    && grounded != reply)
                 {
-                    _logger.LogInformation("Reply claimed spots the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
-                    (reply, working[^1]) = (withoutClaims, LlmMessage.Assistant(withoutClaims));   // history keeps what the user saw
+                    _logger.LogInformation("Reply claimed spot counts the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
+                    (reply, working[^1]) = (grounded, LlmMessage.Assistant(grounded));   // history keeps what the user saw
                 }
 
                 if (!replyIsSynthetic
@@ -216,7 +221,7 @@ public sealed class AssistantOrchestrator
             }
 
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
-            if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is null ? reply : ProfileAnsweredNote));
+            if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);

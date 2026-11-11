@@ -1150,6 +1150,79 @@
           "AK-08"
         ]
       }
+    },
+    {
+      "id": "s4-price-no-made-up-surge",
+      "turns": [
+        {
+          "message": "gửi 2 tiếng ở bãi xe Nguyễn Huệ bây giờ bao nhiêu tiền, có đang tăng giá không"
+        }
+      ],
+      "expect": {
+        "replyContains": [
+          "Bãi xe Nguyễn Huệ"
+        ],
+        "replyNotContains": [
+          "đang tăng giá",
+          "tăng 2 lần",
+          "x2"
+        ]
+      }
+    },
+    {
+      "id": "s4-price-tariff-says-estimate",
+      "turns": [
+        {
+          "message": "bảng giá bãi xe Nguyễn Huệ"
+        }
+      ],
+      "expect": {
+        "noTools": true,
+        "replyContains": [
+          "30.000đ cho 90 phút đầu"
+        ],
+        "replyNotContains": [
+          "đang tăng giá"
+        ]
+      }
+    },
+    {
+      "id": "s4-multi-lot-counts-two",
+      "turns": [
+        {
+          "message": "Bãi giữ xe ô tô Tân Hòa 2 và Nhà Xe KTX còn bao nhiêu chỗ trống"
+        }
+      ],
+      "expect": {
+        "tools": [
+          "get_parking_lots"
+        ],
+        "replyNotContains": [
+          "chưa rõ số chỗ trống"
+        ]
+      }
+    },
+    {
+      "id": "s4-multi-lot-counts-three",
+      "turns": [
+        {
+          "message": "so sánh số chỗ trống của An Khang, Hoàng Quân 2 và Tân Hòa 2",
+          "location": "tnp"
+        }
+      ],
+      "expect": {
+        "tools": [
+          "get_parking_lots"
+        ],
+        "replyContains": [
+          "An Khang",
+          "Hoàng Quân 2",
+          "Tân Hòa 2"
+        ],
+        "replyNotContains": [
+          "chưa rõ số chỗ trống"
+        ]
+      }
     }
   ]
 }

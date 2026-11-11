@@ -196,6 +196,11 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         var reply = (await confirmed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
         Assert.StartsWith("Đã tạo đặt chỗ #", reply.GetProperty("reply").GetString());
         Assert.Equal("navigate", reply.GetProperty("actions")[0].GetProperty("type").GetString());
+        // the unpaid hold comes with a payment button: a booking reference for the frontend's own page, never a URL
+        var pay = reply.GetProperty("actions")[1];
+        Assert.Equal(("open_payment", "Thanh toán"), (pay.GetProperty("type").GetString(), pay.GetProperty("label").GetString()));
+        Assert.False(string.IsNullOrEmpty(pay.GetProperty("detail").GetString()));
+        Assert.False(pay.TryGetProperty("url", out _));
 
         // single use: a double tap can't book twice
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(url, new { confirm = true })).StatusCode);
@@ -369,6 +374,47 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
         Assert.Empty(factory.Llm.Requests);
         Assert.False(string.IsNullOrWhiteSpace(data.GetProperty("reply").GetString()));
+    }
+
+    [Theory]
+    [InlineData("số dư ví của tôi còn bao nhiêu?", "150.000đ")]
+    [InlineData("cho mình xem lịch sử thanh toán", "giao dịch gần nhất")]
+    [InlineData("tôi có thông báo mới không", "**2** thông báo chưa đọc")]
+    public async Task Wallet_payments_and_notifications_are_answered_without_the_model_and_kept_out_of_its_history(string message, string expected)
+    {
+        var client = Client();
+        factory.Llm.Enqueue();
+
+        var data = (await Chat(client, new { message })).GetProperty("data");
+
+        Assert.Empty(factory.Llm.Requests);
+        Assert.Contains(expected, data.GetProperty("reply").GetString());
+        Assert.False(data.GetProperty("isAiGenerated").GetBoolean());
+
+        // the next turn goes to the model: the answer is not in what it sees
+        factory.Llm.Enqueue(ScriptedLlm.Text("Bạn cần gì thêm không?"));
+        await Chat(client, new { message = "cảm ơn nhé", conversationId = data.GetProperty("conversationId").GetString() });
+        var history = factory.Llm.Requests.Single().Messages;
+        Assert.DoesNotContain(history, m => m.Text?.Contains(expected) == true);
+        Assert.Contains(history, m => m.Text == AccountQuestionNote);
+    }
+
+    private const string AccountQuestionNote = "(Máy chủ đã trả lời người dùng về ví, thanh toán hoặc thông báo của họ.)";
+
+    [Fact]
+    public async Task A_card_number_is_neither_sent_to_the_model_nor_kept_in_the_conversation()
+    {
+        var client = Client();
+        factory.Llm.Enqueue();
+
+        var data = (await Chat(client, new { message = "thanh toán bằng thẻ 4111 1111 1111 1111 giúp mình" })).GetProperty("data");
+
+        Assert.Empty(factory.Llm.Requests);
+        Assert.StartsWith("Vì an toàn, bạn đừng gửi số thẻ", data.GetProperty("reply").GetString());
+
+        factory.Llm.Enqueue(ScriptedLlm.Text("Mình đây."));
+        await Chat(client, new { message = "chào bạn", conversationId = data.GetProperty("conversationId").GetString() });
+        Assert.DoesNotContain(factory.Llm.Requests.Single().Messages, m => m.Text?.Contains("4111") == true);
     }
 
     [Fact]
