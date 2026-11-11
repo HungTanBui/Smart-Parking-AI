@@ -26,11 +26,15 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Http;
 /// ToolRegistry turns it into NOT_AVAILABLE and the assistant says the feature is not ready. Add the API call here when the Backend has it.
 /// A Backend failure is thrown too: ToolRegistry turns it into BACKEND_ERROR and the assistant tells the user to try again.
 /// </summary>
-public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAccessToken token, ILogger<HybridParkingBackendClient> logger)
+public sealed class HybridParkingBackendClient(
+    IHttpClientFactory http, IUserAccessToken token, ILogger<HybridParkingBackendClient> logger, TimeProvider? clock = null)
     : IParkingBackendClient
 {
     private static readonly TimeSpan LotsMaxAge = TimeSpan.FromSeconds(15);     // spot counts change all the time
     private static readonly TimeSpan PricingMaxAge = TimeSpan.FromMinutes(5);   // a tariff change takes effect at a set time anyway
+    // Floors, charging slots and surge cost one call per lot each: refreshed with the 15 s lot list, a few chat turns went past the
+    // Gateway's 100 requests / minute per IP (live 11/11/2026: 393 calls for 4 turns, the user got "Thao tác quá nhanh")
+    private static readonly TimeSpan LotDetailsMaxAge = TimeSpan.FromMinutes(1);
     private const int MaxFeeEstimateMinutes = 72 * 60;
     private const int LotsPageSize = 50;   // the lot API rejects more (GetParkingLotsQueryValidator.MaxPageSize)
     public const string HttpClientName = "backend";
@@ -38,6 +42,8 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     private readonly LotIds _ids = new();
     private readonly SemaphoreSlim _lotsGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, BackendPricing? Pricing)> _pricing = new();
+    private readonly ConcurrentDictionary<(Guid Lot, string Kind), (DateTimeOffset At, object? Value)> _details = new();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private LotCache? _lots;
 
     private sealed record LotCache(
@@ -160,11 +166,11 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     /// <summary>Every active lot with its tariff, cached for a few seconds: one chat turn asks for lots several times.</summary>
     private async Task<LotCache> LotsAsync(CancellationToken ct)
     {
-        if (_lots is { } cached && DateTimeOffset.UtcNow - cached.At < LotsMaxAge) return cached;
+        if (_lots is { } cached && _clock.GetUtcNow() - cached.At < LotsMaxAge) return cached;
         await _lotsGate.WaitAsync(ct);
         try
         {
-            if (_lots is { } fresh && DateTimeOffset.UtcNow - fresh.At < LotsMaxAge) return fresh;
+            if (_lots is { } fresh && _clock.GetUtcNow() - fresh.At < LotsMaxAge) return fresh;
 
             var backendLots = new List<BackendLot>();
             for (var page = 1; ; page++)
@@ -184,7 +190,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
                 tariffs[i] is { MaxDynamicMultiplier: > 1 } ? DynamicPricingAsync(l, ct) : Task.FromResult<BackendDynamicPricing?>(null)));
             var floors = await floorsTask;
             var charging = await chargingTask;
-            var now = DateTimeOffset.UtcNow;
+            var now = _clock.GetUtcNow();
             var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now, charging[i], dynamic[i])).ToList();
             var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
                 .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
@@ -202,7 +208,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     /// <summary>The tariff in force; null when the lot has none (404). Other failures are thrown like any Backend failure.</summary>
     private async Task<BackendPricing?> PricingAsync(Guid lotId, CancellationToken ct)
     {
-        if (_pricing.TryGetValue(lotId, out var cached) && DateTimeOffset.UtcNow - cached.At < PricingMaxAge) return cached.Pricing;
+        if (_pricing.TryGetValue(lotId, out var cached) && _clock.GetUtcNow() - cached.At < PricingMaxAge) return cached.Pricing;
         using var response = await SendAsync($"api/v1/parking-lots/{lotId}/pricing", null, ct);
         BackendPricing? pricing = null;
         if (response.StatusCode != HttpStatusCode.NotFound)
@@ -210,16 +216,36 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
             response.EnsureSuccessStatusCode();
             pricing = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendPricing>>(Json, ct))?.Data;
         }
-        _pricing[lotId] = (DateTimeOffset.UtcNow, pricing);
+        _pricing[lotId] = (_clock.GetUtcNow(), pricing);
         return pricing;
+    }
+
+    /// <summary>A per-lot detail read less than <see cref="LotDetailsMaxAge"/> ago. Failures are never stored, so they are retried.</summary>
+    private bool CachedDetail<T>(Guid lot, string kind, out T value)
+    {
+        if (_details.TryGetValue((lot, kind), out var hit) && _clock.GetUtcNow() - hit.At < LotDetailsMaxAge)
+        {
+            value = (T)hit.Value!;
+            return true;
+        }
+        value = default!;
+        return false;
+    }
+
+    private T StoreDetail<T>(Guid lot, string kind, T value)
+    {
+        _details[(lot, kind)] = (_clock.GetUtcNow(), value);
+        return value;
     }
 
     /// <summary>The dynamic pricing in force now; null when unknown, so nothing is said about a multiplier that was not read.</summary>
     private async Task<BackendDynamicPricing?> DynamicPricingAsync(BackendLot lot, CancellationToken ct)
     {
+        if (CachedDetail<BackendDynamicPricing?>(lot.Id, "surge", out var cached)) return cached;
         try
         {
-            return (await GetAsync<ApiEnvelope<BackendDynamicPricing>>($"api/v1/parking-lots/{lot.Id}/dynamic-pricing", null, ct))?.Data;
+            return StoreDetail(lot.Id, "surge",
+                (await GetAsync<ApiEnvelope<BackendDynamicPricing>>($"api/v1/parking-lots/{lot.Id}/dynamic-pricing", null, ct))?.Data);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -235,10 +261,12 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     private async Task<IReadOnlyList<FloorAvailability>> FloorsAsync(BackendLot lot, CancellationToken ct)
     {
         if (lot.Slots is not { Total: > 0 }) return [];
+        if (CachedDetail<IReadOnlyList<FloorAvailability>>(lot.Id, "floors", out var cached)) return cached;
         try
         {
             var info = (await GetAsync<ApiEnvelope<BackendFacility>>($"api/v1/slots/facility-info?lotId={lot.Id}", null, ct))?.Data;
-            return info?.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList() ?? [];
+            return StoreDetail<IReadOnlyList<FloorAvailability>>(lot.Id, "floors",
+                info?.Floors?.Select(f => new FloorAvailability(f.Name, f.AvailableSlots, f.TotalSlots)).ToList() ?? []);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -254,11 +282,12 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     private async Task<(int Total, int Free)?> ChargingSlotsAsync(BackendLot lot, CancellationToken ct)
     {
         if (lot.Slots is not { Total: > 0 }) return null;
+        if (CachedDetail<(int, int)?>(lot.Id, "charging", out var cached)) return cached;
         try
         {
             var slots = (await GetAsync<ApiEnvelope<List<BackendSlot>>>($"api/v1/slots?lotId={lot.Id}", null, ct))?.Data ?? [];
             var charging = slots.Where(s => s.SlotType == BackendSlotType.EV).ToList();
-            return (charging.Count, charging.Count(s => s.Status == BackendSlotStatus.Available));
+            return StoreDetail<(int, int)?>(lot.Id, "charging", (charging.Count, charging.Count(s => s.Status == BackendSlotStatus.Available)));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
