@@ -65,7 +65,7 @@ public static partial class ReplyGuard
 
     /// <summary>
     /// A lot's live count as the tools returned it this turn; <see cref="Available"/> null = unknown (spots_note).
-    /// <see cref="Counts"/>: every number in the lot's data (floor counts...), which a claim may quote without being wrong.
+    /// <see cref="Counts"/>: the lot's and its floors' spot counts, which a claim may quote without being wrong.
     /// </summary>
     public sealed record LotSpots(string Name, int? Available, int? Total)
     {
@@ -84,8 +84,8 @@ public static partial class ReplyGuard
                     if (o["name"] is JsonValue name && name.TryGetValue<string>(out var n) && (o.ContainsKey("spots_note") || o.ContainsKey("available_spots")))
                     {
                         var counts = new HashSet<int>(found.GetValueOrDefault(n)?.Counts ?? new HashSet<int>());
-                        counts.UnionWith(Numbers(o));
-                        found[n] = new LotSpots(n, o["available_spots"]?.GetValue<int>(), o["total_capacity"]?.GetValue<int>()) { Counts = counts };
+                        counts.UnionWith(SpotCounts(o));
+                        found[n] = new LotSpots(n, Int(o["available_spots"]), Int(o["total_capacity"])) { Counts = counts };
                     }
                     foreach (var (_, child) in o) Walk(child);
                     break;
@@ -98,13 +98,16 @@ public static partial class ReplyGuard
         return found.Values.ToList();
     }
 
-    private static IEnumerable<int> Numbers(JsonNode? node) => node switch
+    private static int? Int(JsonNode? node) => node is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+
+    /// <summary>Spot counts only: prices, ids and distances of the lot must not make a made-up count look quoted.</summary>
+    private static IEnumerable<int> SpotCounts(JsonObject lot)
     {
-        JsonValue v when v.TryGetValue<int>(out var i) => [i],
-        JsonObject o => o.SelectMany(p => Numbers(p.Value)),
-        JsonArray a => a.SelectMany(Numbers),
-        _ => []
-    };
+        var floors = lot["floors"] as JsonArray ?? [];
+        return new[] { Int(lot["available_spots"]), Int(lot["total_capacity"]) }
+            .Concat(floors.OfType<JsonObject>().SelectMany(f => new[] { Int(f["available_spots"]), Int(f["total_spots"]) }))
+            .OfType<int>();
+    }
 
     /// <summary>
     /// Spot claims checked lot by lot: a claim belongs to the lot named last before it, so a reply listing several lots keeps each
@@ -132,6 +135,8 @@ public static partial class ReplyGuard
             if (lots.Count == 1) owners.Add((0, lots[0]));
             else return lots.All(l => l.Available is null) ? WithoutSpotClaims(reply) : reply;
         }
+        // shortcut: with several lots, text before the first lot name has no owner and is not checked; give it the lot the
+        // previous sentence was about if the model starts putting counts there
         if (lots.Count == 1) owners[0] = (0, owners[0].Lot);
 
         var unknownReplaced = false;

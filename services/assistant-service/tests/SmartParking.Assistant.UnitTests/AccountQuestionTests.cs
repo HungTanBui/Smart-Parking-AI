@@ -82,6 +82,21 @@ public class AccountQuestionTests
         public HttpClient CreateClient(string name) => new(new Failing()) { BaseAddress = new Uri("http://gateway.test/") };
     }
 
+    [Fact]
+    public async Task A_navi_user_without_a_backend_token_is_asked_to_sign_in()
+    {
+        // Arrange
+        var backend = new HybridParkingBackendClient(new Factory(), new NoToken(), NullLogger<HybridParkingBackendClient>.Instance);
+
+        // Act + Assert
+        Assert.Equal("Bạn cần đăng nhập để mình xem số dư ví của bạn nhé.", (await Ask("số dư ví", backend: backend))!.Reply);
+    }
+
+    private sealed class NoToken : IUserAccessToken
+    {
+        public string? Current => null;
+    }
+
     [Theory]
     [InlineData("số dư ví", "Mình chưa lấy được số dư ví của bạn, bạn thử lại sau ít phút nhé.")]
     [InlineData("lịch sử thanh toán", "Mình chưa lấy được lịch sử thanh toán của bạn, bạn thử lại sau ít phút nhé.")]
@@ -99,6 +114,9 @@ public class AccountQuestionTests
     [InlineData("vì tôi đến muộn nên muốn đổi giờ")]
     [InlineData("bãi Nguyễn Huệ giá bao nhiêu")]
     [InlineData("thông báo cho mình khi bãi còn chỗ")]
+    [InlineData("có thông báo nghỉ lễ không")]
+    [InlineData("phải thanh toán gì khi đặt chỗ")]
+    [InlineData("lấy biên lai VAT thế nào")]
     public async Task Other_questions_are_left_alone(string message) => Assert.Null(await Ask(message));
 
     [Theory]
@@ -114,6 +132,9 @@ public class AccountQuestionTests
     [InlineData("4111 1111 1111 1112")]   // fails the Luhn check
     [InlineData("đặt chỗ ngày 2026-11-12 lúc 08:00")]
     [InlineData("12345678901234567890123")]   // longer than any card
+    [InlineData("huỷ giúp mình đặt chỗ RES-20261104-000009")]   // a booking code that passes Luhn
+    [InlineData("gọi mình số 0901234567 hoặc +84901234567")]
+    [InlineData("xe 51A-123.45 đang ở đâu")]
     public void Plates_phones_dates_and_non_card_numbers_are_not_caught(string message) => Assert.False(PaymentCardGuard.LooksLikeCard(message));
 
     [Fact]

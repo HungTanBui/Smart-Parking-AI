@@ -67,7 +67,9 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
                 spot_warning = SpotWarning(s),
                 check_in_time = VietnamTime.Format(s.CheckInTime),
                 parked_minutes = (int)(context.Now - s.CheckInTime).TotalMinutes,
-                estimated_fee_so_far = Money.Format(s.EstimatedFee)
+                estimated_fee_so_far = Money.Format(s.EstimatedFee),
+                // The multiplier locked at entry is not returned by the Backend, so the fee so far is at the normal price
+                fee_note = "Phí tạm tính theo bảng giá thường, chưa gồm hệ số giá động nếu có."
             }).ToList(),
             note = matched.Count == 0 ? "Không có xe nào của người dùng đang trong bãi." : null
         }, actions);

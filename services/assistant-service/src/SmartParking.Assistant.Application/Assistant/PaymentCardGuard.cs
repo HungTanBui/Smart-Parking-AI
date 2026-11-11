@@ -19,9 +19,14 @@ public static partial class PaymentCardGuard
     [GeneratedRegex(@"\b(?:cvv|cvc|cvv2|cvc2)\b")]
     private static partial Regex CvvWord();
 
+    // Numbers that are not cards and pass Luhn one time in ten: booking codes (RES-20261104-000009), VN phones, plates (51A-123.45)
+    [GeneratedRegex(@"\b[A-Za-z]{2,5}-\d{6,8}-\d{3,8}\b|(?<!\d)(?:\+?84|0)\d{9}(?!\d)|\b\d{2}[A-Za-z]{1,2}\d?[- ]?\d{3}\.?\d{2}\b")]
+    private static partial Regex NotACard();
+
     public static bool LooksLikeCard(string message) =>
         CvvWord().IsMatch(TextSearch.Fold(message)) ||
-        DigitRun().Matches(message).Any(m => IsLuhnValid(new string(m.Value.Where(char.IsAsciiDigit).ToArray())));
+        DigitRun().Matches(NotACard().Replace(message, " | "))
+            .Any(m => IsLuhnValid(new string(m.Value.Where(char.IsAsciiDigit).ToArray())));
 
     internal static bool IsLuhnValid(string digits)
     {

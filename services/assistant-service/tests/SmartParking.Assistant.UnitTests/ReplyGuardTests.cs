@@ -79,6 +79,25 @@ public class ReplyGuardTests
     public void With_one_lot_a_claim_before_its_name_is_checked_too() =>
         Assert.Equal("Còn 74 chỗ ở Bãi xe Nguyễn Huệ.", ReplyGuard.WithGroundedSpots("Còn 9 chỗ ở Bãi xe Nguyễn Huệ.", [NguyenHue]));
 
+    [Theory]
+    [InlineData("Bãi xe Nguyễn Huệ đã hết chỗ.", "Bãi xe Nguyễn Huệ còn 74 chỗ.")]   // no floor of it is full
+    [InlineData("Bãi xe Nguyễn Huệ còn 30000 chỗ.", "Bãi xe Nguyễn Huệ còn 74 chỗ.")]   // the price is not a spot count
+    public void A_claim_matching_no_spot_count_of_the_lot_is_corrected(string reply, string expected)
+    {
+        // Arrange: counts as read from a tool result that also has prices and ids
+        var spots = ReplyGuard.SpotsIn([System.Text.Json.Nodes.JsonNode.Parse("""
+            {"lot_id":100000,"name":"Bãi xe Nguyễn Huệ","available_spots":74,"total_capacity":401,"hourly_rate":"30000","first_block_price":30000,
+             "floors":[{"floor":"Tầng G","available_spots":12,"total_spots":101}],"monthly_plans":[{"remaining":0}]}
+            """)]);
+
+        // Act + Assert
+        Assert.Equal(expected, ReplyGuard.WithGroundedSpots(reply, spots));
+    }
+
+    [Fact]
+    public void A_count_that_is_not_a_whole_number_is_read_as_unknown_instead_of_failing() =>
+        Assert.Null(Assert.Single(ReplyGuard.SpotsIn([System.Text.Json.Nodes.JsonNode.Parse("""{"name":"Bãi A","available_spots":"nhiều"}""")])).Available);
+
     [Fact]
     public void Lots_and_counts_are_read_from_the_tool_results()
     {

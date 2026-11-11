@@ -146,6 +146,30 @@ internal static class LotTariff
 {
     private const int HourlyTicketMaxMinutes = 24 * 60;
 
+    /// <summary>
+    /// What the Parking service charges for a reservation (ReservationFeeCalculator, not the Session one): no grace period, no
+    /// dynamic multiplier, a price of 0 means its default. The draft must show exactly what the user is asked to pay.
+    /// </summary>
+    public static FeeQuote ReservationFee(ParkingLotInfo lot, BackendPricing p, DateTimeOffset start, int durationMinutes)
+    {
+        var terms = p with
+        {
+            GraceMinutes = 0,
+            FirstBlockMinutes = p.FirstBlockMinutes > 0 ? p.FirstBlockMinutes : 90,
+            FirstBlockPrice = p.FirstBlockPrice > 0 ? p.FirstBlockPrice : 30_000,
+            HourlyPrice = p.HourlyPrice > 0 ? p.HourlyPrice : 10_000,
+            ExtendedBlockMinutes = p.ExtendedBlockMinutes > 0 ? p.ExtendedBlockMinutes : 720,
+            ExtendedBlockPrice = p.ExtendedBlockPrice > 0 ? p.ExtendedBlockPrice : 75_000,
+            OvernightFee = p.OvernightFee >= 0 ? p.OvernightFee : 50_000
+        };
+        var quote = Calculate(lot, terms, start, durationMinutes);
+        return quote with
+        {
+            Breakdown = [.. quote.Breakdown.Take(quote.Breakdown.Count - 1),
+                "Đây là số tiền đặt chỗ hệ thống sẽ thu, theo bảng giá hiện hành của bãi (đặt trước không áp hệ số giá động)."]
+        };
+    }
+
     public static FeeQuote Calculate(ParkingLotInfo lot, BackendPricing p, DateTimeOffset start, int durationMinutes)
     {
         var breakdown = new List<string>();

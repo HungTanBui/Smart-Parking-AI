@@ -17,13 +17,17 @@ public static partial class AccountQuestion
     [GeneratedRegex(@"\b(?:so du|tien trong vi|vi (?:dien tu )?(?:cua (?:toi|minh|tui|em) )?(?:con|co) bao nhieu|xem vi)\b")]
     private static partial Regex AskedWallet();
 
-    // "lich su thanh toan", "bien lai", "hoa don cua toi", "giao dich gan day", "da thanh toan nhung gi"
-    [GeneratedRegex(@"\b(?:lich su (?:thanh toan|giao dich)|bien lai|hoa don (?:cua (?:toi|minh|tui|em)|gan day)|giao dich (?:gan day|cua (?:toi|minh|tui|em))|(?:da )?thanh toan (?:nhung )?gi|thanh toan gan day)\b")]
+    // The user's own payments: "lich su thanh toan", "xem bien lai", "hoa don cua toi", "giao dich gan day", "da thanh toan nhung gi".
+    // Not "lấy biên lai VAT thế nào" or "phải thanh toán gì khi đặt": those are how-to questions for the model.
+    [GeneratedRegex(@"\b(?:lich su (?:thanh toan|giao dich)|(?:xem )?bien lai (?:cua (?:toi|minh|tui|em)|gan day)|xem bien lai|hoa don (?:cua (?:toi|minh|tui|em)|gan day)|giao dich (?:gan day|cua (?:toi|minh|tui|em))|da thanh toan (?:nhung )?gi|thanh toan gan day)\b")]
     private static partial Regex AskedPayments();
 
-    // "thong bao chua doc", "co thong bao moi khong", "bao nhieu thong bao"
-    [GeneratedRegex(@"\b(?:thong bao (?:chua doc|moi)|co thong bao|bao nhieu thong bao)\b")]
+    // "thong bao chua doc", "co thong bao moi khong", "bao nhieu thong bao", "thong bao cua toi"; not "có thông báo nghỉ lễ không"
+    [GeneratedRegex(@"\b(?:thong bao (?:chua doc|moi)|bao nhieu thong bao|thong bao cua (?:toi|minh|tui|em)|co thong bao (?:nao|gi) (?:khong|chua))\b")]
     private static partial Regex AskedNotifications();
+
+    [GeneratedRegex(@"\b(?:the nao|lam sao|cach nao|o dau)\b")]
+    private static partial Regex AsksHowTo();
 
     public static async Task<ServerAnswer?> AnswerAsync(string message, ToolContext context, IParkingBackendClient backend, ILogger logger,
         CancellationToken ct)
@@ -33,11 +37,11 @@ public static partial class AccountQuestion
             : AskedPayments().IsMatch(folded) ? Topic.Payments
             : AskedNotifications().IsMatch(folded) ? Topic.Notifications
             : null;
-        if (topic is not { } asked) return null;
+        if (topic is not { } asked || AsksHowTo().IsMatch(folded)) return null;
 
         var what = asked switch { Topic.Wallet => "số dư ví", Topic.Payments => "lịch sử thanh toán", _ => "thông báo" };
-        if (context.UserId is not { } userId)
-            return new ServerAnswer($"Bạn cần đăng nhập để mình xem {what} của bạn nhé.") { HistoryNote = HistoryNote };
+        var signIn = new ServerAnswer($"Bạn cần đăng nhập để mình xem {what} của bạn nhé.") { HistoryNote = HistoryNote };
+        if (context.UserId is not { } userId) return signIn;
 
         try
         {
@@ -50,6 +54,10 @@ public static partial class AccountQuestion
                     : "Bạn không có thông báo nào chưa đọc."
             };
             return new ServerAnswer(reply) { HistoryNote = HistoryNote };
+        }
+        catch (UnauthorizedAccessException)   // signed in to Navi without a Backend token (demo user)
+        {
+            return signIn;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {

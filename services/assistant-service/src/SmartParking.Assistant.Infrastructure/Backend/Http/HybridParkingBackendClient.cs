@@ -138,7 +138,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
 
         // shortcut: the multiplier is locked when the car enters, so only a stay starting now gets today's; a later stay gets the cap
         // wording. Upgrade when the Backend can tell the multiplier of a future time.
-        var now = DateTimeOffset.UtcNow;
+        var now = VietnamTime.Now;   // the service clock (follows VietnamTime.TravelTo in data generation)
         var surge = start >= now.AddMinutes(-5) && start <= now.AddMinutes(15) ? cache.Dynamic.GetValueOrDefault(lotId) : null;
         try
         {
@@ -360,8 +360,8 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         (await GetAsync<ApiEnvelope<BackendUnreadCount>>("api/v1/notifications/unread-count", RequireToken(), ct))?.Data?.Count
         ?? throw new InvalidOperationException("unread-count returned no data");
 
-    // A user id without a JWT (demo user) has no Backend account to read: a failure the reply turns into "try again", not a sign-out
-    private string RequireToken() => token.Current ?? throw new InvalidOperationException("No user token to read personal data with");
+    // A user id without a JWT (demo user) has no Backend account to read: the reply asks to sign in, it is not a session expiry
+    private string RequireToken() => token.Current ?? throw new UnauthorizedAccessException("No user token to read personal data with");
 
     private static string PaymentStatus(string? status) => status switch
     {
@@ -414,10 +414,10 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         if (free?.Data is not { Count: > 0 })
             return BackendResult<ReservationDraft>.Fail("LOT_FULL", $"{lot.Name} không còn ô trống trong khung giờ này.");
 
-        var fee = await EstimateFeeAsync(lot.Id, request.StartTime, request.DurationMinutes, isGuest: false, ct);
-        return fee.Success
-            ? BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee.Value!) { Vehicle = vehicle })
-            : BackendResult<ReservationDraft>.Fail(fee.ErrorCode!, fee.ErrorMessage!);
+        if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))
+            return BackendResult<ReservationDraft>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
+        var fee = LotTariff.ReservationFee(lot, tariff, request.StartTime, request.DurationMinutes);
+        return BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee) { Vehicle = vehicle });
     }
 
     public async Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)

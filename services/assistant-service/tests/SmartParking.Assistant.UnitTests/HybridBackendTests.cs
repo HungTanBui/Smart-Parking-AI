@@ -1043,6 +1043,50 @@ public class HybridBackendTests
         Assert.All(backend.Requests, r => Assert.Equal("Bearer jwt-abc", r.Headers.Authorization!.ToString()));
     }
 
+    [Fact]
+    public async Task A_draft_at_a_raised_lot_shows_what_the_parking_service_charges_for_the_reservation()
+    {
+        // Arrange: lot raised ×1,5 now, but reservations are charged by ReservationFeeCalculator, without any multiplier
+        var backend = new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/dynamic-pricing"] = (HttpStatusCode.OK, DynamicPricing(true, 1.5m, "HighOccupancy")),
+            ["api/v1/sessions/fee-estimate"] = (HttpStatusCode.OK, FeeEstimate(40_000, 40_000, 1, 10_000)),
+            ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles),
+            ["api/v1/reservations/availability"] = (HttpStatusCode.OK, OneFreeSlot),
+            ["api/v1/reservations/pending"] = (HttpStatusCode.Created, ReservationJson("Pending"))
+        });
+        var client = SignedInClient(backend);
+        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.UtcNow.AddMinutes(5), 120);
+
+        // Act
+        var draft = await client.ValidateReservationAsync("u1", request, CancellationToken.None);
+        var created = await client.CreateReservationAsync("u1", request, CancellationToken.None);
+
+        // Assert: 30.000đ for 90 minutes + one started hour; the hold the Backend creates asks for the same amount
+        Assert.Equal(40_000m, draft.Value!.Fee.Amount);
+        Assert.Equal(created.Value!.EstimatedFee, draft.Value.Fee.Amount);
+        Assert.DoesNotContain(draft.Value.Fee.Breakdown, b => b.Contains("đang tăng"));
+        Assert.DoesNotContain(backend.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("fee-estimate"));
+    }
+
+    [Theory]
+    [InlineData(20, 30_000)]   // a reservation has no grace period: the first block is charged
+    [InlineData(150, 40_000)]
+    public async Task A_reservation_draft_follows_the_reservation_calculator(int minutes, int expected)
+    {
+        // Arrange: a 30-minute grace period and an hourly price of 0, which the reservation calculator reads as 10.000đ
+        var lot = (await LotClient(ParkingService()).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None))!;
+        var start = new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(7));
+
+        // Act
+        var fee = LotTariff.ReservationFee(lot, new BackendPricing(30, 15, 90, 30_000, 0, 720, 75_000, 50_000, "22:00", "06:00", 1_600_000, 1.5m), start, minutes);
+
+        // Assert
+        Assert.Equal(expected, fee.Amount);
+    }
+
     [Theory]
     [InlineData("51K-123.45", "ev")]    // the VinFast VF8 of NewApiVehicles is electric
     [InlineData("59X-000.00", "car4")]
