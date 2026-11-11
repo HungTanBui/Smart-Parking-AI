@@ -109,15 +109,26 @@ public sealed record ReservationInfo(
     DateTimeOffset? HoldExpiresAt,
     string Status,
     bool IsPaid,
-    decimal EstimatedFee);
+    decimal EstimatedFee)
+{
+    /// <summary>The Backend's booking code (e.g. RES-20261104-000001), the one the user sees on the booking page; null when unknown.</summary>
+    public string? Code { get; init; }
+}
 
 public sealed record ReservationRequest(int LotId, string PlateNumber, DateTimeOffset StartTime, int DurationMinutes);
 
-public sealed record ReservationDraft(ParkingLotInfo Lot, string PlateNumber, DateTimeOffset StartTime, DateTimeOffset EndTime, FeeQuote Fee);
+public sealed record ReservationDraft(ParkingLotInfo Lot, string PlateNumber, DateTimeOffset StartTime, DateTimeOffset EndTime, FeeQuote Fee)
+{
+    /// <summary>The user's vehicle with that plate, when the Backend returned it (its type picks the reservation's vehicle type).</summary>
+    public VehicleInfo? Vehicle { get; init; }
+}
 
 public sealed record FeeQuote(int LotId, string LotName, int DurationMinutes, decimal Amount, IReadOnlyList<string> Breakdown);
 
 public sealed record CancellationQuote(ReservationInfo Reservation, int RefundPercent, decimal RefundAmount, string Note);
+
+/// <summary>One payment of the user (Payment service history); Status is already the Vietnamese word shown to the user.</summary>
+public sealed record PaymentRecord(DateTimeOffset At, decimal Amount, string Status);
 
 public sealed record PolicyInfo(string Topic, string Title, string Content);
 

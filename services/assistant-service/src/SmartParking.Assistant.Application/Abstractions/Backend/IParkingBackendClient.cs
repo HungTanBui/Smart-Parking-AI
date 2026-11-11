@@ -29,6 +29,10 @@ public interface IParkingBackendClient
     Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct);
     /// <summary>[B3/B4/B7] Monthly passes, outstanding debt, receipts – the real Backend joins Booking + Payment.</summary>
     Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct);
+    /// <summary>Read-only money data, answered from fixed templates and never given to the model.</summary>
+    Task<decimal> GetWalletBalanceAsync(string userId, CancellationToken ct);
+    Task<IReadOnlyList<PaymentRecord>> GetRecentPaymentsAsync(string userId, int count, CancellationToken ct);
+    Task<int> GetUnreadNotificationCountAsync(string userId, CancellationToken ct);
 
     // ── Reserve / cancel: Validate/Preview change nothing; Create/Cancel only after the user confirms ──
     Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct);

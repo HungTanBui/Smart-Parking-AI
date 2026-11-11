@@ -214,6 +214,15 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         }
     }
 
+    // Simulated money data for the Demo page: the account's receipts are its payments, a fixed balance and unread count
+    public Task<decimal> GetWalletBalanceAsync(string userId, CancellationToken ct) => Task.FromResult(150_000m);
+
+    public async Task<IReadOnlyList<PaymentRecord>> GetRecentPaymentsAsync(string userId, int count, CancellationToken ct) =>
+        (await GetAccountAsync(userId, ct)).Receipts.OrderByDescending(r => r.PaidAt).Take(count)
+            .Select(r => new PaymentRecord(r.PaidAt, r.Amount, "thành công")).ToList();
+
+    public Task<int> GetUnreadNotificationCountAsync(string userId, CancellationToken ct) => Task.FromResult(2);
+
     public Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {
         lock (_sync)

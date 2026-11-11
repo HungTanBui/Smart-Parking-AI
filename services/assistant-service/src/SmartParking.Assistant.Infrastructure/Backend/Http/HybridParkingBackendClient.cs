@@ -19,7 +19,10 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Http;
 /// and the lots (Parking service: GET /api/v1/parking-lots with their spot counts, GET …/{id}/pricing for the tariff, the floors
 /// from GET /api/v1/slots/facility-info?lotId=), and reservations (GET /api/v1/reservations/active|availability|{id},
 /// POST …/pending, PATCH …/{id}/cancel).
-/// No Backend API yet (general policies, sessions, account) → BackendFeatureUnavailableException:
+/// Fees come from the Session service (GET /api/v1/sessions/fee-estimate) with the lot's dynamic pricing (GET …/{id}/dynamic-pricing),
+/// the car in a lot from GET /api/v1/sessions/active-lookup, and the user's wallet, payments and unread notifications from the
+/// Payment and Notification services.
+/// No Backend API yet (general policies, account summary) → BackendFeatureUnavailableException:
 /// ToolRegistry turns it into NOT_AVAILABLE and the assistant says the feature is not ready. Add the API call here when the Backend has it.
 /// A Backend failure is thrown too: ToolRegistry turns it into BACKEND_ERROR and the assistant tells the user to try again.
 /// </summary>
@@ -35,7 +38,10 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     private readonly LotIds _ids = new();
     private readonly SemaphoreSlim _lotsGate = new(1, 1);
     private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, BackendPricing? Pricing)> _pricing = new();
-    private (DateTimeOffset At, IReadOnlyList<ParkingLotInfo> Lots, Dictionary<int, BackendPricing> Pricing)? _lots;
+    private LotCache? _lots;
+
+    private sealed record LotCache(
+        DateTimeOffset At, IReadOnlyList<ParkingLotInfo> Lots, Dictionary<int, BackendPricing> Pricing, Dictionary<int, BackendDynamicPricing> Dynamic);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct)
@@ -116,26 +122,49 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
     public async Task<ParkingLotInfo?> GetParkingLotAsync(int lotId, CancellationToken ct) =>
         (await LotsAsync(ct)).Lots.FirstOrDefault(l => l.Id == lotId);
 
+    /// <summary>
+    /// The Session service's quote, plus the lot's dynamic multiplier when the stay starts now. If that API fails, Navi's own
+    /// calculation from the tariff, which says it is only an estimate.
+    /// </summary>
     public async Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
     {
-        var (lots, pricing) = await LotsAsync(ct);
-        if (lots.FirstOrDefault(l => l.Id == lotId) is not { } lot)
+        var cache = await LotsAsync(ct);
+        if (cache.Lots.FirstOrDefault(l => l.Id == lotId) is not { } lot || _ids.GuidOf(lotId) is not { } guid)
             return BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
         if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
             return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ.");
-        return pricing.TryGetValue(lotId, out var tariff)
-            ? BackendResult<FeeQuote>.Ok(LotTariff.Calculate(lot, tariff, start, durationMinutes))
-            : BackendResult<FeeQuote>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
+        if (!cache.Pricing.TryGetValue(lotId, out var tariff))   // the API would quote its default tariff, which the lot never set
+            return BackendResult<FeeQuote>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
+
+        // shortcut: the multiplier is locked when the car enters, so only a stay starting now gets today's; a later stay gets the cap
+        // wording. Upgrade when the Backend can tell the multiplier of a future time.
+        var now = DateTimeOffset.UtcNow;
+        var surge = start >= now.AddMinutes(-5) && start <= now.AddMinutes(15) ? cache.Dynamic.GetValueOrDefault(lotId) : null;
+        try
+        {
+            var estimate = (await GetAsync<ApiEnvelope<BackendFeeEstimate>>(
+                $"api/v1/sessions/fee-estimate?lotId={guid}&entryTime={Utc(start)}&exitTime={Utc(start.AddMinutes(durationMinutes))}", null, ct))?.Data
+                ?? throw new InvalidOperationException("fee-estimate returned no data");
+            return BackendResult<FeeQuote>.Ok(LotTariff.FromEstimate(lot, estimate, durationMinutes, surge));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Fee estimate of {Lot} failed; quoting Navi's own estimate from the tariff", lot.Code);
+            var quote = LotTariff.Calculate(lot, tariff, start, durationMinutes);
+            return BackendResult<FeeQuote>.Ok(surge is { Raises: true } s
+                ? quote with { Breakdown = [.. quote.Breakdown, $"Bãi đang tăng giá {BackendLotMapper.Factor(s.Multiplier)} lần ({s.ReasonText}), số trên chưa nhân hệ số này."] }
+                : quote);
+        }
     }
 
     /// <summary>Every active lot with its tariff, cached for a few seconds: one chat turn asks for lots several times.</summary>
-    private async Task<(IReadOnlyList<ParkingLotInfo> Lots, Dictionary<int, BackendPricing> Pricing)> LotsAsync(CancellationToken ct)
+    private async Task<LotCache> LotsAsync(CancellationToken ct)
     {
-        if (_lots is { } cached && DateTimeOffset.UtcNow - cached.At < LotsMaxAge) return (cached.Lots, cached.Pricing);
+        if (_lots is { } cached && DateTimeOffset.UtcNow - cached.At < LotsMaxAge) return cached;
         await _lotsGate.WaitAsync(ct);
         try
         {
-            if (_lots is { } fresh && DateTimeOffset.UtcNow - fresh.At < LotsMaxAge) return (fresh.Lots, fresh.Pricing);
+            if (_lots is { } fresh && DateTimeOffset.UtcNow - fresh.At < LotsMaxAge) return fresh;
 
             var backendLots = new List<BackendLot>();
             for (var page = 1; ; page++)
@@ -150,15 +179,19 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
             var floorsTask = Task.WhenAll(backendLots.Select(l => FloorsAsync(l, ct)));
             var chargingTask = Task.WhenAll(backendLots.Select(l => ChargingSlotsAsync(l, ct)));
             var tariffs = await tariffsTask;
+            // Only a lot whose tariff allows a multiplier can be raised: the others need no call
+            var dynamic = await Task.WhenAll(backendLots.Select((l, i) =>
+                tariffs[i] is { MaxDynamicMultiplier: > 1 } ? DynamicPricingAsync(l, ct) : Task.FromResult<BackendDynamicPricing?>(null)));
             var floors = await floorsTask;
             var charging = await chargingTask;
             var now = DateTimeOffset.UtcNow;
-            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now, charging[i])).ToList();
+            var lots = backendLots.Select((l, i) => BackendLotMapper.ToLotInfo(l, _ids.For(l), tariffs[i], floors[i], now, charging[i], dynamic[i])).ToList();
             var pricing = lots.Select((l, i) => (l.Id, Tariff: tariffs[i]))
                 .Where(x => x.Tariff is not null).ToDictionary(x => x.Id, x => x.Tariff!);
+            var surges = lots.Select((l, i) => (l.Id, Dynamic: dynamic[i]))
+                .Where(x => x.Dynamic is not null).ToDictionary(x => x.Id, x => x.Dynamic!);
 
-            _lots = (now, lots, pricing);
-            return (lots, pricing);
+            return (_lots = new LotCache(now, lots, pricing, surges));
         }
         finally
         {
@@ -179,6 +212,20 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         }
         _pricing[lotId] = (DateTimeOffset.UtcNow, pricing);
         return pricing;
+    }
+
+    /// <summary>The dynamic pricing in force now; null when unknown, so nothing is said about a multiplier that was not read.</summary>
+    private async Task<BackendDynamicPricing?> DynamicPricingAsync(BackendLot lot, CancellationToken ct)
+    {
+        try
+        {
+            return (await GetAsync<ApiEnvelope<BackendDynamicPricing>>($"api/v1/parking-lots/{lot.Id}/dynamic-pricing", null, ct))?.Data;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not fetch the dynamic pricing of {Lot}; quoting the cap only", lot.Code);
+            return null;
+        }
     }
 
     /// <summary>
@@ -252,8 +299,83 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
 
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");
-    public Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("tìm xe đang gửi");
     public Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct) => throw new BackendFeatureUnavailableException("tài khoản, vé tháng và hoá đơn");
+
+    // ── The car in a lot: the Session service's lookup by plate, for each of the user's own vehicles ──
+    public async Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct)
+    {
+        if (token.Current is not { } bearer) return [];
+        var sessions = new List<ParkingSessionInfo>();
+        foreach (var vehicle in await GetUserVehiclesAsync(userId, ct))
+        {
+            using var response = await SendAsync($"api/v1/sessions/active-lookup?plate={Uri.EscapeDataString(vehicle.PlateNumber)}", bearer, ct);
+            if (response.StatusCode == HttpStatusCode.NotFound) continue;   // that car is not in a lot
+            response.EnsureSuccessStatusCode();
+            if ((await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendSession>>(Json, ct))?.Data is { } s)
+                sessions.Add(await ToSessionInfoAsync(s, sessions.Count + 1, ct));
+        }
+        return sessions;
+    }
+
+    private async Task<ParkingSessionInfo> ToSessionInfoAsync(BackendSession s, int id, CancellationToken ct)
+    {
+        await LotsAsync(ct);   // fills the lot id map
+        var lotId = _ids.IdOf(s.ParkingLotId) ?? 0;
+        var lot = await GetParkingLotAsync(lotId, ct);
+        var checkIn = s.EntryTimeUtc is { } utc ? Vn(utc) : VietnamTime.Now;
+        var floor = "";
+        try
+        {
+            floor = (await GetLotSlotsAsync(lotId, ct)).FirstOrDefault(slot => slot.Code == s.SlotCode)?.FloorName ?? "";
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            logger.LogWarning(ex, "Could not fetch the slots of lot {LotId}; the car's floor is left out", lotId);
+        }
+
+        var fee = s.TotalFeeVnd;
+        if (fee <= 0)
+        {
+            var minutes = Math.Max(1, (int)Math.Ceiling((DateTimeOffset.UtcNow - checkIn).TotalMinutes));
+            var quote = await EstimateFeeAsync(lotId, checkIn, minutes, isGuest: false, ct);
+            fee = quote.Success ? (long)quote.Value!.Amount : 0;
+        }
+        return new ParkingSessionInfo(id, s.EntryLicensePlate, lotId, lot?.Name ?? "Bãi đỗ", floor, s.SlotCode, checkIn, fee);
+    }
+
+    private sealed record BackendSession(Guid ParkingLotId, string SlotCode, string EntryLicensePlate, long TotalFeeVnd, DateTime? EntryTimeUtc);
+
+    // ── Money and notifications of the signed-in user (read only) ──
+    public async Task<decimal> GetWalletBalanceAsync(string userId, CancellationToken ct) =>
+        (await GetAsync<ApiEnvelope<BackendWallet>>("api/v1/wallet", RequireToken(), ct))?.Data?.Balance
+        ?? throw new InvalidOperationException("wallet returned no data");
+
+    public async Task<IReadOnlyList<PaymentRecord>> GetRecentPaymentsAsync(string userId, int count, CancellationToken ct) =>
+        ((await GetAsync<ApiEnvelope<BackendPage<BackendPayment>>>($"api/v1/payments/history?page=1&pageSize={count}", RequireToken(), ct))?.Data?.Items ?? [])
+        .Take(count)
+        .Select(p => new PaymentRecord(Vn(p.PayDate ?? p.CreatedAt), p.Amount, PaymentStatus(p.Status)))
+        .ToList();
+
+    public async Task<int> GetUnreadNotificationCountAsync(string userId, CancellationToken ct) =>
+        (await GetAsync<ApiEnvelope<BackendUnreadCount>>("api/v1/notifications/unread-count", RequireToken(), ct))?.Data?.Count
+        ?? throw new InvalidOperationException("unread-count returned no data");
+
+    // A user id without a JWT (demo user) has no Backend account to read: a failure the reply turns into "try again", not a sign-out
+    private string RequireToken() => token.Current ?? throw new InvalidOperationException("No user token to read personal data with");
+
+    private static string PaymentStatus(string? status) => status switch
+    {
+        "Completed" or "Success" => "thành công",
+        "Pending" or "Processing" => "đang xử lý",
+        "Failed" => "thất bại",
+        "Cancelled" or "Canceled" => "đã huỷ",
+        "Expired" => "hết hạn",
+        _ => "không rõ"
+    };
+
+    private sealed record BackendWallet(decimal Balance);
+    private sealed record BackendPayment(decimal Amount, string? Status, DateTime? PayDate, DateTime CreatedAt);
+    private sealed record BackendUnreadCount(int Count);
     // ── Reservations: the Parking service's reservation API (US-4.1 pending hold, task 23 slot availability) ──
     private const int MinBookingMinutes = 30, MaxBookingMinutes = 24 * 60;   // SRS 3.4.2
     private readonly ConcurrentDictionary<Guid, int> _reservationIds = new();
@@ -278,7 +400,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         if (token.Current is not { } bearer)
             return BackendResult<ReservationDraft>.Fail("LOGIN_REQUIRED", "Bạn cần đăng nhập để đặt chỗ.");
 
-        var (lots, _) = await LotsAsync(ct);
+        var lots = (await LotsAsync(ct)).Lots;
         if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } lotGuid)
             return BackendResult<ReservationDraft>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
 
@@ -294,7 +416,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
 
         var fee = await EstimateFeeAsync(lot.Id, request.StartTime, request.DurationMinutes, isGuest: false, ct);
         return fee.Success
-            ? BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee.Value!))
+            ? BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee.Value!) { Vehicle = vehicle })
             : BackendResult<ReservationDraft>.Fail(fee.ErrorCode!, fee.ErrorMessage!);
     }
 
@@ -310,7 +432,8 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
             ParkingLotId = _ids.GuidOf(d.Lot.Id),
             SlotId = (Guid?)null,   // the Backend picks the first free slot
             d.PlateNumber,
-            VehicleType = "car4",
+            // The Backend's reservation types are car4 (default) and ev; the Vehicle service registers cars only
+            VehicleType = d.Vehicle is { IsElectric: true } ? "ev" : "car4",
             StartTime = d.StartTime.UtcDateTime,
             EndTime = d.EndTime.UtcDateTime
         };
@@ -381,7 +504,7 @@ public sealed class HybridParkingBackendClient(IHttpClientFactory http, IUserAcc
         };
         var isPaid = status is ReservationStatus.Confirmed or ReservationStatus.Completed;
         return new ReservationInfo(id, r.PlateNumber, lotId, lotName, r.SlotCode, Vn(r.StartTime), Vn(r.EndTime),
-            status == ReservationStatus.PendingPayment ? Vn(r.HoldExpiresAt) : null, status, isPaid, r.TotalAmount);
+            status == ReservationStatus.PendingPayment ? Vn(r.HoldExpiresAt) : null, status, isPaid, r.TotalAmount) { Code = r.ReservationCode };
     }
 
     // The Parking service stores and returns UTC without an offset
