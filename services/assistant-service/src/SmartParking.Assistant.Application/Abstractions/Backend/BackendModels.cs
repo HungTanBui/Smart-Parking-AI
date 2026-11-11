@@ -68,8 +68,9 @@ public sealed record ReceiptInfo(string LotName, decimal Amount, string PaymentM
 
 public sealed record FloorAvailability(string Floor, int AvailableSpots, int TotalSpots);
 
-/// <summary>One slot of a lot as the Parking service reports it; <see cref="IsFree"/> = status Available.</summary>
-public sealed record LotSlot(string Code, int FloorNumber, string FloorName, string ZoneName, int Number, LotSlotType Type, bool IsFree, bool IsNearElevator);
+/// <summary>One slot of a lot as the Parking service reports it; <see cref="IsFree"/> = status Available. X/Z: position on the lot map (map units).</summary>
+public sealed record LotSlot(string Code, int FloorNumber, string FloorName, string ZoneName, int Number, LotSlotType Type, bool IsFree, bool IsNearElevator,
+    float X = 0, float Z = 0);
 
 /// <summary>Same order as the Backend's SlotType (Standard, VIP, Handicap, EV, SubscriptionOnly).</summary>
 public enum LotSlotType { Standard, Vip, Accessible, EvCharging, MonthlyPass }

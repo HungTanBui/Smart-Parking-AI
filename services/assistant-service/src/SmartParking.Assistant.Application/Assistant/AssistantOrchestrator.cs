@@ -251,7 +251,7 @@ public sealed class AssistantOrchestrator
         try
         {
             if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
-            if (FloorQuestion.IsAsked(message) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } floors)
+            if (FloorQuestion.IsAsked(message, previousReply) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct), previousReply) is { } floors)
                 return new ServerAnswer(floors);
             if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
             if (LotComparison.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } comparison) return new ServerAnswer(comparison);
