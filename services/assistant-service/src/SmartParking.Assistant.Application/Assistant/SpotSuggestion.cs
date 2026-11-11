@@ -4,7 +4,11 @@ using SmartParking.Assistant.Application.Tools.ParkingLots;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>A reply the server builds from Backend data instead of the model, with the button it comes with.</summary>
-public sealed record ServerAnswer(string Reply, AssistantAction? Action = null);
+public sealed record ServerAnswer(string Reply, AssistantAction? Action = null)
+{
+    /// <summary>Kept in the history instead of the reply, when the reply holds personal data the model must not see on later turns.</summary>
+    public string? HistoryNote { get; init; }
+}
 
 /// <summary>
 /// "Gợi ý chỗ đỗ tối ưu ở bãi X" (also the "Chỗ tối ưu (AI)" button of the lot page): the best free slot of that lot, picked by the
