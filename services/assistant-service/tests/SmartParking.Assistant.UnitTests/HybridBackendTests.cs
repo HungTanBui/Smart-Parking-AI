@@ -206,6 +206,62 @@ public class HybridBackendTests
     private static HybridParkingBackendClient LotClient(RoutedBackend backend) =>
         new(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance);
 
+    private sealed class FakeClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 11, 11, 9, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task Per_lot_details_are_kept_a_minute_while_the_lot_list_refreshes()
+    {
+        // Arrange: live 11/11/2026 the 15 s refresh of every lot's details went past the Gateway's 100 requests / minute
+        var backend = new RoutedBackend(new()
+        {
+            ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
+            [$"api/v1/parking-lots/{NguyenHueGuid}/dynamic-pricing"] = (HttpStatusCode.OK, """{"data":null}"""),
+            [$"api/v1/slots/facility-info?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, FacilityInfo),
+            [$"api/v1/slots/facility-info?lotId={OtherGuid}"] = (HttpStatusCode.OK, ThaoDienFacilityInfo),
+            [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, """{"data":[]}"""),
+            [$"api/v1/slots?lotId={OtherGuid}"] = (HttpStatusCode.OK, """{"data":[]}""")
+        });
+        var clock = new FakeClock();
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance, clock);
+        await client.GetParkingLotsAsync(CancellationToken.None);
+        var first = backend.Requests.Count;
+
+        // Act
+        clock.Now += TimeSpan.FromSeconds(20);
+        await client.GetParkingLotsAsync(CancellationToken.None);
+        var afterListRefresh = backend.Requests.Count - first;
+        clock.Now += TimeSpan.FromSeconds(45);
+        await client.GetParkingLotsAsync(CancellationToken.None);
+        var afterDetailsExpire = backend.Requests.Count - first - afterListRefresh;
+
+        // Assert
+        Assert.Equal(8, first);
+        Assert.Equal(1, afterListRefresh);      // the lot list only
+        Assert.Equal(6, afterDetailsExpire);    // lots, dynamic pricing, 2 facility-info, 2 slot lists; tariffs stay 5 minutes
+    }
+
+    [Fact]
+    public async Task A_failed_lot_detail_is_retried_at_the_next_refresh()
+    {
+        // Arrange
+        var backend = ParkingService(HttpStatusCode.TooManyRequests);
+        var clock = new FakeClock();
+        var client = new HybridParkingBackendClient(new Factory(backend), new FakeToken(null), NullLogger<HybridParkingBackendClient>.Instance, clock);
+        await client.GetParkingLotsAsync(CancellationToken.None);
+
+        // Act
+        clock.Now += TimeSpan.FromSeconds(20);
+        await client.GetParkingLotsAsync(CancellationToken.None);
+
+        // Assert
+        Assert.Equal(4, backend.Requests.Count(r => r.RequestUri!.PathAndQuery.Contains("facility-info")));
+    }
+
     [Fact]
     public async Task Lots_come_from_the_lot_api_with_their_tariff_and_floors()
     {
