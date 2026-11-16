@@ -282,11 +282,7 @@ def _value_box_and_confidence(box: TextBox, start: int, stop: int) -> tuple[Box,
         val_chars = [box.chars[mapping[t]] for t in range(start, stop)
                      if t in mapping and mapping[t] < len(box.chars)]
         if val_chars:
-            char_boxes = [c.box for c in val_chars]
-            union_box = _union(char_boxes)
-            if union_box is not None:
-                min_conf = min(c.confidence for c in val_chars)
-                return union_box, min_conf
+            return _union([c.box for c in val_chars]), min(c.confidence for c in val_chars)
     return _slice_box(box.box, len(box.text), start), box.confidence
 
 
@@ -325,9 +321,7 @@ def _value_parts(boxes: list[TextBox], anchors: list[list[_Anchor]], i: int, k: 
             other_box = other.box
             other_conf = other.confidence
             if other.chars:
-                u = _union([c.box for c in other.chars])
-                if u is not None:
-                    other_box = u
+                other_box = _union([c.box for c in other.chars])
                 other_conf = min(c.confidence for c in other.chars)
             parts.append(_Part(text, other_box, other_conf))
             previous = other.box
@@ -507,7 +501,8 @@ def _best_plate(parts: list[_Part]):
             break
     else:
         return None
-    for size in range(1, len(parts) + 1):
+    # Tập con nhỏ nhất cho ra đúng biển số; không có tập con nhỏ hơn thì dùng cả danh sách.
+    for size in range(1, len(parts)):
         for subset in itertools.combinations(parts, size):
             again = parse_plate(_segments(subset, cap))
             if again.success and again.formatted_plate == reading.formatted_plate:

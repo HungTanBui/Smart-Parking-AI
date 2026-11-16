@@ -81,9 +81,6 @@ class ReadRegistration:
             fields = replace(fields, model_code=replace(fields.model_code, needs_review=True))
         return RegistrationReading(fields, best_turns, int((time.perf_counter() - started) * 1000))
 
-    def _extract(self, image: Any) -> RegistrationFields:
-        return extract_fields(self._reader.read(image))
-
     def _extract_oriented(self, image: Any) -> tuple[RegistrationFields, bool]:
         boxes = self._reader.read(image)
         return extract_fields(boxes), mostly_vertical(boxes)

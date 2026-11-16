@@ -1,9 +1,10 @@
 """Đọc cà vẹt – luật domain thuần (không model, không ảnh): nhãn song ngữ, nhiễu OCR, từ vựng hãng xe / màu, biển số."""
 import pytest
 
-from app.domain.registration import (CharBox, FieldReading, TextBox, _slice_box, clean_model_code,
+from app.domain.registration import (CharBox, FieldReading, TextBox, _slice_box, _union, clean_model_code,
                                      extract_fields, fold, merge_readings, model_code_from_region,
-                                     plate_from_region, read_brand, read_color, strip_accents, vote_brand,
+                                     plate_from_region, read_brand, read_color, read_model_code, strip_accents,
+                                     vote_brand,
                                      vote_color, vote_model_code)
 from tests.registration_samples import blank_template, honda_motorbike_card, hyundai_card, tb, tb_chars
 
@@ -492,3 +493,59 @@ def test_mostly_vertical_detects_rotated_text():
     vertical = [TextBox("Nhan hieu (Brand): HINO", (497, 118, 537, 375), 0.9), TextBox("Mau son", (450, 100, 480, 200), 0.9)]
     horizontal = [TextBox("Nhan hieu (Brand): HINO", (60, 120, 420, 150), 0.9)]
     assert mostly_vertical(vertical) and not mostly_vertical(horizontal) and not mostly_vertical([])
+
+
+def test_merge_with_two_equally_sure_different_readings_keeps_the_re_read_and_asks_for_review():
+    first = FieldReading("ABC", 0.8, False, (0, 0, 10, 10))
+    second = FieldReading("XYZ", 0.8, False, None)
+    merged = merge_readings(first, second)
+    assert merged.value == "XYZ" and merged.needs_review and merged.box == (0, 0, 10, 10)
+
+
+def test_value_in_a_box_to_the_right_uses_its_character_boxes():
+    chars = (CharBox("T", (330, 122, 350, 148), 0.97), CharBox("O", (350, 121, 370, 149), 0.71),
+             CharBox("Y", (370, 122, 390, 148), 0.95))
+    boxes = [tb("Nhan hieu (Brand):", 60, 120, 250), tb_chars("TOY", 330, 120, 160, 30, 0.9, chars)]
+    fields = extract_fields(boxes)
+    assert fields.brand.box == (330, 121, 390, 149)
+
+
+@pytest.mark.parametrize("text", ["So loai (Mdel cde): FCX", "So loai (): FCX"])
+def test_noisy_or_empty_english_part_of_the_label_is_not_taken_as_the_value(text):
+    assert extract_fields([tb(text, 60, 160, 400)]).model_code.value == "FCX"
+
+
+def test_two_labels_in_one_box_each_keep_their_own_value():
+    fields = extract_fields([tb("Nhan hieu (Brand): HONDA So loai (Model code): PCX", 60, 120, 700)])
+    assert (fields.brand.value, fields.model_code.value) == ("Honda", "PCX")
+
+
+@pytest.mark.parametrize("right", [
+    [tb("PCX", 320, 160, 60), tb("Abc (Xyzw):", 400, 160, 180), tb("XYZ", 590, 160, 60)],   # nhãn lạ chặn lại
+    [tb("Hoat", 250, 165, 60), tb("PCX", 320, 160, 60)],                                   # ô lấn sang trái: bỏ qua
+    [tb("PCX", 320, 160, 60), tb("XYZ", 1200, 160, 60)],                                    # quá xa: dừng
+])
+def test_value_to_the_right_of_the_label_stops_at_a_label_skips_overlaps_and_far_boxes(right):
+    assert extract_fields([tb("So loai (Model code):", 60, 160, 250)] + right).model_code.value == "PCX"
+
+
+def test_value_takes_at_most_four_boxes():
+    boxes = [tb("So loai (Model code):", 60, 160, 250)] + [tb(f"A{i}", 320 + i * 50, 160, 40) for i in range(6)]
+    assert extract_fields(boxes).model_code.value == "A0 A1 A2 A3"
+
+
+def test_small_helpers_on_empty_input():
+    assert _union([]) is None
+    assert _slice_box((0, 0, 10, 10), 0, 3) == (0, 0, 10, 10)
+    empty = read_model_code("", 0.9, (1, 2, 3, 4))
+    assert empty.value is None and empty.needs_review and empty.confidence == 0 and empty.box == (1, 2, 3, 4)
+
+
+def test_plate_read_from_a_single_box_uses_that_box():
+    reading = plate_from_region([TextBox("51F-123.45", (10, 10, 110, 40), 0.95)])
+    assert reading.value == "51F-123.45" and reading.box == (10, 10, 110, 40)
+
+
+def test_plate_box_ignores_a_stray_box_that_is_not_needed():
+    reading = plate_from_region([TextBox("51F-123.45", (10, 10, 110, 40), 0.95), TextBox("x9", (120, 10, 140, 40), 0.9)])
+    assert reading.value == "51F-123.45" and reading.box == (10, 10, 110, 40)

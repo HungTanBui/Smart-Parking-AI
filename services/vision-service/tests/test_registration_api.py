@@ -310,6 +310,16 @@ def test_reader_without_read_region_variants_falls_back_to_read_region():
     assert reader.region_calls[0][0][2] == 460
 
 
+def test_confident_but_doubtful_model_code_is_flagged_for_review():
+    """Mọi lần đọc cùng ra "CR.V" (số loại Honda dùng "-") → bỏ phiếu không phát hiện được, use case vẫn gắn cờ."""
+    boxes = [tb("Nhan hieu (Brand): HONDA", 60, 120, 400, 30, 0.95),
+             tb("So loai (Model code): CR.V", 60, 160, 400, 30, 0.95)]
+    reading = use_case(FakeDocReader(boxes)).execute(b"card")
+    assert reading.fields.brand.value == "Honda"
+    assert reading.fields.model_code.value == "CR.V"
+    assert reading.fields.model_code.needs_review is True
+
+
 def test_use_case_voting_model_code_unflags_confident_match():
     """Use case bỏ phiếu số loại xe: 2/3 biến thể đồng thuận với first và tự tin → không gắn cờ."""
     boxes = [tb("So loai (Model code): CR-V", 60, 160, 400, 30, 0.85)]
