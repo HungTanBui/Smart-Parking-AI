@@ -86,11 +86,13 @@ public static partial class SpotSuggestion
 
     /// <summary>
     /// Only standard slots, or a charging slot for an electric car or when the user asks for one (VIP, accessible and monthly-pass
-    /// slots belong to their users). Order: charging slot when wanted → near the elevator → lower floor → shortest way from the
-    /// floor's entrance → zone and slot number.
+    /// slots belong to their users). Order: charging slot when wanted, then by the lot's category (<see cref="LotProfiles"/>):
+    /// a car park or apartment building: lower floor → shortest drive from the gate along the one-way lanes; an office, mall, hotel
+    /// or station: near the elevator → lower floor → shortest walk to the elevator → shortest drive; a hospital: lower floor first
+    /// (no ramps for patients), then as an office. Ties: zone and slot number.
     /// </summary>
     internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots,
-        bool signedIn = true, bool wantsCharging = false, bool pickSlot = true)
+        bool signedIn = true, bool wantsCharging = false, bool pickSlot = true, LotProfile? profile = null)
     {
         if (slots.Count == 0)
             return new ServerAnswer($"{lot.Name} chưa có sơ đồ ô trên hệ thống nên mình chưa chỉ được ô cụ thể.", null);
@@ -116,12 +118,16 @@ public static partial class SpotSuggestion
                 $"{chargingYes ?? chargingNote} Bạn muốn mình chọn giúp một ô sạc trống thì nhắn \"chọn ô sạc ở {lot.Name}\" nhé.", null);
 
         var charging = ev is not null || wantsCharging;
+        profile ??= LotProfiles.For(lot);
+        var elevatorFirst = profile.PrefersElevator && profile.Category != LotCategory.Hospital;
         var candidates = slots
             .Where(s => s.IsFree && (s.Type == LotSlotType.Standard || (charging && s.Type == LotSlotType.EvCharging)))
             .OrderByDescending(s => s.Type == LotSlotType.EvCharging)
-            .ThenByDescending(s => s.IsNearElevator)
+            .ThenByDescending(s => elevatorFirst && s.IsNearElevator)
             .ThenBy(s => s.FloorNumber)
-            .ThenBy(s => FromEntrance(lot.Code, s) ?? float.MaxValue)
+            .ThenByDescending(s => profile.PrefersElevator && s.IsNearElevator)
+            .ThenBy(s => profile.PrefersElevator ? profile.WalkToElevator(s) ?? float.MaxValue : 0)
+            .ThenBy(s => profile.DriveDistance(s) ?? float.MaxValue)
             .ThenBy(s => s.ZoneName, StringComparer.Ordinal)
             .ThenBy(s => s.Number)
             .ToList();
@@ -138,9 +144,15 @@ public static partial class SpotSuggestion
         if (best.IsNearElevator) reasons.Add("Sát thang máy nên bạn đi lại nhẹ nhàng, không phải đi bộ xa");
         if (slots.Select(s => s.FloorNumber).Distinct().Count() > 1 && best.FloorNumber == candidates.Min(s => s.FloorNumber))
             reasons.Add("Ở tầng gần lối vào nhất còn chỗ nên vào ra nhanh, khỏi lòng vòng qua dốc");
-        // Distance only ranks after the elevator, so "nearest the entrance" holds for a slot that is not near the elevator
-        if (!best.IsNearElevator && best.Type != LotSlotType.EvCharging && FromEntrance(lot.Code, best) is not null)
-            reasons.Add("Gần cổng vào nhất trong các ô trống ở tầng này, chạy vào là tới, khỏi lòng vòng tìm chỗ");
+        // Each reason holds only where it ranked the pick: the elevator in a building-first lot, the drive in a car park
+        // (or after the elevator ran out of slots with a position to compare)
+        var byElevatorWalk = profile.PrefersElevator && profile.WalkToElevator(best) is not null;
+        if (!best.IsNearElevator && best.Type != LotSlotType.EvCharging && byElevatorWalk)
+            reasons.Add("Gần thang máy lên tòa nhà nhất trong các ô trống ở tầng này, bạn đi bộ ít nhất");
+        else if (!best.IsNearElevator && best.Type != LotSlotType.EvCharging && profile.DriveDistance(best) is not null)
+            reasons.Add(profile.OneWayLanes.Length > 0
+                ? "Gần cổng vào nhất theo chiều xe chạy trong các ô trống ở tầng này, chạy vào là tới, khỏi vòng cả bãi"
+                : "Gần cổng vào nhất trong các ô trống ở tầng này, chạy vào là tới, khỏi lòng vòng tìm chỗ");
         else if (reasons.Count == 1 && best.Number == candidates.Where(s => s.ZoneName == best.ZoneName).Min(s => s.Number))
             reasons.Add($"Nằm đầu dãy {best.ZoneName} nên rất dễ tìm");
 
@@ -173,24 +185,6 @@ public static partial class SpotSuggestion
 
     [GeneratedRegex(@"\bgan\b")]
     private static partial Regex NearPlace();
-
-    // shortcut: entrance of each floor (index = floor number, last entry for higher floors) copied from the start points of Navi's
-    // routes in the FE (naviRoute.ts), in the slots' map units; move to the Backend when lots carry their gate position.
-    // Lot B is left out: its FE map shifts the slots, so its gate is not in the Backend's units.
-    private static readonly Dictionary<string, (float X, float Z)[]> Entrances = new(StringComparer.Ordinal)
-    {
-        ["bai-xe-nguyen-hue"] = [(-32.5f, 9.4f), (28f, 9.4f)],
-        ["lot-underground"] = [(-24f, 11f), (5.8f, 2.8f)],
-        ["lot-diagonal"] = [(-48.4f, 34.5f)],
-    };
-
-    /// <summary>Walking distance from the floor's entrance along the lot's right-angled lanes; null for a lot or slot without positions.</summary>
-    private static float? FromEntrance(string lotCode, LotSlot slot)
-    {
-        if (!Entrances.TryGetValue(lotCode, out var gates) || (slot.X == 0 && slot.Z == 0)) return null;
-        var (x, z) = gates[Math.Clamp(slot.FloorNumber, 0, gates.Length - 1)];
-        return Math.Abs(slot.X - x) + Math.Abs(slot.Z - z);
-    }
 
     private static string Join(string? first, string second) => first is null ? second : $"{first}\n{second}";
 }
