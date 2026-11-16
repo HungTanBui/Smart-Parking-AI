@@ -356,6 +356,35 @@ public class SpotSuggestionTests
     }
 
     [Fact]
+    public void A_slot_turned_across_every_lane_still_gets_a_drive_along_the_lanes()
+    {
+        // Arrange: a lot drawn with east-west lanes only; a slot turned along z has no lane of its own direction
+        var profile = new LotProfile(LotCategory.Parking, [(0f, 0f)], [((0f, 0f), (40f, 0f))], null);
+
+        // Act
+        var drive = profile.DriveDistance(At("G-A01", 30f, 4f, AlongZ));
+
+        // Assert: 30 m along the lane, 4 m into the slot – not a distance to the map origin
+        Assert.Equal(34f, drive!.Value, 0.01f);
+    }
+
+    [Fact]
+    public void A_slot_no_lane_reaches_has_no_drive_and_no_gate_claim()
+    {
+        // Arrange: the gate lane leads away and nothing comes back
+        var profile = new LotProfile(LotCategory.Parking, [(0f, 0f)], [((0f, 0f), (40f, 0f)), ((0f, 20f), (40f, 20f))], null);
+        IReadOnlyList<LotSlot> slots = [At("G-A01", 10f, 22f, 0)];
+
+        // Act
+        var drive = profile.DriveDistance(slots[0]);
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], slots, profile: profile);
+
+        // Assert
+        Assert.Null(drive);
+        Assert.DoesNotContain("cổng vào", answer.Reply);
+    }
+
+    [Fact]
     public void A_lot_without_known_entrance_keeps_the_zone_order()
     {
         // Arrange

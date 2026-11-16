@@ -29,7 +29,7 @@ public sealed record LotProfile(LotCategory Category, (float X, float Z)[] Gates
 
     /// <summary>
     /// Driving distance from the floor's gate to the slot, keeping to the one-way lanes (Khôi 16/11: never against traffic);
-    /// right-angled distance when the lot has no one-way lanes. Null for a slot without a position.
+    /// right-angled distance when the lot has no one-way lanes. Null for a slot without a position or that no lane reaches.
     /// </summary>
     public float? DriveDistance(LotSlot slot)
     {
@@ -38,7 +38,8 @@ public sealed record LotProfile(LotCategory Category, (float X, float Z)[] Gates
         if (OneWayLanes.Length == 0) return Math.Abs(slot.X - gate.X) + Math.Abs(slot.Z - gate.Z);
         var access = Project((slot.X, slot.Z), slot.RotationY, out var accessLane);
         Project(gate, null, out var gateLane);
-        return LaneDistance(gate, gateLane, access, accessLane) + Dist(access, (slot.X, slot.Z));
+        var drive = LaneDistance(gate, gateLane, access, accessLane);
+        return drive == float.MaxValue ? null : drive + Dist(access, (slot.X, slot.Z));
     }
 
     /// <summary>Straight-line walk from the slot to the elevator; null when the map has no elevator or the slot no position.</summary>
@@ -63,7 +64,8 @@ public sealed record LotProfile(LotCategory Category, (float X, float Z)[] Gates
             var d = Dist(p, q);
             if (d < bestD) (bestD, best, lane) = (d, q, i);
         }
-        return best;
+        // No lane runs the slot's way (a lot drawn with lanes one way only): any lane is better than the map origin
+        return bestD == float.MaxValue && alongX is not null ? Project(p, null, out lane) : best;
     }
 
     // Dijkstra over lane ends, only in the direction of traffic; float.MaxValue when unreachable.
