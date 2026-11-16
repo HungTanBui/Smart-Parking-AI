@@ -311,7 +311,7 @@ public sealed class HybridParkingBackendClient(
         return ((await slotsTask)?.Data ?? [])
             .Where(s => floors.ContainsKey(s.FloorId))
             .Select(s => new LotSlot(s.SlotCode, floors[s.FloorId].FloorNumber, floors[s.FloorId].Name, s.ZoneName, s.SlotNumber,
-                (LotSlotType)(int)s.SlotType, s.Status == BackendSlotStatus.Available, s.IsNearElevator, s.PositionX, s.PositionZ))
+                (LotSlotType)(int)s.SlotType, s.Status == BackendSlotStatus.Available, s.IsNearElevator, s.PositionX, s.PositionZ, s.RotationY))
             .ToList();
     }
 
@@ -325,7 +325,7 @@ public sealed class HybridParkingBackendClient(
 
     private sealed record BackendFloorRef(Guid Id, int FloorNumber, string Name);
     private sealed record BackendSlot(string SlotCode, Guid FloorId, string ZoneName, int SlotNumber, BackendSlotStatus Status, BackendSlotType SlotType, bool IsNearElevator,
-        float PositionX = 0, float PositionZ = 0);
+        float PositionX = 0, float PositionZ = 0, float? RotationY = null);
 
     // ── No Backend API yet → say so (the feature names are shown to the user) ──
     public Task<IReadOnlyList<PolicyInfo>> GetPoliciesAsync(CancellationToken ct) => throw new BackendFeatureUnavailableException("quy định chung của hệ thống");

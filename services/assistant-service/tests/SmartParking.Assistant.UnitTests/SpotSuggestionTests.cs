@@ -19,9 +19,9 @@ public class SpotSuggestionTests
         new(code, floor, floor == 0 ? "Tầng G" : $"Tầng {floor}", $"Khu {code[2]}", int.Parse(code[3..]), type, free, nearElevator);
 
     [Fact]
-    public void A_free_standard_slot_near_the_elevator_on_the_lowest_floor_is_picked()
+    public void An_office_lot_picks_a_free_standard_slot_near_the_elevator_on_the_lowest_floor()
     {
-        // Arrange
+        // Arrange: lot C sits under the SPACEIN Tower offices
         IReadOnlyList<LotSlot> slots =
         [
             Slot("1-A01", 1, nearElevator: true),
@@ -32,12 +32,12 @@ public class SpotSuggestionTests
         ];
 
         // Act
-        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], slots);
+        var answer = SpotSuggestion.Choose(LotC, [PetrolCar], slots);
 
         // Assert
         Assert.Equal("G-D10", answer.Action?.SlotCode);
-        Assert.Equal(("select_slot", "bai-xe-nguyen-hue", 0), (answer.Action!.Type, answer.Action.LotCode, answer.Action.FloorNumber));
-        Assert.Contains("**G-D10** ở Khu D, Tầng G – Bãi xe nhiều tầng A", answer.Reply);
+        Assert.Equal(("select_slot", "lot-underground", 0), (answer.Action!.Type, answer.Action.LotCode, answer.Action.FloorNumber));
+        Assert.Contains("**G-D10** ở Khu D, Tầng G – Bãi xe ngầm C", answer.Reply);
         Assert.Contains("\n- Sát thang máy nên bạn đi lại nhẹ nhàng", answer.Reply);
         Assert.Contains("\n- Ở tầng gần lối vào nhất còn chỗ nên vào ra nhanh", answer.Reply);
         Assert.EndsWith("chúc bạn đỗ xe thật thuận lợi nhé!", answer.Reply);
@@ -238,7 +238,7 @@ public class SpotSuggestionTests
         var other = await SpotSuggestion.AnswerAsync("thôi khỏi", askBack, context, backend, NullLogger.Instance, CancellationToken.None);
 
         // Assert
-        Assert.Equal("B-E07", answer?.Action?.SlotCode);
+        Assert.Equal("B-A01", answer?.Action?.SlotCode);   // office lot C: the slot nearer the elevator
         Assert.Null(other);
     }
 
@@ -256,25 +256,110 @@ public class SpotSuggestionTests
 
     private static LotSlot At(string code, float x, float z, int floor = 0) => Slot(code, floor) with { X = x, Z = z };
 
+    private static LotSlot At(string code, float x, float z, float rotationY, int floor = 0, bool nearElevator = false) =>
+        At(code, x, z, floor) with { RotationY = rotationY, IsNearElevator = nearElevator };
+
+    private const float AlongZ = MathF.PI / 2;   // a slot box turned to open onto a lane running along z
+
     [Fact]
-    public void Without_an_elevator_the_free_slot_nearest_the_entrance_is_picked()
+    public void A_car_park_picks_the_slot_ahead_on_the_one_way_lane_not_the_one_behind_the_gate()
     {
-        // Arrange: lot C B1 enters at the south-west corner (-24, 11); A01 is on the north lane
-        IReadOnlyList<LotSlot> slots = [At("B-A01", -30, -24), At("B-E07", -10, 14), At("B-E02", -22, 14, floor: 1)];
+        // Arrange: lot A's gate is the south-west corner (-32.5, 9.4) and traffic runs east first. G-B08 is 6 m from the gate
+        // but opens onto the west lane, reached only after the whole loop (175 m); G-A05 is 20 m ahead on the south lane.
+        IReadOnlyList<LotSlot> slots = [At("G-B08", -38.5f, 9.3f, AlongZ), At("G-A05", -19.2f, 16f, MathF.PI)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal("G-A05", answer.Action?.SlotCode);
+        Assert.Contains("- Gần cổng vào nhất theo chiều xe chạy trong các ô trống ở tầng này", answer.Reply);
+    }
+
+    [Fact]
+    public void The_same_free_slots_get_a_different_pick_in_a_car_park_and_an_office_lot()
+    {
+        // Arrange: Khôi 16/11 – a car park suggests the slot nearest the gate, a building lot the one by the elevator
+        IReadOnlyList<LotSlot> slots = [At("G-D08", -16.1f, -17.8f, 0, nearElevator: true), At("G-A05", -19.2f, 16f, MathF.PI)];
+        var office = LotProfiles.For(LotA) with { Category = LotCategory.Office };
+
+        // Act
+        var carPark = SpotSuggestion.Choose(LotA, [PetrolCar], slots);
+        var building = SpotSuggestion.Choose(LotA, [PetrolCar], slots, profile: office);
+
+        // Assert
+        Assert.Equal(("G-A05", "G-D08"), (carPark.Action?.SlotCode, building.Action?.SlotCode));
+    }
+
+    [Fact]
+    public void An_office_lot_without_elevator_slots_free_picks_the_shortest_walk_to_the_elevator()
+    {
+        // Arrange: lot C's elevator stands at (0, -27.4) by row A; E07 is far from it
+        IReadOnlyList<LotSlot> slots =
+            [At("B-E07", -13.5f, 5.4f, 0), At("B-A09", -8.1f, -27.4f, 0), At("B-A10", -5.4f, -27.4f, 0, nearElevator: true) with { IsFree = false }];
 
         // Act
         var answer = SpotSuggestion.Choose(LotC, [PetrolCar], slots);
 
         // Assert
-        Assert.Equal("B-E07", answer.Action?.SlotCode);
-        Assert.Contains("- Gần cổng vào nhất trong các ô trống ở tầng này", answer.Reply);
+        Assert.Equal("B-A09", answer.Action?.SlotCode);
+        Assert.Contains("- Gần thang máy lên tòa nhà nhất trong các ô trống ở tầng này", answer.Reply);
+    }
+
+    [Fact]
+    public void A_hospital_lot_puts_the_lowest_floor_before_the_elevator()
+    {
+        // Arrange: patients avoid ramps, so a ground-floor slot beats an elevator slot upstairs
+        var hospital = LotProfiles.For(LotC) with { Category = LotCategory.Hospital };
+        IReadOnlyList<LotSlot> slots = [At("1-A10", -5.4f, -27.4f, 0, floor: 1, nearElevator: true), At("B-E07", -13.5f, 5.4f, 0)];
+
+        // Act
+        var hospitalPick = SpotSuggestion.Choose(LotC, [PetrolCar], slots, profile: hospital);
+        var officePick = SpotSuggestion.Choose(LotC, [PetrolCar], slots);
+
+        // Assert
+        Assert.Equal(("B-E07", "1-A10"), (hospitalPick.Action?.SlotCode, officePick.Action?.SlotCode));
+    }
+
+    [Theory]
+    [InlineData(LotCategory.Parking, false)]
+    [InlineData(LotCategory.Residential, false)]
+    [InlineData(LotCategory.Office, true)]
+    [InlineData(LotCategory.Mall, true)]
+    [InlineData(LotCategory.Hotel, true)]
+    [InlineData(LotCategory.Transit, true)]
+    [InlineData(LotCategory.Hospital, true)]
+    public void Building_lots_prefer_the_elevator_and_car_parks_the_gate(LotCategory category, bool prefersElevator) =>
+        Assert.Equal(prefersElevator, (LotProfiles.For(LotA) with { Category = category }).PrefersElevator);
+
+    // Expected: Navi's FE route (naviRoute.ts) for the same slots of the live layout (16/11), measured from the gate
+    [Theory]
+    [InlineData("bai-xe-nguyen-hue", "G-B08", 0, -38.5f, 9.3f, AlongZ, 175.3f)]     // just behind the gate: the whole loop
+    [InlineData("bai-xe-nguyen-hue", "G-A01", 0, -30f, 16f, MathF.PI, 9.1f)]         // first slot ahead on the south lane
+    [InlineData("bai-xe-nguyen-hue", "1-L20", 1, 27.3f, 2.8f, 0, 175.3f)]            // upper floor gate (28, 9.4)
+    [InlineData("bai-xe-nguyen-hue", "G-D08", 0, -16.1f, -17.8f, 0, 140.8f)]         // north lane, elevator row
+    [InlineData("lot-underground", "B-O08", 1, -41.4f, -4.05f, AlongZ, 262.85f)]       // B2, the west lane runs north
+    [InlineData("lot-underground", "B-E07", 0, -13.5f, 5.4f, 0, 203.9f)]               // east of the B1 gate on the westward lane
+    [InlineData("lot-underground", "B-G01", 0, -41.4f, -22.95f, AlongZ, 50.3f)]        // corner slot beyond the lane end
+    public void The_drive_follows_the_one_way_lanes_like_the_map_route(string lotCode, string code, int floor, float x, float z, float rotationY,
+        float expected)
+    {
+        // Arrange
+        var profile = LotProfiles.For(LotA with { Code = lotCode });
+
+        // Act
+        var drive = profile.DriveDistance(At(code, x, z, rotationY, floor));
+
+        // Assert
+        Assert.NotNull(drive);
+        Assert.InRange(drive!.Value, expected - 0.5f, expected + 0.5f);
     }
 
     [Fact]
     public void A_lot_without_known_entrance_keeps_the_zone_order()
     {
         // Arrange
-        var other = LotC with { Code = "bai-moi" };
+        var other = LotC with { Code = "bai-moi", HasElevator = false };
         IReadOnlyList<LotSlot> slots = [At("G-E07", -10, 14), At("G-A01", -30, -24)];
 
         // Act
