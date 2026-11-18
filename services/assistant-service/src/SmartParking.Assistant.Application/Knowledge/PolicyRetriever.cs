@@ -11,8 +11,8 @@ public interface IPolicyRetriever
 public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicyRetriever
 {
     private static readonly HashSet<string> Topics = ["reservation", "cancellation", "pricing", "grace_period", "overnight", "payment", "monthly_fee", "security", "privacy"];
-    // Matched after diacritics are folded, so words like "cho" (= "chỗ", a slot) must stay searchable.
-    private static readonly HashSet<string> Stopwords = ["la", "va", "cua", "co", "khong", "ko", "thi", "toi", "minh", "ban", "duoc", "nhu", "the", "nao", "gi", "bao", "nhieu", "o", "a", "nhe", "vay", "de", "khi", "neu", "mot", "cac", "nhung", "voi", "tai", "ve", "den", "xe", "bi", "ai"];
+    // Matched after diacritics are folded, so words like "cho" (= "chỗ", a slot) must stay searchable; the same goes for "ve" (vé), "the" (thẻ), "toi" (tối) and "bao" (bảo).
+    private static readonly HashSet<string> Stopwords = ["la", "va", "cua", "co", "khong", "ko", "thi", "minh", "ban", "duoc", "nhu", "nao", "gi", "nhieu", "o", "a", "nhe", "vay", "de", "khi", "neu", "mot", "cac", "nhung", "voi", "tai", "den", "xe", "bi", "ai"];
     public PolicyRetriever() : this(PolicyCorpus.LoadEmbedded()) { }
     public bool HasCorpus => chunks.Count > 0;
 
