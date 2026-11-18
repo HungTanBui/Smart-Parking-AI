@@ -26,6 +26,7 @@
   <ItemGroup>
     <!-- Landmark directory generated from OpenStreetMap by tools/landmarks/build_landmarks.py -->
     <EmbeddedResource Include="Tools\ParkingLots\Data\Landmarks.json" LogicalName="Landmarks.json" />
+    <EmbeddedResource Include="..\..\knowledge\policies\*.md" LogicalName="Policies.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

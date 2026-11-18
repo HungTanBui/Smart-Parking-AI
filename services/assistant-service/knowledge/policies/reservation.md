@@ -1,0 +1,24 @@
+---
+docKey: policy.reservation
+topic: reservation
+title: Giữ chỗ và đặt chỗ trước
+version: 1
+effectiveFrom: 2026-11-15
+lotId:
+source: BE da8b6be CreatePendingReservationCommandValidator.cs:16,19,37-50; CreatePendingReservationCommandHandler.cs:81-108,176; CancelReservationCommand.cs:113
+---
+
+## Ai được đặt chỗ
+Đặt chỗ trước dành cho tài khoản đã đăng nhập. Biển số dùng để đặt phải nằm trong danh sách xe của chính bạn.
+
+## Thời lượng và thời điểm đặt
+Mỗi lượt đặt theo giờ dài tối đa 24 giờ. Muốn gửi lâu hơn thì chọn vé tháng. Bạn đặt trước tối đa 30 ngày.
+
+## Giữ chỗ chờ thanh toán
+Sau khi bấm đặt, ô được giữ 15 phút để bạn thanh toán. Quá 15 phút chưa thanh toán thì lượt đặt tự hết hạn và ô được nhả cho người khác.
+
+## Giới hạn để tránh giữ chỗ trùng
+Mỗi tài khoản chỉ có một lượt đang chờ thanh toán tại một thời điểm. Một xe không giữ được hai lượt đặt trùng giờ, kể cả ở ô khác hay bãi khác; muốn đổi thì huỷ lượt cũ trước. Xe đang đỗ trong bãi thì không đặt được lượt mới bắt đầu trong vòng 15 phút tới.
+
+## Vào bãi
+Khi xe vào, hệ thống khớp với lượt đặt sớm nhất 15 phút trước giờ bắt đầu.

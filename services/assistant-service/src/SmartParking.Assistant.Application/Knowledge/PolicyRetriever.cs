@@ -1,0 +1,44 @@
+using System.Text.RegularExpressions;
+
+namespace SmartParking.Assistant.Application.Knowledge;
+
+public interface IPolicyRetriever
+{
+    IReadOnlyList<PolicyChunk> Search(string? topic, string? query, DateOnly today, int max = 3);
+    bool HasCorpus { get; }
+}
+
+public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicyRetriever
+{
+    private static readonly HashSet<string> Topics = ["reservation", "cancellation", "pricing", "grace_period", "overnight", "payment", "monthly_fee", "security", "privacy"];
+    // Matched after diacritics are folded, so words like "cho" (= "chỗ", a slot) must stay searchable.
+    private static readonly HashSet<string> Stopwords = ["la", "va", "cua", "co", "khong", "ko", "thi", "toi", "minh", "ban", "duoc", "nhu", "the", "nao", "gi", "bao", "nhieu", "o", "a", "nhe", "vay", "de", "khi", "neu", "mot", "cac", "nhung", "voi", "tai", "ve", "den", "xe", "bi", "ai"];
+    public PolicyRetriever() : this(PolicyCorpus.LoadEmbedded()) { }
+    public bool HasCorpus => chunks.Count > 0;
+
+    private static string[] Tokens(string? text) => Regex.Split(TextSearch.Fold(text), @"[^\p{L}\p{Nd}]+")
+        .Where(t => t.Length >= 2 && !Stopwords.Contains(t)).ToArray();
+
+    public IReadOnlyList<PolicyChunk> Search(string? topic, string? query, DateOnly today, int max = 3)
+    {
+        var eligible = chunks.Where(c => c.EffectiveFrom <= today && string.IsNullOrEmpty(c.LotId)).ToArray();
+        var versions = eligible.GroupBy(c => c.DocKey).ToDictionary(g => g.Key, g => g.Max(c => c.Version));
+        var knownTopic = topic is not null && Topics.Contains(topic);
+        var candidates = eligible.Where(c => c.Version == versions[c.DocKey] && (!knownTopic || c.Topic == topic)).ToArray();
+        if (candidates.Length == 0) return [];
+        var documents = candidates.Select(c => Tokens($"{c.DocTitle} {c.Section} {c.Content}")).ToArray();
+        var terms = Tokens(query).Distinct().ToArray();
+        var averageLength = documents.Average(d => d.Length);
+        var scores = documents.Select(d => terms.Sum(term =>
+        {
+            var frequency = d.Count(t => t == term);
+            if (frequency == 0) return 0d;
+            var documentFrequency = documents.Count(doc => doc.Contains(term));
+            var idf = Math.Log(1 + (documents.Length - documentFrequency + 0.5) / (documentFrequency + 0.5));
+            return idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * d.Length / averageLength));
+        })).ToArray();
+        var hits = candidates.Select((chunk, i) => (chunk, score: scores[i])).Where(x => x.score > 0)
+            .OrderByDescending(x => x.score).Take(Math.Max(0, max)).Select(x => x.chunk).ToArray();
+        return hits.Length > 0 ? hits : knownTopic && !scores.Any(s => s > 0) ? candidates : [];
+    }
+}
