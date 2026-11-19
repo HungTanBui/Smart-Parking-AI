@@ -250,7 +250,7 @@ internal static class MockParkingSeed
 
     // Same text as the real tool reads (knowledge/policies), so Mock and Hybrid never disagree on a policy.
     public static List<PolicyInfo> Policies() =>
-        PolicyCorpus.LoadEmbedded()
+        new PolicyRetriever().Current(DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)))
             .GroupBy(c => c.DocKey)
             .Select(g => new PolicyInfo(g.First().Topic, g.First().DocTitle, string.Join(" ", g.Select(c => c.Content.Replace('\n', ' ')))))
             .ToList();
