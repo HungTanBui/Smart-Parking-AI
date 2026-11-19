@@ -19,6 +19,12 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
     private static string[] Tokens(string? text) => Regex.Split(TextSearch.Fold(text), @"[^\p{L}\p{Nd}]+")
         .Where(t => t.Length >= 2 && !Stopwords.Contains(t)).ToArray();
 
+    private static HashSet<string> Pairs(string? text)
+    {
+        var words = Regex.Split(TextSearch.Fold(text), @"[^\p{L}\p{Nd}]+").Where(w => w.Length > 0).ToArray();
+        return words.Zip(words.Skip(1), (a, b) => $"{a} {b}").Where(p => !p.Split(' ').All(Stopwords.Contains)).ToHashSet();
+    }
+
     public IReadOnlyList<PolicyChunk> Search(string? topic, string? query, DateOnly today, int max = 3)
     {
         var eligible = chunks.Where(c => c.EffectiveFrom <= today && string.IsNullOrEmpty(c.LotId)).ToArray();
@@ -26,6 +32,14 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
         var knownTopic = topic is not null && Topics.Contains(topic);
         var candidates = eligible.Where(c => c.Version == versions[c.DocKey] && (!knownTopic || c.Topic == topic)).ToArray();
         if (candidates.Length == 0) return [];
+        if (!knownTopic)
+        {
+            // Vietnamese syllables ("bai", "mo", "nhan") repeat across unrelated questions; without a topic from the
+            // model, a section only counts when it shares a two-syllable word with the question ("hoan tien", "goi thang").
+            var queryPairs = Pairs(query);
+            candidates = candidates.Where(c => Pairs($"{c.DocTitle} {c.Section} {c.Content}").Overlaps(queryPairs)).ToArray();
+            if (candidates.Length == 0) return [];
+        }
         var documents = candidates.Select(c => Tokens($"{c.DocTitle} {c.Section} {c.Content}")).ToArray();
         var terms = Tokens(query).Distinct().ToArray();
         var averageLength = documents.Average(d => d.Length);

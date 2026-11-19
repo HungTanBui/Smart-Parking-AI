@@ -12,7 +12,7 @@ source: BE 76bd4d4 Session SessionFeeCalculator.cs:76; Booking ReservationFeeCal
 Nếu xe ra khỏi bãi trong khoảng thời gian miễn phí của bãi thì không mất phí.
 
 ## Gửi lâu hơn khoảng miễn phí
-Gửi quá khoảng miễn phí thì phí tính cho cả thời gian từ lúc vào, không trừ đi số phút miễn phí.
+Gửi quá khoảng miễn phí thì phí tính cho cả thời gian từ lúc vào, không trừ đi mấy phút đầu được miễn tiền.
 
 ## Đặt chỗ trước
 Tiền đặt chỗ trước tính theo khung giờ bạn đặt, không áp khoảng miễn phí.

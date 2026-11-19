@@ -12,7 +12,7 @@ source: BE 76bd4d4 CreatePendingReservationCommandHandler.cs:89-91,159-160; Crea
 Trên trang đặt chỗ, chọn gói tháng thay vì đặt theo giờ. Gói tháng giữ chỗ cho bạn trong một tháng tính từ ngày bắt đầu bạn chọn.
 
 ## Giá gói tháng
-Giá gói tháng là giá vé tháng niêm yết trong bảng giá của từng bãi. Hãy hỏi Navi tra bảng giá của bãi đó.
+Muốn gửi xe cả tháng thì giá là giá vé tháng niêm yết trong bảng giá của từng bãi. Hãy hỏi Navi tra bảng giá của bãi đó.
 
 ## Khi nào nên dùng
 Gửi xe dài hơn 24 giờ một lượt thì không đặt theo giờ được, hãy chọn gói tháng.
