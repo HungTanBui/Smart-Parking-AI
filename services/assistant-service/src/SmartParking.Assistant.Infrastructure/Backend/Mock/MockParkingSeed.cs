@@ -1,3 +1,4 @@
+using SmartParking.Assistant.Application.Knowledge;
 namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 
 internal sealed class MockLot
@@ -247,39 +248,12 @@ internal static class MockParkingSeed
         ];
     }
 
+    // Same text as the real tool reads (knowledge/policies), so Mock and Hybrid never disagree on a policy.
     public static List<PolicyInfo> Policies() =>
-    [
-        new("reservation", "Giữ chỗ & thời lượng đặt",
-            "Đặt chỗ chỉ dành cho khách đã đăng ký. Thời lượng tối thiểu 30 phút, tối đa 24 giờ. " +
-            "Sau khi đặt, chỗ được giữ 15 phút chờ thanh toán; quá 15 phút chưa thanh toán hệ thống tự huỷ và nhả chỗ. " +
-            "Check-in sớm tối đa 15 phút trước giờ đặt không tính phí (barrier mở khi nhận diện biển số > 90% hoặc quét mã QR hợp lệ)."),
-        new("cancellation", "Huỷ đặt chỗ & hoàn tiền",
-            "Huỷ trước giờ bắt đầu hơn 1 tiếng: hoàn 100%. Huỷ trong vòng 1 tiếng trước giờ bắt đầu: không hoàn phí. " +
-            "Hoàn tiền được xử lý trong 3–5 ngày làm việc. Mọi yêu cầu hoàn tiền ngoại lệ/khiếu nại do nhân viên quyết định."),
-        new("pricing", "Cách tính phí đỗ",
-            "Phí tính theo thời gian thực tế giữa giờ vào và giờ ra, làm tròn lên mỗi block 15 phút, theo giá giờ của từng bãi. " +
-            "Giá có thể điều chỉnh giờ cao điểm/sự kiện nhưng không vượt quá 150% giá gốc. Phí cuối cùng do hệ thống tính khi ra bãi. " +
-            "Đỗ quá giờ đã đặt bị tính phí phạt quá giờ (overstay); hệ thống nhắc trước khi hết giờ."),
-        new("grace_period", "Thời gian miễn phí",
-            "Mỗi người dùng được miễn phí 15 phút đỗ xe mỗi ngày (áp dụng 1 lần/ngày)."),
-        new("overnight", "Phí qua đêm",
-            "Khách vãng lai gửi xe qua khung 22:00–06:00 trả phí cố định qua đêm của từng bãi (ví dụ 50.000đ), " +
-            "cộng phí theo giờ thông thường sau 06:00. Một số bãi không mở qua đêm."),
-        new("payment", "Thanh toán",
-            "Hỗ trợ MoMo, VNPay, ZaloPay và thẻ ETC. Thanh toán lỗi được tự động thử lại tối đa 3 lần. Hệ thống không lưu thông tin thẻ. " +
-            "Ra bãi lúc mất mạng chưa thanh toán được thì phí được ghi nợ (chờ thanh toán) và hệ thống nhắc trả; " +
-            "còn nợ thì chưa đặt chỗ lần sau được cho tới khi thanh toán xong."),
-        // The "monthly_fee" key stays because model v3 learned that topic name; the content is the monthly pass per backlog US-4.4/4.5.
-        new("monthly_fee", "Vé tháng",
-            "Có 2 loại vé tháng: chỗ ngẫu nhiên (đỗ ô trống bất kỳ) và chỗ cố định 24/7. Đăng ký cần duyệt hồ sơ eKYC và giấy tờ xe. " +
-            "Mỗi bãi chỉ bán vé tháng tối đa 30% tổng số chỗ để dành chỗ cho khách vãng lai. Giá vé tháng theo từng bãi."),
-        new("security", "An ninh & nhận diện biển số",
-            "Camera AI nhận diện biển số tại làn vào/ra; barrier chỉ tự mở khi độ tin cậy > 90% và có booking/phiên hợp lệ, " +
-            "ngược lại nhân viên kiểm tra thủ công. Cảnh báo đỗ sai ô chỉ thành vi phạm sau khi nhân viên xác nhận."),
-        new("privacy", "Bảo vệ dữ liệu cá nhân",
-            "Tuân thủ Nghị định 13/2023/NĐ-CP: CCCD/GPLX được mã hoá AES-256 và che một phần khi hiển thị; " +
-            "ảnh biển số lưu tối đa 30 ngày. Người dùng có quyền yêu cầu xoá dữ liệu.")
-    ];
+        PolicyCorpus.LoadEmbedded()
+            .GroupBy(c => c.DocKey)
+            .Select(g => new PolicyInfo(g.First().Topic, g.First().DocTitle, string.Join(" ", g.Select(c => c.Content.Replace('\n', ' ')))))
+            .ToList();
 
     /// <summary>[B5] An "awaiting payment" debt (US-6.3) – user003 is locked out of reservations to demo ACCOUNT_LOCKED_UNPAID.</summary>
     public static readonly IReadOnlyDictionary<string, decimal> UnpaidDebts = new Dictionary<string, decimal> { ["user003"] = 45000 };
