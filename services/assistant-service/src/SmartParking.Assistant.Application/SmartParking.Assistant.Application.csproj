@@ -29,4 +29,12 @@
     <EmbeddedResource Include="..\..\knowledge\policies\*.md" LogicalName="Policies.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Without the corpus the policy tool silently falls back to "not supported"; fail the build instead (e.g. a Docker image missing knowledge/). -->
+  <Target Name="RequirePolicyCorpus" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <PolicyDoc Include="..\..\knowledge\policies\*.md" />
+    </ItemGroup>
+    <Error Condition="'@(PolicyDoc)' == ''" Text="No policy documents found in services/assistant-service/knowledge/policies – copy that folder into the build." />
+  </Target>
+
 </Project>
