@@ -281,6 +281,12 @@ Mọi response bọc trong `{success, message, errorCode, data, timestamp}`. `ac
 | Navi 3D | FE `src/components/mascot/navi/Navi.tsx` |
 | Navi dẫn đường bản đồ 2D | FE `src/components/lot-detail/ParkingSVGMap.tsx` |
 
+**Chính sách bãi (Navi trả lời bằng tài liệu, từ 19/11):**
+- Tool `get_parking_policies` tìm trong `services/assistant-service/knowledge/policies/*.md` (BM25, bỏ dấu, lọc theo `topic` và `effectiveFrom`), code ở `src/SmartParking.Assistant.Application/Knowledge/`. Mock đọc cùng các file này.
+- Mỗi file một văn bản: front-matter `docKey`, `topic` (9 giá trị cố định của tool), `title`, `version`, `effectiveFrom` (yyyy-MM-dd), `lotId` (trống = mọi bãi), `source` (code BE làm căn cứ); thân chia mục bằng `## `.
+- Đổi chính sách: viết theo code BE đang chạy, không theo chữ FE. Ra bản mới thì tăng `version` và đặt `effectiveFrom`; tool tự lấy bản mới nhất đã có hiệu lực.
+- Không ghi số theo từng bãi (giá, số phút miễn phí, phí qua đêm): Navi lấy số qua tool giá. Không viết chữ dạng `abc_def` trong nội dung: `ReplyGuard` sẽ thay cả câu trả lời (test `PolicyRetrieverTests` kiểm).
+
 **Lệnh kiểm tra:**
 - Test assistant: `dotnet test services/assistant-service/tests/SmartParking.Assistant.UnitTests`. Nếu assistant đang chạy và khoá DLL, thêm `--artifacts-path <thư-mục-tạm>`.
 - Coverage + SonarQube (giống BE): `services/assistant-service/test-coverage.bat` chạy unit + integration test, mở báo cáo HTML `CoverageReport/index.html` (2026-10-19: 76,1% lines, 60,6% branches). `services/assistant-service/sonar-scan.bat <token>` quét lên SonarQube local `http://localhost:9000`, project `SmartParkingAI-Assistant` (cần `docker start sonarqube`, token tạo ở My Account → Security). Chạy từ PowerShell bằng đường dẫn đầy đủ, tắt assistant đang chạy trước (khoá DLL). Không đếm coverage: `Program`, `DependencyInjection`, adapter chỉ gọi dịch vụ ngoài (Infrastructure `Llm`, `Speech`, `SerpApi`).

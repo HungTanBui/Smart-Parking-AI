@@ -1,3 +1,4 @@
+using SmartParking.Assistant.Application.Knowledge;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using static SmartParking.Assistant.Application.Tools.JsonSchema;
@@ -334,7 +335,7 @@ public sealed class EstimateParkingFeeTool(IParkingBackendClient backend) : Assi
     }
 }
 
-public sealed class GetParkingPoliciesTool(IParkingBackendClient backend) : AssistantTool
+public sealed class GetParkingPoliciesTool(IParkingBackendClient backend, IPolicyRetriever retriever) : AssistantTool
 {
     private static readonly string[] Topics =
         ["reservation", "cancellation", "pricing", "grace_period", "overnight", "payment", "monthly_fee", "security", "privacy"];
@@ -342,7 +343,7 @@ public sealed class GetParkingPoliciesTool(IParkingBackendClient backend) : Assi
     public override string Name => "get_parking_policies";
 
     public override string Description =>
-        "Tra cứu quy định/chính sách chính thức: giữ chỗ, huỷ & hoàn tiền, cách tính phí, miễn phí 15 phút, phí qua đêm, " +
+        "Tra cứu quy định/chính sách chính thức: giữ chỗ, huỷ & hoàn tiền, cách tính phí, thời gian miễn phí, phí qua đêm," +
         "phương thức thanh toán & nợ chưa trả, vé tháng (monthly_fee), an ninh/nhận diện biển số, bảo vệ dữ liệu cá nhân.";
 
     public override JsonObject? Parameters { get; } = ObjectOf(
@@ -350,8 +351,20 @@ public sealed class GetParkingPoliciesTool(IParkingBackendClient backend) : Assi
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
-        var policies = await backend.GetPoliciesAsync(ct);
         var topic = args.GetString("topic");
+        if (retriever.HasCorpus)
+        {
+            var today = DateOnly.FromDateTime(context.Now.ToOffset(TimeSpan.FromHours(7)).DateTime);
+            var hits = retriever.Search(topic, context.UserMessage, today);
+            if (hits.Count == 0)
+                return ToolResult.Error("POLICY_NOT_FOUND", "Mình chưa có thông tin chính sách cho câu hỏi này. Bạn có thể liên hệ nhân viên hỗ trợ để được trả lời chính xác.", "escalate_to_human");
+            return ToolResult.Ok(new
+            {
+                policies = hits.Select(h => new PolicyInfo(h.Topic, h.DocTitle + " – " + h.Section, h.Content)).ToList(),
+                effective_from = hits.Max(h => h.EffectiveFrom).ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture)
+            });
+        }
+        var policies = await backend.GetPoliciesAsync(ct);
         var selected = topic is null ? policies : policies.Where(p => p.Topic == topic).ToList();
         if (selected.Count == 0) selected = policies;
 

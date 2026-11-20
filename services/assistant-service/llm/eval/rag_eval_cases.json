@@ -1,0 +1,215 @@
+[
+  {
+    "id": "direct-01",
+    "question": "Đặt xong mà chưa trả tiền thì chỗ của tôi được giữ bao lâu?",
+    "topic": "reservation",
+    "expect": {
+      "docKey": "policy.reservation",
+      "section": "Giữ chỗ chờ thanh toán"
+    }
+  },
+  {
+    "id": "direct-02",
+    "question": "Tôi đã thanh toán rồi, hủy trước giờ hẹn hai tiếng có được hoàn đủ không?",
+    "topic": "cancellation",
+    "expect": {
+      "docKey": "policy.cancellation",
+      "section": "Lượt đặt đã thanh toán"
+    }
+  },
+  {
+    "id": "direct-03",
+    "question": "Bãi đổi bảng giá giữa lúc tôi đang đỗ thì lượt của tôi dùng giá cũ hay mới?",
+    "topic": "pricing",
+    "expect": {
+      "docKey": "policy.pricing",
+      "section": "Giá áp dụng cho lượt của bạn"
+    }
+  },
+  {
+    "id": "direct-04",
+    "question": "Tôi đặt chỗ trước thì có được miễn phí mấy phút đầu không?",
+    "topic": "grace_period",
+    "expect": {
+      "docKey": "policy.grace-period",
+      "section": "Đặt chỗ trước"
+    }
+  },
+  {
+    "id": "direct-05",
+    "question": "Chỉ đỗ một lúc nhưng chạm giờ qua đêm thì có bị cộng phụ phí không?",
+    "topic": "overnight",
+    "expect": {
+      "docKey": "policy.overnight",
+      "section": "Khi nào tính phí qua đêm"
+    }
+  },
+  {
+    "id": "direct-06",
+    "question": "Tôi có thể trả tiền gửi xe bằng những cách nào?",
+    "topic": "payment",
+    "expect": {
+      "docKey": "policy.payment",
+      "section": "Cách thanh toán"
+    }
+  },
+  {
+    "id": "direct-07",
+    "question": "Muốn mua gói tháng bắt đầu từ thứ hai thì chọn ở đâu?",
+    "topic": "monthly_fee",
+    "expect": {
+      "docKey": "policy.monthly-pass",
+      "section": "Đặt gói tháng"
+    }
+  },
+  {
+    "id": "direct-08",
+    "question": "Camera phải đọc biển số chắc chắn tới mức nào thì cổng tự mở?",
+    "topic": "security",
+    "expect": {
+      "docKey": "policy.security",
+      "section": "Nhận diện biển số ở làn vào"
+    }
+  },
+  {
+    "id": "paraphrase-01",
+    "question": "Bỏ chuyến rồi, lấy lại tiền thì tiền chạy vào ví hay nhận ở quầy?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.cancellation",
+      "section": "Tiền hoàn về đâu"
+    }
+  },
+  {
+    "id": "paraphrase-02",
+    "question": "Tôi muốn xoá thông tin cá nhân đã lưu thì phải nhờ ai?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.privacy",
+      "section": "Cần hỗ trợ"
+    }
+  },
+  {
+    "id": "paraphrase-03",
+    "question": "Lúc đông khách mà bãi sắp kín, hai khoản tăng giá có nhân chồng lên nhau không?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.pricing",
+      "section": "Giờ cao điểm và lúc bãi gần đầy"
+    }
+  },
+  {
+    "id": "paraphrase-04",
+    "question": "Chưa đăng nhập tài khoản thì đặt trước một ô được chứ?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.reservation",
+      "section": "Ai được đặt chỗ"
+    }
+  },
+  {
+    "id": "paraphrase-05",
+    "question": "Ở quá mốc miễn tiền thì có trừ mấy phút đầu ra khi tính tiền không?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.grace-period",
+      "section": "Gửi lâu hơn khoảng miễn phí"
+    }
+  },
+  {
+    "id": "paraphrase-06",
+    "question": "Muốn gửi nguyên tháng thì xem tốn bao nhiêu ở đâu?",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.monthly-pass",
+      "section": "Giá gói tháng"
+    }
+  },
+  {
+    "id": "short-01",
+    "question": "huy ve chua thanh toan co mat tien ko",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.cancellation",
+      "section": "Lượt đặt chưa thanh toán"
+    }
+  },
+  {
+    "id": "short-02",
+    "question": "dat cho xong chua tra tien thi giu may phut",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.reservation",
+      "section": "Giữ chỗ chờ thanh toán"
+    }
+  },
+  {
+    "id": "short-03",
+    "question": "gui 3 dem thi phu phi dem tinh may lan",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.overnight",
+      "section": "Gửi nhiều đêm"
+    }
+  },
+  {
+    "id": "short-04",
+    "question": "link tra tien het han r lam sao",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.payment",
+      "section": "Link thanh toán"
+    }
+  },
+  {
+    "id": "short-05",
+    "question": "barrier ko mo thi nho nv cho vao dc ko",
+    "topic": null,
+    "expect": {
+      "docKey": "policy.security",
+      "section": "Khi barrier không tự mở"
+    }
+  },
+  {
+    "id": "ooc-insurance",
+    "question": "Xe bị mất cắp thì bảo hiểm có đền không?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-damage",
+    "question": "Xe tôi bị trầy xước ai bồi thường?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-lost-key",
+    "question": "Tôi làm mất chìa khoá xe rồi, có thợ mở khoá nào không?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-weather",
+    "question": "Chiều nay trời có mưa không?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-food",
+    "question": "Có quán ăn nào ngon gần bãi không?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-job",
+    "question": "Tôi muốn xin việc làm nhân viên trông xe thì nộp hồ sơ ở đâu?",
+    "topic": null,
+    "expect": null
+  },
+  {
+    "id": "ooc-car-wash",
+    "question": "Bãi có rửa xe không?",
+    "topic": null,
+    "expect": null
+  }
+]
