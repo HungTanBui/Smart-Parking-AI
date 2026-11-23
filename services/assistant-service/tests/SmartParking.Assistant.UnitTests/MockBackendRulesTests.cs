@@ -25,7 +25,7 @@ public class MockBackendRulesTests
     {
         // user, lot, plate, start hour (tomorrow; -1 = an hour ago, 99 = 40 days ahead), minutes, expected code
         { "user001", 1, "51K-123.45", 10, 15, "DURATION_TOO_SHORT" },
-        { "user001", 1, "51K-123.45", 10, 1500, "DURATION_TOO_LONG" },
+        { "user001", 1, "51K-123.45", 10, 7 * 24 * 60 + 15, "DURATION_TOO_LONG" },
         { "user001", 1, "51K-123.45", -1, 60, "START_IN_PAST" },
         { "user001", 1, "51K-123.45", 99, 60, "START_TOO_FAR" },
         { "user001", 987654, "51K-123.45", 10, 60, "LOT_NOT_FOUND" },
@@ -94,7 +94,7 @@ public class MockBackendRulesTests
     [Theory]
     [InlineData(987654, 60, "LOT_NOT_FOUND")]
     [InlineData(1, 0, "INVALID_DURATION")]
-    [InlineData(1, 5000, "INVALID_DURATION")]
+    [InlineData(1, 7 * 24 * 60 + 1, "INVALID_DURATION")]
     public async Task Fee_estimates_check_the_lot_and_duration(int lot, int minutes, string code)
     {
         var quote = await NewBackend().EstimateFeeAsync(lot, VietnamTime.Now, minutes, isGuest: true, CancellationToken.None);
