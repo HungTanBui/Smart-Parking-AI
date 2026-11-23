@@ -549,3 +549,12 @@ def test_plate_read_from_a_single_box_uses_that_box():
 def test_plate_box_ignores_a_stray_box_that_is_not_needed():
     reading = plate_from_region([TextBox("51F-123.45", (10, 10, 110, 40), 0.95), TextBox("x9", (120, 10, 140, 40), 0.9)])
     assert reading.value == "51F-123.45" and reading.box == (10, 10, 110, 40)
+
+
+def test_plate_reread_ignores_the_label_tail_glued_to_the_plate():
+    # Cà vẹt mẫu: bản cắt vùng biển số dính đuôi nhãn "(Plate No.)" → "No) 51G-246.80".
+    reading = plate_from_region([TextBox("No) 51G-246.80", (720, 782, 1277, 934), 0.92)])
+    assert reading.value == "51G-246.80"
+    assert plate_from_region([TextBox("NO51G-246.80", (720, 782, 1277, 934), 0.92)]).value == "51G-246.80"
+    assert plate_from_region([TextBox("2024 15", (0, 0, 100, 40), 0.9)]).value is None
+    assert plate_from_region([TextBox("No) Plate", (0, 0, 100, 40), 0.9)]).value is None
