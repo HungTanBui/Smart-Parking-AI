@@ -15,4 +15,4 @@ Trên trang đặt chỗ, chọn gói tháng thay vì đặt theo giờ. Gói th
 Muốn gửi xe cả tháng thì giá là giá vé tháng niêm yết trong bảng giá của từng bãi. Hãy hỏi Navi tra bảng giá của bãi đó.
 
 ## Khi nào nên dùng
-Gửi xe dài hơn 24 giờ một lượt thì không đặt theo giờ được, hãy chọn gói tháng.
+Gửi xe dài hơn 7 ngày một lượt thì không đặt theo giờ được, hãy chọn gói tháng.

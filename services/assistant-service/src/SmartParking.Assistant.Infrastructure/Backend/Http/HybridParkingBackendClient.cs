@@ -35,7 +35,7 @@ public sealed class HybridParkingBackendClient(
     // Floors, charging slots and surge cost one call per lot each: refreshed with the 15 s lot list, a few chat turns went past the
     // Gateway's 100 requests / minute per IP (live 11/11/2026: 393 calls for 4 turns, the user got "Thao tác quá nhanh")
     private static readonly TimeSpan LotDetailsMaxAge = TimeSpan.FromMinutes(1);
-    private const int MaxFeeEstimateMinutes = 72 * 60;
+    private const int MaxFeeEstimateMinutes = 7 * 24 * 60;
     private const int LotsPageSize = 50;   // the lot API rejects more (GetParkingLotsQueryValidator.MaxPageSize)
     public const string HttpClientName = "backend";
 
@@ -138,7 +138,7 @@ public sealed class HybridParkingBackendClient(
         if (cache.Lots.FirstOrDefault(l => l.Id == lotId) is not { } lot || _ids.GuidOf(lotId) is not { } guid)
             return BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
         if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
-            return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ.");
+            return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 7 ngày.");
         if (!cache.Pricing.TryGetValue(lotId, out var tariff))   // the API would quote its default tariff, which the lot never set
             return BackendResult<FeeQuote>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
 
@@ -407,7 +407,7 @@ public sealed class HybridParkingBackendClient(
     private sealed record BackendPayment(decimal Amount, string? Status, DateTime? PayDate, DateTime CreatedAt);
     private sealed record BackendUnreadCount(int Count);
     // ── Reservations: the Parking service's reservation API (US-4.1 pending hold, task 23 slot availability) ──
-    private const int MinBookingMinutes = 30, MaxBookingMinutes = 24 * 60;   // SRS 3.4.2
+    private const int MinBookingMinutes = 30, MaxBookingMinutes = 7 * 24 * 60;   // mirrors the Backend validator (7 days, Owner 23/11)
     private readonly ConcurrentDictionary<Guid, int> _reservationIds = new();
     private readonly ConcurrentDictionary<int, Guid> _reservationGuids = new();
     private int _nextReservationId;
@@ -424,7 +424,7 @@ public sealed class HybridParkingBackendClient(
         if (request.DurationMinutes < MinBookingMinutes)
             return BackendResult<ReservationDraft>.Fail("DURATION_TOO_SHORT", "Thời lượng đặt chỗ tối thiểu là 30 phút.");
         if (request.DurationMinutes > MaxBookingMinutes)
-            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 24 giờ.");
+            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 7 ngày.");
         if (request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-10))   // the Backend's own tolerance
             return BackendResult<ReservationDraft>.Fail("START_IN_PAST", "Thời gian bắt đầu đã qua.");
         if (token.Current is not { } bearer)

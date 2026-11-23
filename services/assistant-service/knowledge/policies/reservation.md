@@ -12,7 +12,7 @@ source: BE da8b6be CreatePendingReservationCommandValidator.cs:16,19,37-50; Crea
 Đặt chỗ trước dành cho tài khoản đã đăng nhập. Biển số dùng để đặt phải nằm trong danh sách xe của chính bạn.
 
 ## Thời lượng và thời điểm đặt
-Mỗi lượt đặt theo giờ dài tối đa 24 giờ. Muốn gửi lâu hơn thì chọn vé tháng. Bạn đặt trước tối đa 30 ngày.
+Mỗi lượt đặt theo giờ dài tối đa 7 ngày. Muốn gửi lâu hơn thì chọn vé tháng. Bạn đặt trước tối đa 30 ngày.
 
 ## Giữ chỗ chờ thanh toán
 Sau khi bấm đặt, ô được giữ 15 phút để bạn thanh toán. Quá 15 phút chưa thanh toán thì lượt đặt tự hết hạn và ô được nhả cho người khác.

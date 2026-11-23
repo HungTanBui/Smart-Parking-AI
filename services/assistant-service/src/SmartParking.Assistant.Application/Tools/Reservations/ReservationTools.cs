@@ -18,7 +18,7 @@ public sealed class PrepareReservationTool(IParkingBackendClient backend) : Assi
         Required("lot_id", Integer("ID bãi đỗ.")),
         Required("plate_number", Text("Biển số xe của người dùng, vd 51K-123.45.")),
         Required("start_time", Text("Giờ bắt đầu, ISO 8601 giờ Việt Nam, vd 2026-09-30T18:00.")),
-        Required("duration_minutes", Integer("Thời lượng đặt, phút (30–1440).")));
+        Required("duration_minutes", Integer("Thời lượng đặt, phút (30–10080, tối đa 7 ngày).")));
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
