@@ -1,0 +1,329 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
+
+namespace SmartParking.Assistant.Application.Assistant;
+
+/// <summary>
+/// Orchestrates one conversation turn:
+///   user message → LLM (with tools) → [tool calls → Backend → tool results → LLM]* → reply.
+/// The LLM is a self-hosted model (Ollama/vLLM) chosen by Llm:Providers – the orchestrator is provider-agnostic.
+/// Supports multi-turn history, several tools per turn, parallel tool calls; writes happen only through draft + confirmation.
+/// </summary>
+public sealed class AssistantOrchestrator
+{
+    private const string BlockedReply = "Xin lỗi, mình không thể hỗ trợ yêu cầu này. Bạn cần giúp gì về bãi đỗ xe không?";
+    private const string EmptyReply = "Xin lỗi, mình chưa tạo được câu trả lời. Bạn có thể hỏi lại ngắn gọn hơn không?";
+    private const string ProfileAnsweredNote = "(Máy chủ đã trả lời người dùng thông tin hồ sơ của họ.)";
+    private const string TooManyStepsReply ="Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
+
+    private readonly LlmRouter _llm;
+    private readonly ToolRegistry _tools;
+    private readonly ToolCallRepair _repair;
+    private readonly IConversationStore _conversations;
+    private readonly PendingActionExecutor _executor;
+    private readonly FallbackResponder _fallback;
+    private readonly ICurrentUser _currentUser;
+    private readonly IParkingBackendClient _backend;
+    private readonly AssistantOptions _options;
+    private readonly ILogger<AssistantOrchestrator> _logger;
+
+    public AssistantOrchestrator(
+        LlmRouter llm,
+        ToolRegistry tools,
+        ToolCallRepair repair,
+        IConversationStore conversations,
+        PendingActionExecutor executor,
+        FallbackResponder fallback,
+        ICurrentUser currentUser,
+        IParkingBackendClient backend,
+        IOptions<AssistantOptions> options,
+        ILogger<AssistantOrchestrator> logger)
+    {
+        _llm = llm;
+        _tools = tools;
+        _repair = repair;
+        _conversations = conversations;
+        _executor = executor;
+        _fallback = fallback;
+        _currentUser = currentUser;
+        _backend = backend;
+        _options = options.Value;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// The LLM request for one turn. Shared with <see cref="LlmWarmup"/> so the prompt prefix (system + tools) is byte-identical
+    /// → Ollama/vLLM reuses the warmed-up KV cache.
+    /// </summary>
+    internal static LlmRequest BuildRequest(ToolContext context, IReadOnlyList<LlmMessage> messages, ToolRegistry tools) => new(
+        SystemPromptBuilder.BuildStatic(context),
+        messages,
+        tools.GetAvailable(context.IsAuthenticated)
+            .Select(t => new LlmToolDeclaration(t.Name, t.Description, t.Parameters))
+            .ToList(),
+        SystemPromptBuilder.BuildContext(context));
+
+    /// <summary>Profile is extra context, not an answer: an Identity failure must not break the turn, so it is logged and skipped.</summary>
+    internal static async Task<UserProfile?> LoadProfileAsync(IParkingBackendClient backend, string? userId, ILogger logger, CancellationToken ct)
+    {
+        if (userId is null) return null;
+        try
+        {
+            return await backend.GetProfileAsync(userId, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            logger.LogWarning(ex, "Could not load the profile of user {UserId}; answering without it", userId);
+            return null;
+        }
+    }
+
+    public async Task<AssistantTurnResult> ChatAsync(ChatTurnInput input, CancellationToken ct)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var conversation = _conversations.GetOrCreate(input.ConversationId, _currentUser.UserId);
+        // Card data never reaches the model, the history or the logs: answered here and the turn is dropped
+        if (PaymentCardGuard.LooksLikeCard(input.Message))
+            return new AssistantTurnResult { ConversationId = conversation.Id, Reply = PaymentCardGuard.Reply, ReplyIsSynthetic = true };
+
+        await conversation.Gate.WaitAsync(ct);
+        try
+        {
+            var context = new ToolContext
+            {
+                ConversationId = conversation.Id,
+                UserId = _currentUser.UserId,
+                Profile = await LoadProfileAsync(_backend, _currentUser.UserId, _logger, ct),
+                Location = input.Location,
+                Channel = input.Channel,
+                UserMessage = input.Message,
+                Now = VietnamTime.Now,
+                PendingActionTtl = TimeSpan.FromMinutes(_options.PendingActionTtlMinutes)
+            };
+
+            var result = new AssistantTurnResult { ConversationId = conversation.Id };
+            var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
+            var request = BuildRequest(context, working, _tools);
+
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context) ?? GuestBooking.Answer(input.Message, context);
+            var serverAnswer = profileAnswer is not null
+                ? new ServerAnswer(profileAnswer)
+                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct)
+                  ?? await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
+            string? reply = serverAnswer?.Reply;
+            var replyIsSynthetic = serverAnswer is not null;
+            if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
+            var turnStart = working.Count - 1;
+            var directionsChecked = false;
+
+            try
+            {
+                for (var round = 0; round < _options.MaxToolRoundsPerTurn && reply is null; round++)
+                {
+                    var response = await _llm.GenerateAsync(request, input.ProviderOverride, ct);
+                    result.FinishReason = response.FinishReason;
+                    result.ModelsUsed.Add(response.Model);
+
+                    if (response.IsBlocked)
+                    {
+                        (reply, replyIsSynthetic) = (BlockedReply, true);
+                        break;
+                    }
+
+                    working.Add(response.Message);
+
+                    if (response.ToolCalls.Count == 0 && !directionsChecked && round < _options.MaxToolRoundsPerTurn - 1
+                        && _tools.GetAvailable(context.IsAuthenticated).Any(t => t.Name == "get_directions"))
+                    {
+                        directionsChecked = true;
+                        if (await _repair.MissingDirectionsAsync(context, working[turnStart..], ct) is { } directionsCall)
+                        {
+                            const string note = "server called get_directions: the model answered distance/travel time without route data";
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", note, conversation.Id);
+                            working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [directionsCall] };   // drop the made-up answer
+                            var toolStopwatch = Stopwatch.StartNew();
+                            var directions = await _tools.InvokeAsync(directionsCall, context, ct);
+                            result.Collect(directionsCall, directions, toolStopwatch.ElapsedMilliseconds, note);
+                            working.Add(LlmMessage.ToolResultFor(directionsCall, directions.ToModelPayload()));
+                            continue;
+                        }
+                    }
+
+                    if (response.ToolCalls.Count == 0)
+                    {
+                        (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
+                            ? (EmptyReply, true)
+                            : (response.Text, false);
+                        break;
+                    }
+
+                    var roundResults = new List<ToolResult>();
+                    foreach (var original in response.ToolCalls)
+                    {
+                        var toolStopwatch = Stopwatch.StartNew();
+                        var repair = await _repair.RepairAsync(original, working, context, ct);
+                        var call = repair.Call;
+                        if (repair.Note is not null)
+                        {
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", repair.Note, conversation.Id);
+                            if (!ReferenceEquals(call, original)) ReplaceToolCall(working, original, call);
+                        }
+
+                        var toolResult = repair.Reject
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds)
+                                         ?? await _tools.InvokeAsync(call, context, ct);
+                        result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
+                        working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
+                        roundResults.Add(toolResult);
+                    }
+
+                    if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
+                }
+
+                if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
+
+                if (!replyIsSynthetic
+                    && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
+                    && grounded != reply)
+                {
+                    _logger.LogInformation("Reply claimed spot counts the Backend did not return, rewritten. Conversation {ConversationId}", conversation.Id);
+                    (reply, working[^1]) = (grounded, LlmMessage.Assistant(grounded));   // history keeps what the user saw
+                }
+
+                if (!replyIsSynthetic
+                    && working.Skip(turnStart).LastOrDefault(m => m.ToolName == "get_directions")?.ToolResult?["data"]?["travel_mode"]?.GetValue<string>() is { } mode
+                    && ReplyGuard.WithTravelMode(reply, mode) is var withMode && withMode != reply)
+                {
+                    (reply, working[^1]) = (withMode, LlmMessage.Assistant(withMode));
+                }
+
+                if (!replyIsSynthetic && ReplyGuard.LeaksInternals(reply))
+                {
+                    _logger.LogWarning("Reply leaked internal details, replaced. Conversation {ConversationId}: {Reply}", conversation.Id, reply);
+                    working.RemoveAt(working.Count - 1);   // the leaking reply stays out of history – the model must not copy it next turn
+                    (reply, replyIsSynthetic) = (ReplyGuard.SafeReply(result.ToolCalls.LastOrDefault(t => t.ErrorCode is not null)?.ErrorCode), true);
+                }
+            }
+            catch (LlmException ex)
+            {
+                _logger.LogWarning(ex, "No LLM provider available ({Kind}) → fallback mode. Conversation {ConversationId}",
+                    ex.Kind, conversation.Id);
+
+                var (fallbackReply, fallbackActions) = await _fallback.BuildAsync(input.Location, input.Channel, ct, ex.Kind);
+                result.Reply = fallbackReply;
+                result.Degraded = true;
+                result.DegradedReason = ex.Kind.ToString();
+                result.Actions.AddRange(fallbackActions.Where(f =>
+                    !result.Actions.Any(a => a.Type == f.Type && a.LotId == f.LotId && a.Url == f.Url)));
+                result.ElapsedMs = stopwatch.ElapsedMilliseconds;
+                return result;   // this turn is not written to history
+            }
+
+            // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
+            if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
+            conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
+            foreach (var pending in result.PendingActions)
+                conversation.AddPendingAction(pending, context.Now);
+
+            result.Reply = reply;
+            result.ReplyIsSynthetic = replyIsSynthetic;
+            if (!replyIsSynthetic) result.KeepNavigateButtonsNamedIn(reply);
+            result.ElapsedMs = stopwatch.ElapsedMilliseconds;
+
+            _logger.LogInformation(
+                "Assistant turn: conversation={ConversationId} user={UserId} channel={Channel} models=[{Models}] tools=[{Tools}] finish={Finish} pending={Pending} escalated={Escalated} elapsed={Elapsed}ms",
+                conversation.Id, context.UserId ?? "anonymous", input.Channel, string.Join(",", result.ModelsUsed),
+                string.Join(",", result.ToolCalls.Select(t => $"{t.Name}:{t.Status}")),
+                result.FinishReason, result.PendingActions.Count, result.Escalation is not null, result.ElapsedMs);
+
+            return result;
+        }
+        finally
+        {
+            conversation.Gate.Release();
+        }
+    }
+
+    /// <summary>Questions the server answers from Backend data (spot suggestion, floors, prices of a lot); a Backend failure leaves them to the model.</summary>
+    private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
+    {
+        try
+        {
+            if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
+            if (FloorQuestion.IsAsked(message, previousReply) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct), previousReply) is { } floors)
+                return new ServerAnswer(floors);
+            if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
+            if (LotComparison.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } comparison) return new ServerAnswer(comparison);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            _logger.LogWarning(ex, "Could not answer from Backend data; leaving the question to the model");
+        }
+        return null;
+    }
+
+    /// <summary>Replaces the call in the model's message with the repaired one – history matches the tool result that actually ran.</summary>
+    private static void ReplaceToolCall(List<LlmMessage> working, LlmToolCall original, LlmToolCall repaired)
+    {
+        var index = working.FindLastIndex(m => m.ToolCalls.Contains(original));
+        if (index < 0) return;
+        var message = working[index];
+        working[index] = new LlmMessage
+        {
+            Role = message.Role,
+            Text = message.Text,
+            ToolCalls = message.ToolCalls.Select(c => ReferenceEquals(c, original) ? repaired : c).ToList()
+        };
+    }
+
+    /// <summary>The user tapped "Confirm"/"Cancel" on a draft shown on screen.</summary>
+    public async Task<ActionResolution> ResolvePendingActionAsync(string conversationId, string actionId, bool confirm, CancellationToken ct)
+    {
+        if (!_currentUser.IsAuthenticated)
+            return new ActionResolution(ActionResolutionStatus.Unauthorized, "Bạn cần đăng nhập để thực hiện thao tác này.");
+
+        var conversation = _conversations.Find(conversationId, _currentUser.UserId);
+        if (conversation is null)
+            return new ActionResolution(ActionResolutionStatus.NotFound, "Không tìm thấy hội thoại (có thể đã hết hạn).");
+
+        await conversation.Gate.WaitAsync(ct);
+        try
+        {
+            // Single use: remove before executing so a double tap can't create two reservations.
+            if (!conversation.PendingActions.Remove(actionId, out var action) || action.UserId != _currentUser.UserId)
+                return new ActionResolution(ActionResolutionStatus.NotFound, "Bản nháp không tồn tại hoặc đã được xử lý.");
+
+            if (action.ExpiresAt <= VietnamTime.Now)
+                return new ActionResolution(ActionResolutionStatus.Expired, "Bản nháp đã hết hạn, vui lòng yêu cầu lại để cập nhật tình trạng chỗ.");
+
+            ActionResolution resolution;
+            if (!confirm)
+            {
+                resolution = new ActionResolution(ActionResolutionStatus.Rejected, "Đã bỏ bản nháp, không có thay đổi nào được thực hiện.");
+            }
+            else
+            {
+                var outcome = await _executor.ExecuteAsync(action, ct);
+                resolution = new ActionResolution(
+                    outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
+                    outcome.Message, outcome.ErrorCode, outcome.Actions);
+            }
+
+            // Write to history so the model knows the real outcome on the next chat turn.
+            var history = new List<LlmMessage>(conversation.Messages)
+            {
+                LlmMessage.User($"[Người dùng đã bấm {(confirm ? "XÁC NHẬN" : "HUỶ")} cho bản nháp: {action.Summary}]"),
+                LlmMessage.Assistant(resolution.Message)
+            };
+            conversation.ReplaceHistory(history, _options.MaxHistoryMessages);
+            return resolution;
+        }
+        finally
+        {
+            conversation.Gate.Release();
+        }
+    }
+
+    public bool EndConversation(string conversationId) => _conversations.Remove(conversationId, _currentUser.UserId);
+}

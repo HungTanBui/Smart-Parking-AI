@@ -1,0 +1,30 @@
+// Namespaces of this layer and the inner layers (Dependency Rule: only look inwards).
+global using SmartParking.Assistant.Domain.Enums;
+global using SmartParking.Assistant.Domain.ValueObjects;
+global using SmartParking.Assistant.Application.Abstractions;
+global using SmartParking.Assistant.Application.Abstractions.Backend;
+global using SmartParking.Assistant.Application.Abstractions.Directions;
+global using SmartParking.Assistant.Application.Abstractions.Speech;
+global using SmartParking.Assistant.Application.Assistant;
+global using SmartParking.Assistant.Application.Common;
+global using SmartParking.Assistant.Application.Configuration;
+global using SmartParking.Assistant.Application.DTOs;
+global using SmartParking.Assistant.Application.Llm;
+global using SmartParking.Assistant.Application.Prompts;
+global using SmartParking.Assistant.Application.Speech;
+global using SmartParking.Assistant.Application.Tools;
+global using SmartParking.Assistant.Application.Tools.Account;
+global using SmartParking.Assistant.Application.Tools.Directions;
+global using SmartParking.Assistant.Application.Tools.ParkingLots;
+global using SmartParking.Assistant.Application.Tools.Reservations;
+global using SmartParking.Assistant.Application.Tools.Support;
+global using SmartParking.Assistant.Infrastructure;
+global using SmartParking.Assistant.Infrastructure.Backend.Mock;
+global using SmartParking.Assistant.Infrastructure.Configuration;
+global using SmartParking.Assistant.Infrastructure.Directions;
+global using SmartParking.Assistant.Infrastructure.Llm;
+global using SmartParking.Assistant.Infrastructure.Persistence;
+global using SmartParking.Assistant.Infrastructure.Speech;
+
+// Framework (a class library has no Web SDK implicit usings).
+global using Microsoft.Extensions.Logging;

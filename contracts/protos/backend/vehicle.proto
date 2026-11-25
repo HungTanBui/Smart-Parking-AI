@@ -1,0 +1,57 @@
+// AI Assistant proposal for smart-parking-backend/.../Protos/vehicle.proto (original: commit 58872ce).
+// No [AI] = unchanged from the original. [AI] only adds new rpcs/fields.
+syntax = "proto3";
+
+option csharp_namespace = "SmartParking.Shared.Grpc.Vehicle";
+
+package vehicle;
+
+service VehicleGrpc {
+  rpc GetVehicleById (GetVehicleByIdRequest) returns (GetVehicleByIdResponse);
+  rpc GetVehicleByPlate (GetVehicleByPlateRequest) returns (GetVehicleByIdResponse);
+  rpc ValidateVehicleOwnership (ValidateVehicleOwnershipRequest) returns (ValidateVehicleOwnershipResponse);
+
+  // [AI] get_my_vehicles; used to check the plate before drafting a reservation (no plate guessing).
+  rpc ListVehiclesByOwner (ListVehiclesByOwnerRequest) returns (ListVehiclesByOwnerResponse);
+}
+
+message GetVehicleByIdRequest {
+  string vehicle_id = 1;
+}
+
+message GetVehicleByPlateRequest {
+  string license_plate = 1;       // [AI] suggest matching after normalisation: strip non-alphanumerics, uppercase
+}
+
+message GetVehicleByIdResponse {
+  string vehicle_id = 1;
+  string owner_user_id = 2;
+  string license_plate = 3;       // displayed as "51F-888.38" – same format as vision-service
+  string brand = 4;
+  string model = 5;
+  string vehicle_type = 6;
+  bool is_active = 7;
+
+  string color = 8;               // [AI] "my white car"
+  bool is_electric = 9;           // [AI] suggest lots with chargers
+}
+
+message ValidateVehicleOwnershipRequest {
+  string vehicle_id = 1;
+  string user_id = 2;
+}
+
+message ValidateVehicleOwnershipResponse {
+  bool is_owner = 1;
+  string message = 2;
+}
+
+// ───────────────────────────── [AI] ─────────────────────────────
+
+message ListVehiclesByOwnerRequest {
+  string user_id = 1;
+}
+
+message ListVehiclesByOwnerResponse {
+  repeated GetVehicleByIdResponse vehicles = 1;
+}

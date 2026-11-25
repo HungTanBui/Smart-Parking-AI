@@ -1,0 +1,2351 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Smart Parking – Vision Service",
+  "description": "Vietnamese license plate and vehicle type recognition from camera / uploaded images.",
+  "version": "2.0.0"
+ },
+ "paths": {
+  "/health": {
+   "get": {
+    "tags": [
+     "Health"
+    ],
+    "summary": "Check that the service is up",
+    "operationId": "health_health_get",
+    "responses": {
+     "200": {
+      "description": "Service is ready",
+      "content": {
+       "application/json": {
+        "schema": {},
+        "examples": {
+         "ok": {
+          "summary": "Service is ready",
+          "value": {
+           "status": "ok"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/plates/recognize": {
+   "post": {
+    "tags": [
+     "Plates"
+    ],
+    "summary": "Read the plate in one image",
+    "description": "Detect vehicles → detect plates → read the text. Every processed image returns **200**: `autoAccepted = true` when the reading is confident enough to be processed automatically (≥ 0.90 and the same plate on re-reads with tighter crops); otherwise `autoAccepted = false` and `errorCode` says why (`LOW_CONFIDENCE` – staff confirms `plate`; `MULTIPLE_PLATES` – another clear plate with a different number is in the image, staff confirms which vehicle is at the gate; `PLATE_NOT_READ` – `plate` is null, staff types it). One plate per image: the clearest plate that sits on a vehicle. For a camera, send a frame every ~0.5 s until `autoAccepted = true`.",
+    "operationId": "recognize_api_v1_plates_recognize_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RecognizeRequest"
+       },
+       "examples": {
+        "data_url": {
+         "summary": "Gate camera image (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         },
+         "description": "JPEG/PNG up to 8 MB. Resize the long side to ≤ 1600 px before sending."
+        },
+        "raw_base64": {
+         "summary": "Plain base64 (no data: prefix)",
+         "value": {
+          "image": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U..."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Image processed (check autoAccepted / errorCode)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_PlateResult_"
+        },
+        "examples": {
+         "auto_accepted": {
+          "summary": "Confident read → may be processed automatically",
+          "value": {
+           "success": true,
+           "message": "Nhận diện biển số thành công.",
+           "data": {
+            "plate": "51G-999.99",
+            "confidence": 0.987,
+            "autoAccepted": true,
+            "vehicleType": "Car",
+            "bodyType": "Sedan",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "autoAccepted = true only when confidence ≥ 0.90, nothing had to be guessed, the plate sits on a vehicle and re-reads with tighter crops give the same plate."
+         },
+         "low_confidence": {
+          "summary": "Read but not sure → staff confirms",
+          "value": {
+           "success": true,
+           "message": "Đọc được biển số nhưng độ tin cậy thấp – cần nhân viên xác nhận.",
+           "errorCode": "LOW_CONFIDENCE",
+           "data": {
+            "plate": "36A-434.30",
+            "confidence": 0.712,
+            "autoAccepted": false,
+            "vehicleType": "Car",
+            "bodyType": "SUV",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Show plate + croppedImage to staff to confirm or correct."
+         },
+         "multiple_plates": {
+          "summary": "Several clear plates with different numbers → staff confirms which vehicle",
+          "value": {
+           "success": true,
+           "message": "Ảnh có nhiều biển số rõ – cần nhân viên xác nhận xe đang ở cổng.",
+           "errorCode": "MULTIPLE_PLATES",
+           "data": {
+            "plate": "30G-976.07",
+            "confidence": 0.954,
+            "autoAccepted": false,
+            "vehicleType": "Car",
+            "bodyType": "Sedan",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "plate is the clearest plate on a vehicle, but another plate of similar size reads as a different valid plate, so the AI cannot tell which vehicle is at the gate."
+         },
+         "plate_not_read": {
+          "summary": "Vehicle found but the plate could not be read → staff types it",
+          "value": {
+           "success": true,
+           "message": "Phát hiện được xe nhưng ảnh chưa đủ rõ để đọc biển số.",
+           "errorCode": "PLATE_NOT_READ",
+           "data": {
+            "confidence": 0.0,
+            "autoAccepted": false,
+            "vehicleType": "Car",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "plate = null; croppedImage is the area where the plate was expected."
+         },
+         "motorbike": {
+          "summary": "Motorbike (bodyType only for passenger cars)",
+          "value": {
+           "success": true,
+           "message": "Nhận diện biển số thành công.",
+           "data": {
+            "plate": "59X1-123.45",
+            "confidence": 0.971,
+            "autoAccepted": true,
+            "vehicleType": "Motorbike",
+            "croppedImage": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUG..."
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/spots/analyze": {
+   "post": {
+    "tags": [
+     "Spots"
+    ],
+    "summary": "Which spots are occupied, and by the booked vehicle (wrong-spot parking)",
+    "description": "Parking-area camera image + list of spots (polygons on the image). Returns each spot's status: Empty / ReservedEmpty / Ok / WrongVehicle / WrongType / Unexpected / Unverified. The AI only warns (`needsReview`); the Backend decides what to do.",
+    "operationId": "analyze_spots_api_v1_spots_analyze_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AnalyzeSpotsRequest"
+       },
+       "examples": {
+        "two_spots": {
+         "summary": "Parking-area image + 2 spots (one booked, one free)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U...",
+          "spots": [
+           {
+            "spotId": "B2-07",
+            "polygon": [
+             [
+              412,
+              300
+             ],
+             [
+              520,
+              298
+             ],
+             [
+              530,
+              410
+             ],
+             [
+              405,
+              415
+             ]
+            ],
+            "expectedPlate": "51F-888.38",
+            "allowedVehicleTypes": [
+             "Car"
+            ],
+            "reservedOnly": false
+           },
+           {
+            "spotId": "B2-08",
+            "polygon": [
+             [
+              522,
+              298
+             ],
+             [
+              630,
+              296
+             ],
+             [
+              642,
+              408
+             ],
+             [
+              532,
+              410
+             ]
+            ],
+            "allowedVehicleTypes": [
+             "Car"
+            ],
+            "reservedOnly": false
+           }
+          ]
+         },
+         "description": "polygon: corners of the spot in the image (pixels), in order around the spot. expectedPlate: plate of the reservation / session assigned to the spot; null = free spot (no plate reading, faster)."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Image processed (check autoAccepted / errorCode)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_SpotsResult_"
+        },
+        "examples": {
+         "ok_and_free": {
+          "summary": "Booked spot has the right vehicle, the next one is empty",
+          "value": {
+           "success": true,
+           "message": "Phân tích ô đỗ thành công.",
+           "data": {
+            "spots": [
+             {
+              "spotId": "B2-07",
+              "occupied": true,
+              "occupancyScore": 0.82,
+              "vehicleType": "Car",
+              "vehicleScore": 0.91,
+              "bodyType": "Sedan",
+              "plate": "51F-888.38",
+              "plateCandidate": "51F-888.38",
+              "status": "Ok",
+              "needsReview": false,
+              "message": "Đúng xe đã đặt."
+             },
+             {
+              "spotId": "B2-08",
+              "occupied": false,
+              "occupancyScore": 0.0,
+              "vehicleScore": 0.0,
+              "status": "Empty",
+              "needsReview": false,
+              "message": "Ô trống."
+             }
+            ],
+            "vehicles": 1
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "wrong_vehicle": {
+          "summary": "Wrong-spot parking: a different plate than the booked one",
+          "value": {
+           "success": true,
+           "message": "Phân tích ô đỗ thành công.",
+           "data": {
+            "spots": [
+             {
+              "spotId": "B2-07",
+              "occupied": true,
+              "occupancyScore": 0.79,
+              "vehicleType": "Car",
+              "vehicleScore": 0.88,
+              "bodyType": "SUV",
+              "plate": "30G-916.32",
+              "plateCandidate": "30G-916.32",
+              "status": "WrongVehicle",
+              "needsReview": true,
+              "message": "Xe 30G-916.32 đỗ vào ô đã đặt cho 51F-888.38."
+             }
+            ],
+            "vehicles": 1
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "The AI only warns – the Backend decides whether to record a violation. If the plate is uncertain, status = Unverified."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/faces/enroll": {
+   "post": {
+    "tags": [
+     "Faces"
+    ],
+    "summary": "Build a face template with liveness from 2–6 frames (staff face enrollment)",
+    "description": "Enrollment requires a clear frontal frame followed by a head turn for liveness. A printed photo or a photo on a screen is rejected with `LIVENESS_FAILED`. Returns a template the Backend stores **encrypted** with the user (biometric data – only with the staff member's consent) and sends back to /api/v1/faces/verify. Nothing is stored here. A frame that cannot be used → **400** with the reason in `errorCode`.",
+    "operationId": "enroll_face_api_v1_faces_enroll_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EnrollFaceRequest"
+       },
+       "examples": {
+        "turn_left": {
+         "summary": "3 frames looking straight + 2 frames turning left",
+         "value": {
+          "images": [
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+          ],
+          "challenge": "turnLeft"
+         },
+         "description": "Frames are taken in one go: first look straight, then turn to the person's own left. Not mirrored, long side ≤ 800 px."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Template built",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_FaceEnrollment_"
+        },
+        "examples": {
+         "enrolled": {
+          "summary": "Template built",
+          "value": {
+           "success": true,
+           "message": "Đăng ký khuôn mặt thành công.",
+           "data": {
+            "template": "sface-2021dec.AAAAPZqZmT3NzEw+...",
+            "imageCount": 3
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Store template encrypted with the user (biometric data, Decree 13/2023) – the vision service keeps nothing."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "A frame cannot be used, invalid image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "no_face": {
+          "summary": "A frame has no usable face",
+          "value": {
+           "success": false,
+           "message": "Ảnh 2: Không thấy khuôn mặt trong ảnh – hãy nhìn thẳng vào camera.",
+           "errorCode": "FACE_NOT_FOUND",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for MULTIPLE_FACES, FACE_TOO_SMALL, FACE_BLURRY, FACE_TOO_DARK, FACE_TOO_BRIGHT, FACE_NOT_FRONTAL, FACE_INCONSISTENT (frames of different people) and LIVENESS_FAILED. The message starts with the photo number when a specific frame failed."
+         },
+         "liveness_failed": {
+          "summary": "Head did not turn (printed photo or photo on a screen?)",
+          "value": {
+           "success": false,
+           "message": "Chưa xác nhận được người thật – hãy quay đầu theo hướng dẫn rồi thử lại.",
+           "errorCode": "LIVENESS_FAILED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type, fewer than 2 or more than 6 frames)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/faces/verify": {
+   "post": {
+    "tags": [
+     "Faces"
+    ],
+    "summary": "Check that the person in front of the camera is the enrolled staff member",
+    "description": "Every processed request returns **200**: `matched = true` when the most frontal frame matches the template (cosine ≥ `threshold`) and, with 2–5 frames, the head turned enough (`livenessPassed`) – a printed photo or a photo on a screen does not pass. Otherwise `matched = false` and `errorCode` says why (`FACE_MISMATCH`, `LIVENESS_FAILED`, `FACE_NOT_FOUND`, ...). The AI only answers; the Backend decides whether to record the attendance or send it to a manager. A video replay can still pass liveness, so keep the geofence and manager review.",
+    "operationId": "verify_face_api_v1_faces_verify_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VerifyFaceRequest"
+       },
+       "examples": {
+        "with_liveness": {
+         "summary": "3 frames while turning the head left (match + liveness)",
+         "value": {
+          "template": "sface-2021dec.AAAAPZqZmT3NzEw+...",
+          "images": [
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0...",
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+          ],
+          "challenge": "turnLeft"
+         },
+         "description": "Frames ~0.3 s apart: looking straight, then turning to the person's own left. challenge is picked at random by the Backend; null = any direction."
+        },
+        "single_photo": {
+         "summary": "1 photo (face match only, no liveness)",
+         "value": {
+          "template": "sface-2021dec.AAAAPZqZmT3NzEw+...",
+          "images": [
+           "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Request processed (check matched / errorCode)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_FaceVerification_"
+        },
+        "examples": {
+         "matched_live": {
+          "summary": "Same person, liveness passed",
+          "value": {
+           "success": true,
+           "message": "Khuôn mặt khớp.",
+           "data": {
+            "matched": true,
+            "score": 0.712,
+            "threshold": 0.363,
+            "livenessChecked": true,
+            "livenessPassed": true
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "matched_single": {
+          "summary": "Same person, 1 photo (liveness not checked)",
+          "value": {
+           "success": true,
+           "message": "Khuôn mặt khớp.",
+           "data": {
+            "matched": true,
+            "score": 0.684,
+            "threshold": 0.363,
+            "livenessChecked": false
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "The Backend decides whether a match without liveness is enough (e.g. send it for manager review)."
+         },
+         "mismatch": {
+          "summary": "Another person",
+          "value": {
+           "success": true,
+           "message": "Khuôn mặt không khớp với khuôn mặt đã đăng ký.",
+           "errorCode": "FACE_MISMATCH",
+           "data": {
+            "matched": false,
+            "score": 0.118,
+            "threshold": 0.363,
+            "livenessChecked": true,
+            "livenessPassed": true
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "liveness_failed": {
+          "summary": "Head did not turn (photo held up to the camera?)",
+          "value": {
+           "success": true,
+           "message": "Chưa xác nhận được người thật – hãy quay đầu theo hướng dẫn rồi thử lại.",
+           "errorCode": "LIVENESS_FAILED",
+           "data": {
+            "matched": false,
+            "score": 0.655,
+            "threshold": 0.363,
+            "livenessChecked": true,
+            "livenessPassed": false
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "no_face": {
+          "summary": "No usable face in a frame",
+          "value": {
+           "success": true,
+           "message": "Ảnh 1: Không thấy khuôn mặt trong ảnh – hãy nhìn thẳng vào camera.",
+           "errorCode": "FACE_NOT_FOUND",
+           "data": {
+            "matched": false,
+            "threshold": 0.363,
+            "livenessChecked": true
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for MULTIPLE_FACES, FACE_TOO_SMALL, FACE_BLURRY, FACE_TOO_DARK, FACE_TOO_BRIGHT, FACE_NOT_FRONTAL (no frame looks straight) and FACE_INCONSISTENT (frames show different people)."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid template, image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "template_invalid": {
+          "summary": "Template broken or from another model version → enroll again",
+          "value": {
+           "success": false,
+           "message": "Mẫu khuôn mặt không hợp lệ hoặc thuộc phiên bản model khác – cần đăng ký lại khuôn mặt.",
+           "errorCode": "TEMPLATE_INVALID",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type, more than 5 images)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/faces/check": {
+   "post": {
+    "tags": [
+     "Faces"
+    ],
+    "summary": "Check face position for guided capture (no face template)",
+    "description": "Fast pose check of ONE small frame for the guided capture page, which polls it ~4 times per second and captures a frame only when the answer says so: wait for `frontal = true` (looking straight), then wait for `yaw` to reach the requested side (turn left: `yaw` > 0, turn right: `yaw` < 0, the person's own side, image not mirrored). Uses the same face picking, quality rules and yaw as enroll / verify, so a frame that is ready here passes there. No face template is computed and nothing is stored or logged. Every readable image returns **200**: `issue` is null when the frame is usable, otherwise `FACE_NOT_FOUND`, `MULTIPLE_FACES` (no face picked: `yaw` and `box` are null) or `FACE_TOO_SMALL` / `FACE_TOO_DARK` / `FACE_TOO_BRIGHT` / `FACE_BLURRY` (face picked: `yaw` and `box` are filled, so the page can still draw the box and show the hint). `FACE_NOT_FRONTAL` is never returned – turning is expected. A broken image → **400**.",
+    "operationId": "check_face_api_v1_faces_check_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CheckFaceRequest"
+       },
+       "examples": {
+        "frame": {
+         "summary": "One small frame from the live camera (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+         },
+         "description": "Sent ~4 times per second by the guided capture page. Not mirrored, long side ~480 px."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Frame checked (read faceFound / issue / yaw)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_FaceCheckResult_"
+        },
+        "examples": {
+         "frontal": {
+          "summary": "Looking straight – ready to capture",
+          "value": {
+           "success": true,
+           "message": "Tư thế hợp lệ.",
+           "data": {
+            "faceFound": true,
+            "yaw": 0.042,
+            "frontal": true,
+            "box": {
+             "x": 212.0,
+             "y": 96.5,
+             "width": 180.2,
+             "height": 221.7
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "frontal = true: no issue and |yaw| ≤ 0.15, the same limit enroll / verify use. Capture the frame."
+         },
+         "turned_left": {
+          "summary": "Head turned to the person's own left – ready for the turn step",
+          "value": {
+           "success": true,
+           "message": "Tư thế hợp lệ.",
+           "data": {
+            "faceFound": true,
+            "yaw": 0.31,
+            "frontal": false,
+            "box": {
+             "x": 230.4,
+             "y": 101.0,
+             "width": 172.6,
+             "height": 214.3
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "yaw > 0 = the person's own left (image not mirrored), yaw < 0 = right. frontal is false here, so the page decides the turn from yaw (liveness needs the frames to differ by ≥ 0.15)."
+         },
+         "too_dark": {
+          "summary": "Face found but the image is too dark – the box is still returned",
+          "value": {
+           "success": true,
+           "message": "Ảnh quá tối – hãy ra chỗ sáng hơn.",
+           "errorCode": "FACE_TOO_DARK",
+           "data": {
+            "faceFound": true,
+            "issue": "FACE_TOO_DARK",
+            "yaw": 0.02,
+            "frontal": false,
+            "box": {
+             "x": 208.9,
+             "y": 99.3,
+             "width": 176.0,
+             "height": 218.2
+            },
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for FACE_TOO_SMALL, FACE_TOO_BRIGHT and FACE_BLURRY: faceFound = true, yaw and box filled so the page can draw the box and show the hint."
+         },
+         "no_face": {
+          "summary": "No usable face in the frame",
+          "value": {
+           "success": true,
+           "message": "Không thấy khuôn mặt trong ảnh – hãy nhìn thẳng vào camera.",
+           "errorCode": "FACE_NOT_FOUND",
+           "data": {
+            "faceFound": false,
+            "issue": "FACE_NOT_FOUND",
+            "frontal": false,
+            "imageWidth": 480,
+            "imageHeight": 360
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape for MULTIPLE_FACES (two similar faces): faceFound = false, yaw and box = null."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Image too large",
+      "content": {
+       "application/json": {
+        "examples": {
+         "too_large": {
+          "summary": "Image over 8 MB",
+          "value": {
+           "success": false,
+           "message": "Ảnh tối đa 8 MB.",
+           "errorCode": "IMAGE_TOO_LARGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/registrations/read": {
+   "post": {
+    "tags": [
+     "Registrations"
+    ],
+    "summary": "Read plate, brand, model code and colour from a vehicle registration certificate",
+    "description": "Photo of a Vietnamese car / motorbike registration certificate (cà vẹt) → exactly four values: `plate`, `brand`, `modelCode`, `color`. Nothing else on the card (owner, address, engine / chassis numbers) is read, returned, logged or stored. A value that cannot be read is `null`; `fields.<name>.needsReview = true` means staff should check or type it (always true for `null`). The brand is snapped to a list of brands sold in Vietnam; an unknown brand comes back as read with `needsReview = true`. A photo with no readable value at all (blank template, not a certificate, too blurry) → **400** `REGISTRATION_UNREADABLE`.",
+    "operationId": "read_registration_api_v1_registrations_read_post",
+    "parameters": [
+     {
+      "name": "x-api-key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Api-Key"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegistrationRequest"
+       },
+       "examples": {
+        "card": {
+         "summary": "Photo of the certificate (data URL)",
+         "value": {
+          "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODw0..."
+         },
+         "description": "Flat, well lit, the whole card in frame. Long side 1600–2500 px reads best; a small image is enlarged and a card photographed sideways or upside down is rotated automatically."
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Certificate read (check fields.*.needsReview)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiResponse_RegistrationResult_"
+        },
+        "examples": {
+         "car": {
+          "summary": "Car card, all four values read",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "plate": "71F-000.76",
+            "brand": "Hyundai",
+            "modelCode": "SOLATI",
+            "color": "Bạc",
+            "fields": {
+             "plate": {
+              "confidence": 0.93,
+              "needsReview": false
+             },
+             "brand": {
+              "confidence": 0.91,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.88,
+              "needsReview": false
+             },
+             "color": {
+              "confidence": 0.86,
+              "needsReview": false
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "plate_blurred": {
+          "summary": "Plate blurred (the card's plate is often masked) → plate null, staff types it",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "brand": "Isuzu",
+            "modelCode": "QKR77HE4",
+            "color": "Trắng",
+            "fields": {
+             "plate": {
+              "confidence": 0.0,
+              "needsReview": true
+             },
+             "brand": {
+              "confidence": 0.9,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.82,
+              "needsReview": false
+             },
+             "color": {
+              "confidence": 0.88,
+              "needsReview": false
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "Same shape whenever a value cannot be read: the value is null, confidence 0 and needsReview true."
+         },
+         "needs_review": {
+          "summary": "Motorbike card read with doubt → staff checks the flagged fields",
+          "value": {
+           "success": true,
+           "message": "Đọc giấy đăng ký xe thành công.",
+           "data": {
+            "plate": "59H2-204.88",
+            "brand": "Honda",
+            "modelCode": "PCX",
+            "color": "Xanh Đen",
+            "fields": {
+             "plate": {
+              "confidence": 0.74,
+              "needsReview": true
+             },
+             "brand": {
+              "confidence": 0.9,
+              "needsReview": false
+             },
+             "modelCode": {
+              "confidence": 0.66,
+              "needsReview": true
+             },
+             "color": {
+              "confidence": 0.71,
+              "needsReview": true
+             }
+            }
+           },
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          },
+          "description": "needsReview = true when the plate needed an OCR fix, the model code is uncertain or a colour word was guessed from a noisy read."
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid image, unreadable certificate or JSON",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unreadable": {
+          "summary": "Blank template / not a certificate / too blurry",
+          "value": {
+           "success": false,
+           "message": "Không đọc được giấy đăng ký xe – chụp rõ, đủ sáng, thẳng mặt sau rồi thử lại.",
+           "errorCode": "REGISTRATION_UNREADABLE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_image": {
+          "summary": "Broken file / not an image",
+          "value": {
+           "success": false,
+           "message": "Ảnh không hợp lệ hoặc không giải mã được.",
+           "errorCode": "INVALID_IMAGE",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         },
+         "invalid_request": {
+          "summary": "Bad JSON (missing field, wrong type)",
+          "value": {
+           "success": false,
+           "message": "Request không hợp lệ – kiểm tra JSON (trường bắt buộc, kiểu dữ liệu).",
+           "errorCode": "INVALID_REQUEST",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Missing / wrong X-Api-Key",
+      "content": {
+       "application/json": {
+        "examples": {
+         "unauthorized": {
+          "summary": "Missing / wrong X-Api-Key (when VISION_API_KEY is set)",
+          "value": {
+           "success": false,
+           "message": "Thiếu hoặc sai X-Api-Key.",
+           "errorCode": "UNAUTHORIZED",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Server error",
+      "content": {
+       "application/json": {
+        "examples": {
+         "internal": {
+          "summary": "Unexpected error (details only in the log)",
+          "value": {
+           "success": false,
+           "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại.",
+           "errorCode": "INTERNAL_ERROR",
+           "timestamp": "2026-10-19T04:38:02.352Z"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "AnalyzeSpotsRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "Parking-area camera image, base64 or data URL"
+     },
+     "spots": {
+      "items": {
+       "$ref": "#/components/schemas/SpotIn"
+      },
+      "type": "array",
+      "maxItems": 200,
+      "minItems": 1,
+      "title": "Spots"
+     }
+    },
+    "type": "object",
+    "required": [
+     "image",
+     "spots"
+    ],
+    "title": "AnalyzeSpotsRequest"
+   },
+   "ApiResponse_FaceCheckResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceCheckResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[FaceCheckResult]"
+   },
+   "ApiResponse_FaceEnrollment_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceEnrollment"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[FaceEnrollment]"
+   },
+   "ApiResponse_FaceVerification_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceVerification"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[FaceVerification]"
+   },
+   "ApiResponse_PlateResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PlateResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[PlateResult]"
+   },
+   "ApiResponse_RegistrationResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RegistrationResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[RegistrationResult]"
+   },
+   "ApiResponse_SpotsResult_": {
+    "properties": {
+     "success": {
+      "type": "boolean",
+      "title": "Success"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     },
+     "errorCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Errorcode"
+     },
+     "data": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SpotsResult"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     }
+    },
+    "type": "object",
+    "required": [
+     "success",
+     "message"
+    ],
+    "title": "ApiResponse[SpotsResult]"
+   },
+   "CheckFaceRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "One small frame as base64 or data URL, as the camera captures it (NOT mirrored). Sent several times per second by the guided capture page; a long side of ~480 px is enough."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "CheckFaceRequest"
+   },
+   "EnrollFaceRequest": {
+    "properties": {
+     "images": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 6,
+      "minItems": 2,
+      "title": "Images",
+      "description": "2–6 frames taken in one go: first look straight at the camera (1–3 frames), then turn the head (the direction in challenge when given). Selfie as base64 or data URL, as the camera captures it (NOT mirrored). Resize the long side to ≤ 800 px; the face should fill at least 80 px."
+     },
+     "challenge": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "turnLeft",
+         "turnRight"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Challenge",
+      "description": "Direction the Backend asked the person to turn (their own left / right). null = any direction"
+     }
+    },
+    "type": "object",
+    "required": [
+     "images"
+    ],
+    "title": "EnrollFaceRequest"
+   },
+   "FaceBox": {
+    "properties": {
+     "x": {
+      "type": "number",
+      "title": "X",
+      "description": "Left edge of the face box in the image (pixels, 1 decimal)"
+     },
+     "y": {
+      "type": "number",
+      "title": "Y",
+      "description": "Top edge of the face box in the image (pixels, 1 decimal)"
+     },
+     "width": {
+      "type": "number",
+      "title": "Width",
+      "description": "Width of the face box (pixels, 1 decimal)"
+     },
+     "height": {
+      "type": "number",
+      "title": "Height",
+      "description": "Height of the face box (pixels, 1 decimal)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "x",
+     "y",
+     "width",
+     "height"
+    ],
+    "title": "FaceBox"
+   },
+   "FaceCheckResult": {
+    "properties": {
+     "faceFound": {
+      "type": "boolean",
+      "title": "Facefound",
+      "description": "true = one face was picked (it may still have an issue); false = none or several comparable faces (issue FACE_NOT_FOUND | MULTIPLE_FACES)"
+     },
+     "issue": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Issue",
+      "description": "null = usable frame; else FACE_NOT_FOUND | MULTIPLE_FACES | FACE_TOO_SMALL | FACE_TOO_DARK | FACE_TOO_BRIGHT | FACE_BLURRY. Never FACE_NOT_FRONTAL: turning the head is expected, decide with yaw"
+     },
+     "yaw": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Yaw",
+      "description": "Head turn (3 decimals): 0 = looking straight, positive = the person turned to their own LEFT (image not mirrored), negative = RIGHT; same measure and frontal limit as enroll / verify; null when no face was picked"
+     },
+     "frontal": {
+      "type": "boolean",
+      "title": "Frontal",
+      "description": "true = no issue and |yaw| <= the frontal limit (0.15): the server accepts this frame as a straight-looking frame"
+     },
+     "box": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FaceBox"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Picked face box on the image, to draw it; null when no face was picked"
+     },
+     "imageWidth": {
+      "type": "integer",
+      "title": "Imagewidth",
+      "description": "Width of the received image (pixels), to scale the box"
+     },
+     "imageHeight": {
+      "type": "integer",
+      "title": "Imageheight",
+      "description": "Height of the received image (pixels), to scale the box"
+     }
+    },
+    "type": "object",
+    "required": [
+     "faceFound",
+     "issue",
+     "yaw",
+     "frontal",
+     "box",
+     "imageWidth",
+     "imageHeight"
+    ],
+    "title": "FaceCheckResult"
+   },
+   "FaceEnrollment": {
+    "properties": {
+     "template": {
+      "type": "string",
+      "title": "Template",
+      "description": "Face template ('sface-2021dec.' + base64). Biometric data: the Backend stores it encrypted, only with the staff member's consent, and sends it back to verify"
+     },
+     "imageCount": {
+      "type": "integer",
+      "title": "Imagecount",
+      "description": "Number of frontal frames the template was built from"
+     }
+    },
+    "type": "object",
+    "required": [
+     "template",
+     "imageCount"
+    ],
+    "title": "FaceEnrollment"
+   },
+   "FaceVerification": {
+    "properties": {
+     "matched": {
+      "type": "boolean",
+      "title": "Matched",
+      "description": "true = same person as the template (and liveness passed when it was checked)"
+     },
+     "score": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Score",
+      "description": "Cosine similarity between the most frontal frame and the template (-1..1); null when no face could be compared"
+     },
+     "threshold": {
+      "type": "number",
+      "title": "Threshold",
+      "description": "score ≥ threshold → same person (VISION_FACE_MATCH_THRESHOLD)"
+     },
+     "livenessChecked": {
+      "type": "boolean",
+      "title": "Livenesschecked",
+      "description": "true when 2 or more frames were sent"
+     },
+     "livenessPassed": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Livenesspassed",
+      "description": "null when not checked"
+     }
+    },
+    "type": "object",
+    "required": [
+     "matched",
+     "score",
+     "threshold",
+     "livenessChecked",
+     "livenessPassed"
+    ],
+    "title": "FaceVerification"
+   },
+   "PlateResult": {
+    "properties": {
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Plate as read (e.g. 51G-999.99); null when no plate could be read"
+     },
+     "confidence": {
+      "type": "number",
+      "title": "Confidence",
+      "description": "Average OCR confidence of the plate characters (0..1); 0 when no plate could be read. autoAccepted needs >= VISION_AUTO_ACCEPT_CONFIDENCE (0.90) plus agreeing re-reads, so a high value alone does not mean auto accepted"
+     },
+     "autoAccepted": {
+      "type": "boolean",
+      "title": "Autoaccepted",
+      "description": "true = confident enough to be processed automatically; false = staff must confirm / type the plate (errorCode: LOW_CONFIDENCE | MULTIPLE_PLATES | PLATE_NOT_READ)"
+     },
+     "vehicleType": {
+      "type": "string",
+      "title": "Vehicletype",
+      "description": "Car | Motorbike | Truck | Bus | Unknown"
+     },
+     "bodyType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bodytype",
+      "description": "Car body type: Sedan | SUV | Hatchback | Pickup | Van; null when not a passenger car or the model is unsure"
+     },
+     "croppedImage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Croppedimage",
+      "description": "Cropped plate image (JPEG data URL) to show next to the result"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "confidence",
+     "autoAccepted",
+     "vehicleType",
+     "croppedImage"
+    ],
+    "title": "PlateResult"
+   },
+   "RecognizeRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "JPEG/PNG image as base64 (a data URL 'data:image/jpeg;base64,...' is also accepted)."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "RecognizeRequest"
+   },
+   "RegistrationFieldInfo": {
+    "properties": {
+     "confidence": {
+      "type": "number",
+      "title": "Confidence",
+      "description": "OCR confidence of the value (0..1, 3 decimals); 0 when the value is null"
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview",
+      "description": "true = staff should check or type the value (always true when it is null)"
+     }
+    },
+    "type": "object",
+    "required": [
+     "confidence",
+     "needsReview"
+    ],
+    "title": "RegistrationFieldInfo"
+   },
+   "RegistrationFieldsInfo": {
+    "properties": {
+     "plate": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "brand": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "modelCode": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     },
+     "color": {
+      "$ref": "#/components/schemas/RegistrationFieldInfo"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "brand",
+     "modelCode",
+     "color"
+    ],
+    "title": "RegistrationFieldsInfo"
+   },
+   "RegistrationRequest": {
+    "properties": {
+     "image": {
+      "type": "string",
+      "title": "Image",
+      "description": "Photo of the vehicle registration certificate (cà vẹt) as base64 or data URL: the side with Nhãn hiệu / Số loại / Màu sơn / Biển số, flat, well lit, the whole card in frame. A phone photo with a long side of 600–2000 px reads well; images under 480 px are enlarged automatically."
+     }
+    },
+    "type": "object",
+    "required": [
+     "image"
+    ],
+    "title": "RegistrationRequest"
+   },
+   "RegistrationResult": {
+    "properties": {
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Plate as printed on the card (e.g. 71F-000.76); null when blurred / unreadable"
+     },
+     "brand": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Brand",
+      "description": "Brand snapped to the known list (Hyundai, VinFast, Mercedes-Benz...); an unknown brand is returned as read, title-cased, with needsReview = true"
+     },
+     "modelCode": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Modelcode",
+      "description": "Model code (Số loại) as read, upper case, e.g. SOLATI, QKR77HE4"
+     },
+     "color": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Color",
+      "description": "Colour words in Vietnamese with diacritics, in card order (Trắng Đen)"
+     },
+     "fields": {
+      "$ref": "#/components/schemas/RegistrationFieldsInfo",
+      "description": "Confidence and review flag of each of the four values"
+     }
+    },
+    "type": "object",
+    "required": [
+     "plate",
+     "brand",
+     "modelCode",
+     "color",
+     "fields"
+    ],
+    "title": "RegistrationResult"
+   },
+   "SpotIn": {
+    "properties": {
+     "spotId": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Spotid"
+     },
+     "polygon": {
+      "items": {
+       "prefixItems": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "number"
+        }
+       ],
+       "type": "array",
+       "maxItems": 2,
+       "minItems": 2
+      },
+      "type": "array",
+      "maxItems": 32,
+      "minItems": 3,
+      "title": "Polygon",
+      "description": "Corners of the spot in the camera image (pixels), in order around the spot"
+     },
+     "expectedPlate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expectedplate",
+      "description": "Plate of the reservation / parking session assigned to the spot"
+     },
+     "allowedVehicleTypes": {
+      "items": {
+       "type": "string",
+       "enum": [
+        "Car",
+        "Motorbike",
+        "Truck",
+        "Bus"
+       ]
+      },
+      "type": "array",
+      "title": "Allowedvehicletypes"
+     },
+     "reservedOnly": {
+      "type": "boolean",
+      "title": "Reservedonly",
+      "description": "Spot reserved for pre-booked vehicles only",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "spotId",
+     "polygon"
+    ],
+    "title": "SpotIn"
+   },
+   "SpotOut": {
+    "properties": {
+     "spotId": {
+      "type": "string",
+      "title": "Spotid"
+     },
+     "occupied": {
+      "type": "boolean",
+      "title": "Occupied"
+     },
+     "occupancyScore": {
+      "type": "number",
+      "title": "Occupancyscore",
+      "description": "Share of the spot area covered by a vehicle (0..1)"
+     },
+     "vehicleType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Vehicletype",
+      "description": "Car | Motorbike | Truck | Bus – vehicle in the spot"
+     },
+     "vehicleScore": {
+      "type": "number",
+      "title": "Vehiclescore"
+     },
+     "bodyType": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bodytype",
+      "description": "Car body type (Sedan | SUV | ...), null when unknown"
+     },
+     "plate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plate",
+      "description": "Plate read with enough confidence"
+     },
+     "plateCandidate": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Platecandidate"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "description": "Empty | ReservedEmpty | Ok | Unexpected | WrongVehicle | WrongType | Unverified"
+     },
+     "needsReview": {
+      "type": "boolean",
+      "title": "Needsreview",
+      "description": "Staff should check – the AI only warns, it never acts on its own"
+     },
+     "message": {
+      "type": "string",
+      "title": "Message"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spotId",
+     "occupied",
+     "occupancyScore",
+     "vehicleType",
+     "vehicleScore",
+     "plate",
+     "plateCandidate",
+     "status",
+     "needsReview",
+     "message"
+    ],
+    "title": "SpotOut"
+   },
+   "SpotsResult": {
+    "properties": {
+     "spots": {
+      "items": {
+       "$ref": "#/components/schemas/SpotOut"
+      },
+      "type": "array",
+      "title": "Spots"
+     },
+     "vehicles": {
+      "type": "integer",
+      "title": "Vehicles",
+      "description": "Number of vehicles detected in the image"
+     }
+    },
+    "type": "object",
+    "required": [
+     "spots",
+     "vehicles"
+    ],
+    "title": "SpotsResult"
+   },
+   "VerifyFaceRequest": {
+    "properties": {
+     "template": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Template",
+      "description": "Template returned by /api/v1/faces/enroll"
+     },
+     "images": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 5,
+      "minItems": 1,
+      "title": "Images",
+      "description": "1 photo = face match only. 2–5 frames taken while the person turns their head = face match + liveness check (a printed photo or a photo on a screen does not pass). Selfie as base64 or data URL, as the camera captures it (NOT mirrored). Resize the long side to ≤ 800 px; the face should fill at least 80 px."
+     },
+     "challenge": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "turnLeft",
+         "turnRight"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Challenge",
+      "description": "Direction the Backend asked the person to turn (their own left / right). null = any direction"
+     }
+    },
+    "type": "object",
+    "required": [
+     "template",
+     "images"
+    ],
+    "title": "VerifyFaceRequest"
+   }
+  }
+ }
+}

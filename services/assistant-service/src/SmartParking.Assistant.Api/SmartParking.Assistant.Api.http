@@ -1,0 +1,50 @@
+@host = http://localhost:5006
+# Development: impersonate a signed-in user via header (user001 | user002 | user003). Production uses a Bearer JWT.
+@devUser = user001
+
+### 1. Guest looks for nearby lots (GPS in District 1)
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+
+{
+  "message": "Tìm bãi gần đây còn chỗ, có mái che",
+  "location": { "latitude": 10.7769, "longitude": 106.7009 }
+}
+
+### 2. Signed-in user: where is my car
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "message": "Xe của tôi đang đỗ ở đâu?"
+}
+
+### 3. Build a reservation draft (send the conversationId from the previous response to keep context)
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "message": "Đặt cho tôi 2 tiếng ở Vincom lúc 18h tối mai, xe 51K-123.45",
+  "conversationId": null
+}
+
+### 4. Tap "Confirm" on the draft (use conversationId + actionId from step 3's response)
+POST {{host}}/api/assistant/conversations/<conversationId>/actions/<actionId>/confirm
+Content-Type: application/json
+X-Dev-User-Id: {{devUser}}
+
+{
+  "confirm": true
+}
+
+### 5. Voice channel (Speech-to-Text transcript) → short reply, no markdown
+POST {{host}}/api/assistant/chat
+Content-Type: application/json
+
+{
+  "message": "bãi nào gần nhất còn chỗ",
+  "channel": "voice",
+  "location": { "latitude": 10.7769, "longitude": 106.7009 }
+}
