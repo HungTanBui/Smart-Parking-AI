@@ -1,0 +1,1605 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trợ lý AI · Smart Parking</title>
+<!-- Same design system as the React web app (smart-parking-frontend/src/index.css): colour tokens, Be Vietnam Pro font, theme stored in localStorage "smart-parking-theme". -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('smart-parking-theme');
+      var theme = saved || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+      document.documentElement.setAttribute('data-theme', theme);
+    } catch (e) { document.documentElement.setAttribute('data-theme', 'dark'); }
+  })();
+</script>
+<style>
+  :root,
+  [data-theme="dark"] {
+    --bg-page: #0b0e0c;
+    --bg-surface: #000000;
+    --bg-surface-2: #18201b;
+    --bg-surface-3: #202a24;
+    --bg-surface-hover: #26332c;
+    --border-main: #1f2923;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-accent: rgba(34, 197, 94, 0.4);
+    --text-main: #f1f7f3;
+    --text-muted: #9ca3af;
+    --text-dim: #64748b;
+    --primary: #22c55e;
+    --primary-hover: #16a34a;
+    --primary-soft: rgba(34, 197, 94, 0.15);
+    --primary-glow: rgba(34, 197, 94, 0.35);
+    --on-primary: #052e16;
+    --status-avail: #22c55e;
+    --status-occ: #ef4444;
+    --status-res: #f59e0b;
+    --status-maint: #64748b;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  [data-theme="light"] {
+    --bg-page: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-surface-2: #f1f5f9;
+    --bg-surface-3: #e2e8f0;
+    --bg-surface-hover: #f1f5f9;
+    --border-main: #e2e8f0;
+    --border-subtle: #f1f5f9;
+    --border-accent: rgba(0, 135, 90, 0.3);
+    --text-main: #0f172a;
+    --text-muted: #4b5563;
+    --text-dim: #94a3b8;
+    --primary: #00875a;
+    --primary-hover: #00734c;
+    --primary-soft: rgba(0, 135, 90, 0.10);
+    --primary-glow: rgba(0, 135, 90, 0.20);
+    --on-primary: #ffffff;
+    --status-avail: #00875a;
+    --status-occ: #ef4444;
+    --status-res: #f59e0b;
+    --status-maint: #94a3b8;
+    --shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; min-width: 320px; background: var(--bg-page); color: var(--text-main);
+    font: 14px/1.5 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    transition: background-color .2s ease, color .2s ease;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  a { color: var(--primary); }
+  code, .mono { font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace; font-size: 12px; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-main); border-radius: 9999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); }
+  .icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.lg { width: 22px; height: 22px; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ── Khung trang ─────────────────────────────── */
+  .app { height: 100dvh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); overflow: hidden; }
+
+  .topbar {
+    display: flex; align-items: center; gap: 12px; padding: 12px 24px;
+    background: var(--bg-surface); border-bottom: 1px solid var(--border-main);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-logo {
+    width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--primary); color: var(--on-primary); font-weight: 900; font-size: 18px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid var(--border-main);
+    background: var(--bg-surface-2); color: var(--text-muted);
+  }
+  .pill.ok { background: var(--primary-soft); color: var(--primary); border-color: var(--border-accent); }
+  .pill.warn { background: rgba(245, 158, 11, .12); color: var(--status-res); border-color: rgba(245, 158, 11, .35); }
+  .pill.bad { background: rgba(239, 68, 68, .12); color: var(--status-occ); border-color: rgba(239, 68, 68, .35); }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+  #llmPill { min-width: 0; max-width: 100%; }
+  #llmPill span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .topbar .spacer { flex: 1; }
+  .icon-btn {
+    width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+    background: var(--bg-surface-2); border: 1px solid var(--border-main); color: var(--text-main);
+    transition: all .15s ease;
+  }
+  .icon-btn:hover { border-color: var(--border-accent); background: var(--bg-surface-hover); }
+  .user-chip { display: flex; align-items: center; gap: 8px; }
+  .user-chip select {
+    background: var(--bg-surface-2); border: 1px solid var(--border-main); border-radius: 12px;
+    padding: 8px 10px; max-width: 210px;
+  }
+  .avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); }
+
+  .scenario-bar {
+    display: flex; align-items: center; gap: 10px; padding: 8px 24px; overflow-x: auto;
+    background: var(--bg-page); border-bottom: 1px solid var(--border-main); scrollbar-width: none;
+  }
+  .scenario-bar::-webkit-scrollbar { display: none; }
+  .live {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 6px; white-space: nowrap;
+    font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+    color: var(--primary); border: 1px solid var(--border-accent); background: var(--primary-soft);
+  }
+  .scenario-bar .label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+  .chip {
+    padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap;
+    background: var(--bg-surface-2); border: 1px solid var(--border-main); color: var(--text-main); transition: all .15s ease;
+  }
+  .chip:hover { border-color: var(--border-accent); color: var(--primary); }
+  .chip.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 700; }
+  .chip .lock { opacity: .7; margin-left: 4px; }
+
+  .workspace { display: grid; grid-template-columns: 400px minmax(0, 1fr) 460px; min-height: 0; }
+  .panel { background: var(--bg-surface); min-height: 0; display: flex; flex-direction: column; }
+  .panel.left { border-right: 1px solid var(--border-main); }
+  .panel.right { border-left: 1px solid var(--border-main); }
+  .panel-scroll { overflow-y: auto; padding: 16px 20px; flex: 1; min-height: 0; }
+
+  .tabs {
+    display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; gap: 2px; border-radius: 12px; margin: 16px 20px 0;
+    background: var(--bg-surface-2); border: 1px solid var(--border-main); font-size: 12px; font-weight: 500; text-align: center;
+  }
+  .tabs button { border: 0; background: transparent; padding: 6px 4px; border-radius: 8px; color: var(--text-muted); }
+  .tabs button:hover { color: var(--text-main); }
+  .tabs button.active { background: var(--primary); color: var(--on-primary); font-weight: 700; }
+
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field > span { font-size: 12px; color: var(--text-muted); font-weight: 500; }
+  .input, .select {
+    width: 100%; padding: 9px 12px; border-radius: 12px; background: var(--bg-surface-2);
+    border: 1px solid var(--border-main); outline: none; transition: border-color .15s ease;
+  }
+  .input:focus, .select:focus { border-color: var(--primary); }
+  .search { position: relative; }
+  .search .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-dim); }
+  .search .input { padding-left: 36px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-main); cursor: pointer; margin-bottom: 10px; }
+  .check input { accent-color: var(--primary); width: 16px; height: 16px; }
+  .hint { font-size: 12px; color: var(--text-muted); margin: 0 0 12px; }
+  .hint.ok { color: var(--primary); } .hint.warn { color: var(--status-res); } .hint.bad { color: var(--status-occ); }
+  .section-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); margin: 18px 0 8px; }
+
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .metric { padding: 10px 6px; border-radius: 16px; background: var(--bg-surface-2); border: 1px solid var(--border-main); text-align: center; }
+  .metric b { display: block; font-size: 20px; font-weight: 900; letter-spacing: -0.02em; }
+  .metric b.accent { color: var(--primary); }
+  .metric span { font-size: 11px; color: var(--text-muted); font-weight: 500; }
+
+  .lot {
+    padding: 12px 14px; border-radius: 16px; background: var(--bg-surface-2); border: 1px solid var(--border-main);
+    margin-bottom: 8px; cursor: pointer; transition: border-color .15s ease, background .15s ease;
+  }
+  .lot:hover { border-color: var(--border-accent); background: var(--bg-surface-hover); }
+  .lot.selected { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+  .lot.mentioned { border-color: var(--status-res); }
+  .lot-head { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+  .lot-name { font-weight: 700; font-size: 14px; line-height: 1.35; }
+  .lot-addr { font-size: 12px; color: var(--text-muted); margin-top: 2px; display: flex; gap: 4px; }
+  .lot-addr .icon { width: 13px; height: 13px; margin-top: 2px; color: var(--primary); }
+  .lot-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 11px; }
+  .tag { padding: 2px 8px; border-radius: 999px; background: var(--bg-surface-3); color: var(--text-muted); font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+  .tag .icon { width: 12px; height: 12px; }
+  .tag.avail { background: var(--primary-soft); color: var(--primary); }
+  .tag.full { background: rgba(239, 68, 68, .12); color: var(--status-occ); }
+  .tag.closed { background: rgba(100, 116, 139, .15); color: var(--status-maint); }
+  .tag.mention { background: rgba(245, 158, 11, .14); color: var(--status-res); }
+  .lot-dist { font-size: 12px; font-weight: 700; color: var(--text-main); white-space: nowrap; }
+  .lot-actions { display: none; gap: 6px; margin-top: 10px; }
+  .lot.selected .lot-actions { display: flex; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 12px;
+    font-size: 13px; font-weight: 600; border: 1px solid var(--border-main); background: var(--bg-surface); color: var(--text-main);
+    transition: all .15s ease; text-decoration: none;
+  }
+  .btn:hover { border-color: var(--border-accent); }
+  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+  .btn.primary:hover { background: var(--primary-hover); }
+  .btn.sm { padding: 6px 10px; font-size: 12px; }
+  .btn.grow { flex: 1; }
+  .empty { text-align: center; color: var(--text-muted); font-size: 13px; padding: 24px 8px; }
+
+  .card { padding: 12px 14px; border-radius: 16px; background: var(--bg-surface-2); border: 1px solid var(--border-main); margin-bottom: 8px; font-size: 13px; }
+  .card b { font-weight: 700; }
+  .card .muted { color: var(--text-muted); font-size: 12px; }
+
+  /* ── Map ─────────────────────────────────────── */
+  .map-wrap { position: relative; min-height: 0; background: var(--bg-page); }
+  #map { position: absolute; inset: 0; background: var(--bg-page); }
+  .map-toolbar { position: absolute; top: 14px; left: 14px; right: 14px; z-index: 500; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; }
+  .map-toolbar > * { pointer-events: auto; }
+  .map-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 12px; font-size: 12px; font-weight: 600;
+    background: var(--bg-surface); border: 1px solid var(--border-main); color: var(--text-main); box-shadow: var(--shadow);
+  }
+  .map-btn:hover { border-color: var(--border-accent); }
+  .map-btn.active { background: var(--primary-soft); color: var(--primary); border-color: var(--border-accent); }
+  .legend {
+    position: absolute; left: 14px; bottom: 14px; z-index: 500; display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+    padding: 8px 12px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--border-main); font-size: 12px; box-shadow: var(--shadow);
+  }
+  .legend b { font-weight: 700; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .leaflet-container { font: inherit; background: var(--bg-page); }
+  /* The OSM base layer is light only → the dark theme inverts the base layer (markers/popups unaffected). */
+  [data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.6); }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--bg-surface); color: var(--text-main); box-shadow: var(--shadow); border: 1px solid var(--border-main); }
+  .leaflet-popup-content-wrapper { border-radius: 16px; }
+  .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.45; min-width: 220px; }
+  .leaflet-container a.leaflet-popup-close-button { color: var(--text-muted); }
+  .leaflet-bar a, .leaflet-bar a:hover { background: var(--bg-surface); color: var(--text-main); border-color: var(--border-main); }
+  .leaflet-control-attribution { background: color-mix(in srgb, var(--bg-surface) 80%, transparent) !important; color: var(--text-dim); }
+  .leaflet-control-attribution a { color: var(--text-muted); }
+  .me-marker { width: 18px; height: 18px; border-radius: 50%; background: #3b82f6; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(59, 130, 246, .3); }
+  .popup-title { font-weight: 800; font-size: 14px; margin-bottom: 2px; }
+  .popup-addr { color: var(--text-muted); font-size: 12px; margin-bottom: 8px; }
+  .popup-actions { display: flex; gap: 6px; margin-top: 10px; }
+
+  /* ── Chat ────────────────────────────────────── */
+  .chat-head { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid var(--border-main); }
+  .chat-head h2 { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+  .chat-head h2 .icon { color: var(--primary); }
+  .chat-head .spacer { flex: 1; }
+  .chat { display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 92%; padding: 10px 14px; border-radius: 16px; word-wrap: break-word; font-size: 14px; }
+  .msg.user { align-self: flex-end; background: var(--primary-soft); border: 1px solid var(--border-accent); border-bottom-right-radius: 6px; }
+  .msg.bot { align-self: flex-start; background: var(--bg-surface-2); border: 1px solid var(--border-main); border-bottom-left-radius: 6px; }
+  .msg.bot.error { border-color: rgba(239, 68, 68, .45); }
+  .msg.note { align-self: center; background: transparent; color: var(--text-muted); font-size: 12px; padding: 2px 8px; text-align: center; }
+  .msg .text { white-space: pre-wrap; }
+  .msg .text code { background: var(--bg-surface-3); padding: 1px 5px; border-radius: 6px; }
+  .msg-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: 11px; color: var(--text-muted); }
+  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-weight: 600; border: 1px solid var(--border-main); }
+  .badge .icon { width: 11px; height: 11px; }
+  .badge.ok { color: var(--primary); border-color: var(--border-accent); background: var(--primary-soft); }
+  .badge.warn { color: var(--status-res); border-color: rgba(245, 158, 11, .35); }
+  .badge.bad { color: var(--status-occ); border-color: rgba(239, 68, 68, .35); }
+  .timing { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--text-muted); margin-top: 6px; }
+  .timing .ok { color: var(--primary); font-weight: 600; } .timing .bad { color: var(--status-occ); font-weight: 600; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .links .tag { white-space: normal; border-radius: 10px; padding: 4px 10px; }
+  .pending {
+    margin-top: 10px; padding: 12px; border-radius: 14px; border: 1px dashed var(--status-res);
+    background: rgba(245, 158, 11, .06); font-size: 13px;
+  }
+  .pending .title { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--status-res); margin-bottom: 4px; }
+  .pending .row { margin-top: 10px; }
+  .route-map { width: 100%; height: 220px; border: 1px solid var(--border-main); border-radius: 12px; margin-top: 10px; display: block; }
+  .nav-banner { margin-top: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-accent); background: var(--primary-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+  .nav-banner .grow { flex: 1; min-width: 160px; }
+  details.debug { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+  details.debug summary { cursor: pointer; }
+  details.debug pre { white-space: pre-wrap; margin: 6px 0 0; padding: 8px; border-radius: 10px; background: var(--bg-surface-3); max-height: 260px; overflow: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+  .typing { display: inline-flex; gap: 4px; padding: 4px 0; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+  .welcome { padding: 16px; border-radius: 16px; border: 1px solid var(--border-accent); background: var(--primary-soft); font-size: 13px; }
+  .welcome h3 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 6px; align-items: center; color: var(--primary); }
+  .welcome ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-main); }
+
+  .composer { border-top: 1px solid var(--border-main); padding: 14px 20px 16px; background: var(--bg-surface); }
+  .composer-row { display: flex; gap: 10px; align-items: center; }
+  .mic {
+    width: 52px; height: 52px; border-radius: 50%; border: 0; display: grid; place-items: center; flex-shrink: 0;
+    background: var(--primary); color: var(--on-primary); box-shadow: 0 6px 18px var(--primary-glow); transition: transform .15s ease;
+  }
+  .mic:hover { transform: scale(1.04); }
+  .mic.listening { background: var(--status-occ); color: #fff; box-shadow: 0 0 0 0 rgba(239, 68, 68, .6); animation: pulse 1.3s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, .55); } 70% { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+  .composer .input { border-radius: 14px; padding: 12px 14px; }
+  .send { width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--border-main); background: var(--bg-surface-2); display: grid; place-items: center; flex-shrink: 0; }
+  .send:hover { border-color: var(--border-accent); color: var(--primary); }
+  .composer-status { font-size: 12px; color: var(--text-muted); margin-top: 8px; min-height: 18px; display: flex; gap: 8px; align-items: center; }
+  .composer-status .interim { font-style: italic; color: var(--text-main); }
+  .composer-status .stop { margin-left: auto; }
+
+  .footer {
+    display: flex; justify-content: space-between; gap: 12px; padding: 8px 24px; font-size: 12px; color: var(--text-muted);
+    border-top: 1px solid var(--border-main); background: var(--bg-surface);
+  }
+  .footer .ok { color: var(--primary); display: inline-flex; gap: 6px; align-items: center; }
+
+  .mobile-nav { display: none; }
+  .toast {
+    position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%) translateY(20px); opacity: 0; z-index: 2000;
+    background: var(--text-main); color: var(--bg-page); padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 500;
+    transition: all .25s ease; pointer-events: none; max-width: calc(100% - 32px); text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 1400px) {
+    .workspace { grid-template-columns: 340px minmax(0, 1fr) 420px; }
+  }
+  @media (max-width: 1100px) {
+    .app { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+    .topbar { padding: 10px 16px; gap: 8px; }
+    .brand h1 { font-size: 16px; }
+    .hide-sm { display: none !important; }
+    .user-chip select { max-width: 112px; padding: 7px 8px; }
+    .scenario-bar { padding: 8px 16px; }
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .brand { flex-shrink: 0; }
+    .brand-logo { width: 30px; height: 30px; font-size: 16px; }
+    .topbar .spacer { display: none; }
+    .user-chip { margin-left: auto; }
+    .icon-btn { width: 36px; height: 36px; flex-shrink: 0; }
+    .workspace > section { display: none; }
+    .workspace > section.show { display: flex; }
+    .workspace > .map-wrap.show { display: block; }
+    .panel.left, .panel.right { border: 0; }
+    .panel-scroll, .composer { padding-left: 16px; padding-right: 16px; }
+    .tabs { margin: 12px 16px 0; }
+    .chat-head { padding: 12px 16px; }
+    .footer { display: none; }
+    .mobile-nav {
+      display: grid; grid-template-columns: repeat(3, 1fr); background: var(--bg-surface); border-top: 1px solid var(--border-main);
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    }
+    .mobile-nav button { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 6px; border-radius: 10px; }
+    .mobile-nav button.active { color: var(--primary); background: var(--primary-soft); }
+    .msg { max-width: 96%; }
+    .legend { right: 60px; gap: 4px 10px; font-size: 11px; padding: 6px 10px; }
+    .legend b { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Icons from the lucide set (same icon set as the React web app) -->
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><polygon points="3 11 22 2 13 21 11 13 3 11"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+  <symbol id="i-umbrella" viewBox="0 0 24 24"><path d="M22 12a10.06 10.06 1 0 0-20 0Z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><line x1="12" x2="12" y1="1" y2="5"/><line x1="12" x2="12" y1="19" y2="23"/><line x1="1" x2="5" y1="12" y2="12"/><line x1="19" x2="23" y1="12" y2="12"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 13h6"/><path d="M9 17h6"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">P</div>
+      <h1>Trợ lý AI <span class="hide-sm" style="color:var(--text-muted);font-weight:600">· Smart Parking</span></h1>
+    </div>
+    <span id="llmPill" class="pill"><span class="dot"></span><span>Đang kiểm tra model…</span></span>
+    <span id="envPill" class="pill hide-sm">Backend mock</span>
+    <div class="spacer"></div>
+    <div class="user-chip">
+      <label class="sr" for="user">Người dùng mẫu</label>
+      <select id="user" title="Người dùng mẫu (giả lập đăng nhập)">
+        <option value="">Khách vãng lai</option>
+      </select>
+    </div>
+    <button id="themeBtn" class="icon-btn" title="Đổi giao diện sáng/tối" aria-label="Đổi giao diện sáng/tối">
+      <svg class="icon"><use href="#i-sun"/></svg>
+    </button>
+    <div class="avatar hide-sm" title="Người dùng"><svg class="icon"><use href="#i-user"/></svg></div>
+  </header>
+
+  <div class="scenario-bar" id="scenarios">
+    <span class="live"><span class="dot" style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Thử nghiệm</span>
+    <span class="label">Kịch bản thử nghiệm:</span>
+  </div>
+
+  <main class="workspace">
+    <!-- Left column: lots / account / settings -->
+    <section class="panel left" id="paneLots">
+      <div class="tabs" role="tablist">
+        <button class="active" data-tab="lots">Bãi xe</button>
+        <button data-tab="account">Tài khoản</button>
+        <button data-tab="settings">Cài đặt</button>
+      </div>
+
+      <div class="panel-scroll" data-tabpane="lots">
+        <div class="field">
+          <span>Vị trí giả lập gửi kèm câu hỏi</span>
+          <select id="location" class="select"></select>
+        </div>
+        <p id="gpsStatus" class="hint"></p>
+        <div class="metrics">
+          <div class="metric"><b id="mTotal" class="accent">–</b><span>Bãi trong vùng</span></div>
+          <div class="metric"><b id="mAvail">–</b><span>Còn chỗ</span></div>
+          <div class="metric"><b id="mNear">–</b><span>Gần nhất</span></div>
+        </div>
+        <div class="field search">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <input id="q" class="input" type="search" placeholder="Tìm tên, đường, quận…" autocomplete="off">
+        </div>
+        <div class="row" id="filters" style="margin-bottom:12px">
+          <button class="chip" data-filter="avail">Còn chỗ</button>
+          <button class="chip" data-filter="open">Đang mở</button>
+          <button class="chip" data-filter="ev">Sạc EV</button>
+          <button class="chip" data-filter="covered">Mái che</button>
+          <button class="chip" data-filter="moto">Nhận xe máy</button>
+        </div>
+        <div class="row" style="justify-content:space-between;margin-bottom:8px">
+          <span id="lotCount" class="hint" style="margin:0"></span>
+          <select id="radius" class="select" style="width:auto;padding:5px 10px;font-size:12px" title="Bán kính danh sách">
+            <option value="2">≤ 2 km</option>
+            <option value="5" selected>≤ 5 km</option>
+            <option value="15">≤ 15 km</option>
+            <option value="0">Cả thành phố</option>
+          </select>
+        </div>
+        <div id="lotList"></div>
+      </div>
+
+      <div class="panel-scroll" data-tabpane="account" hidden>
+        <p class="hint">Chọn người dùng mẫu ở góc trên (giả lập đăng nhập bằng header <code>X-Dev-User-Id</code> – chỉ có ở Development/Demo).
+          Dưới đây là dữ liệu Backend mock của người đó để bạn biết nên hỏi gì.</p>
+        <div id="account"></div>
+      </div>
+
+      <div class="panel-scroll" data-tabpane="settings" hidden>
+        <div class="section-title">Giọng nói</div>
+        <div class="field">
+          <span>Nguồn giọng đọc</span>
+          <select id="engine" class="select">
+            <option value="auto" selected>Tự động (giọng server Azure/Piper, lỗi thì giọng trình duyệt)</option>
+            <option value="server">Luôn dùng giọng server</option>
+            <option value="browser">Chỉ giọng của trình duyệt</option>
+          </select>
+        </div>
+        <div class="field">
+          <span>Giọng trình duyệt (dự phòng)</span>
+          <select id="voice" class="select"></select>
+        </div>
+        <label class="check"><input type="checkbox" id="speakTyped"> Đọc to cả câu trả lời cho tin nhắn gõ tay</label>
+        <label class="check"><input type="checkbox" id="typedAsVoice"> Gửi tin gõ tay ở chế độ voice (trả lời ngắn, không markdown)</label>
+        <div class="section-title">Dẫn đường</div>
+        <label class="check"><input type="checkbox" id="autoNav" checked> Tự mở Google Maps khi ra lệnh dẫn đường</label>
+        <div class="section-title">Thông tin hệ thống</div>
+        <div id="sysInfo" class="card mono" style="white-space:pre-wrap"></div>
+        <p class="hint">Bãi xe: tên, địa chỉ, toạ độ, SĐT, đánh giá, giờ mở cửa lấy từ Google Maps (thật). Sức chứa, chỗ trống, giá, tiện ích là dữ liệu giả lập.</p>
+      </div>
+    </section>
+
+    <!-- Middle: map -->
+    <section class="map-wrap" id="paneMap">
+      <div id="map" role="region" aria-label="Bản đồ bãi đỗ"></div>
+      <div class="map-toolbar">
+        <button class="map-btn" id="pickBtn"><svg class="icon"><use href="#i-locate"/></svg>Chọn vị trí trên bản đồ</button>
+        <button class="map-btn" id="fitBtn"><svg class="icon"><use href="#i-map"/></svg>Về vị trí của tôi</button>
+      </div>
+      <div class="legend">
+        <b>Chú giải:</b>
+        <span><i style="background:var(--status-avail)"></i>Còn chỗ</span>
+        <span><i style="background:var(--status-occ)"></i>Hết chỗ</span>
+        <span><i style="background:var(--status-maint)"></i>Đang đóng</span>
+        <span><i style="background:var(--status-res)"></i>Trợ lý vừa nhắc</span>
+        <span><i style="background:#3b82f6"></i>Bạn</span>
+      </div>
+    </section>
+
+    <!-- Right: chat -->
+    <section class="panel right show" id="paneChat">
+      <div class="chat-head">
+        <h2><svg class="icon"><use href="#i-sparkles"/></svg>Trò chuyện với trợ lý</h2>
+        <div class="spacer"></div>
+        <button id="reset" class="btn sm" title="Bắt đầu hội thoại mới"><svg class="icon"><use href="#i-reset"/></svg>Hội thoại mới</button>
+      </div>
+      <div class="panel-scroll" id="chatScroll">
+        <div class="chat" id="chat"></div>
+      </div>
+      <div class="composer">
+        <div class="composer-row">
+          <button id="mic" class="mic" title="Bấm để nói" aria-label="Bấm để nói"><svg class="icon lg"><use href="#i-mic"/></svg></button>
+          <label class="sr" for="typed">Tin nhắn</label>
+          <input id="typed" class="input" type="text" placeholder="Nhập câu hỏi, ví dụ: bãi nào gần nhất còn chỗ?" autocomplete="off" maxlength="2000">
+          <button id="send" class="send" title="Gửi" aria-label="Gửi"><svg class="icon"><use href="#i-send"/></svg></button>
+        </div>
+        <div class="composer-status">
+          <span id="status">Bấm micro rồi nói, hoặc gõ câu hỏi.</span>
+          <span id="interim" class="interim"></span>
+          <button id="stopSpeak" class="btn sm stop" hidden><svg class="icon"><use href="#i-stop"/></svg>Dừng đọc</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>© 2026 Smart Parking Vietnam · Trang thử nghiệm trợ lý AI (Backend giả lập, địa điểm thật từ Google Maps).</span>
+    <span id="footStatus" class="ok"></span>
+  </footer>
+
+  <nav class="mobile-nav" aria-label="Chuyển màn hình">
+    <button data-pane="paneChat" class="active"><svg class="icon lg"><use href="#i-chat"/></svg>Trợ lý</button>
+    <button data-pane="paneMap"><svg class="icon lg"><use href="#i-map"/></svg>Bản đồ</button>
+    <button data-pane="paneLots"><svg class="icon lg"><use href="#i-list"/></svg>Bãi xe</button>
+  </nav>
+</div>
+<div id="toast" class="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const API = "/api/assistant";
+const DEMO = "/demo/api";
+const TARGET_MS = 5000; // SRS 6.4.4: voice < 5s from end of speech to the reply
+
+// Simulated positions: centres of the areas real lots were taken from (tools/mockdata/fetch_real_places.py) + 5 FPT University campuses.
+const PRESETS = [
+  ["TP.HCM", [
+    ["hcm-q1", "Quận 1 – Bến Thành", 10.7725, 106.6980],
+    ["hcm-tsn", "Sân bay Tân Sơn Nhất", 10.8160, 106.6640],
+    ["hcm-q7", "Quận 7 – Phú Mỹ Hưng", 10.7290, 106.7180],
+    ["hcm-bt", "Bình Thạnh – Landmark 81", 10.7950, 106.7218],
+    ["hcm-td", "Thủ Đức – Thảo Điền", 10.8030, 106.7350],
+    ["hcm-tnp", "Thủ Đức – Tăng Nhơn Phú (7 nhà xe cố định)", 10.8583, 106.7985],
+    ["fpt-hcm", "ĐH FPT TP.HCM (Khu CNC)", 10.8411276, 106.809883]]],
+  ["Hà Nội", [
+    ["hn-hk", "Hồ Gươm – Hoàn Kiếm", 21.0285, 105.8542],
+    ["hn-cg", "Cầu Giấy", 21.0330, 105.7940],
+    ["hn-md", "Mỹ Đình", 21.0280, 105.7660],
+    ["hn-nb", "Sân bay Nội Bài", 21.2190, 105.8040],
+    ["fpt-hn", "ĐH FPT Hà Nội (Hòa Lạc)", 21.0124167, 105.5252892]]],
+  ["Đà Nẵng", [
+    ["dn-hc", "Hải Châu", 16.0680, 108.2210],
+    ["dn-mk", "Biển Mỹ Khê", 16.0700, 108.2450],
+    ["fpt-dn", "ĐH FPT Đà Nẵng", 15.9688859, 108.2608913]]],
+  ["Tỉnh/thành khác", [
+    ["ct-nk", "Cần Thơ – Ninh Kiều", 10.0340, 105.7880],
+    ["fpt-ct", "ĐH FPT Cần Thơ", 10.0124518, 105.7324316],
+    ["qn", "Quy Nhơn – trung tâm", 13.7700, 109.2230],
+    ["fpt-qn", "ĐH FPT Quy Nhơn", 13.8038844, 109.2191454],
+    ["hp", "Hải Phòng – trung tâm", 20.8560, 106.6830],
+    ["nt", "Nha Trang – trung tâm", 12.2450, 109.1940],
+    ["vt", "Vũng Tàu – trung tâm", 10.3460, 107.0840],
+    ["dl", "Đà Lạt – trung tâm", 11.9400, 108.4380],
+    ["hue", "Huế – trung tâm", 16.4640, 107.5860]]]
+];
+
+// Scenario test prompts. user = needs sign-in (picks a sample user automatically when browsing as a guest).
+const SCENARIOS = [
+  { label: "Bãi gần nhất", text: "Bãi nào gần đây nhất còn chỗ trống?" },
+  { label: "Rẻ + mái che", text: "Tìm giúp bãi rẻ nhất gần đây có mái che" },
+  { label: "Sạc xe điện", text: "Gần đây có bãi nào có trạm sạc xe điện không?" },
+  { label: "Ước tính phí", text: "Gửi ô tô 3 tiếng ở bãi gần nhất hết bao nhiêu tiền?" },
+  { label: "Xe tôi đang đỗ", text: "Xe của tôi đang đỗ ở đâu, tới giờ hết bao nhiêu rồi?", user: "user001" },
+  { label: "Đặt chỗ", text: "Đặt chỗ cho xe VinFast của tôi ở bãi gần nhất lúc 8 giờ sáng mai, gửi 2 tiếng", user: "user001" },
+  { label: "Huỷ đặt chỗ", text: "Huỷ giúp tôi lịch đặt chỗ ngày mai", user: "user001" },
+  { label: "Xe van 16 chỗ", text: "Tôi đi xe Ford Transit 16 chỗ thì gửi ở bãi nào được?", user: "user003" },
+  { label: "Dẫn đường", text: "Dẫn đường tới bãi gần nhất còn chỗ" },
+  { label: "Chính sách huỷ", text: "Huỷ đặt chỗ thì có được hoàn tiền không?" },
+  { label: "Gặp nhân viên", text: "Tôi muốn khiếu nại, cho tôi gặp nhân viên" }
+];
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icon = (name, cls = "") => `<svg class="icon ${cls}"><use href="#i-${name}"/></svg>`;
+const money = v => Number(v) === 0 ? "Miễn phí" : new Intl.NumberFormat("vi-VN").format(v) + " đ";
+const fmtKm = km => km < 1 ? Math.round(km * 1000) + " m" : km.toFixed(km < 10 ? 1 : 0).replace(".", ",") + " km";
+const fmtTime = iso => new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+const storage = {
+  get(k, d) { try { const v = localStorage.getItem("sp-demo-" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("sp-demo-" + k, JSON.stringify(v)); } catch { } }
+};
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function haversineKm(a, b) {
+  const R = 6371, rad = x => x * Math.PI / 180;
+  const dLat = rad(b.latitude - a.latitude), dLon = rad(b.longitude - a.longitude);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// ── State ─────────────────────────────────────────────────────
+const state = {
+  lots: [],
+  byId: new Map(),
+  filters: new Set(),
+  location: null,         // {latitude, longitude} sent with each question
+  locationLabel: "",
+  conversationId: null,
+  selectedLot: null,
+  mentioned: new Set(),
+  status: null
+};
+
+// ── Theme (same key as the React web app) ──────────────────────
+function currentTheme() { return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
+function applyThemeIcon() {
+  $("themeBtn").innerHTML = icon(currentTheme() === "dark" ? "sun" : "moon");
+}
+$("themeBtn").onclick = () => {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("smart-parking-theme", next); } catch { }
+  applyThemeIcon();
+  refreshMarkers();
+};
+applyThemeIcon();
+
+// ── Panels (mobile) & tabs ────────────────────────────────────
+let mapShownOnce = window.innerWidth > 1100;
+document.querySelectorAll(".mobile-nav button").forEach(b => b.onclick = () => showPane(b.dataset.pane));
+function showPane(id) {
+  document.querySelectorAll(".workspace > section").forEach(s => s.classList.toggle("show", s.id === id));
+  document.querySelectorAll(".mobile-nav button").forEach(b => b.classList.toggle("active", b.dataset.pane === id));
+  if (id === "paneMap") setTimeout(() => {
+    // A map created while hidden (mobile) has size 0 → measure again and centre on the current position.
+    map.invalidateSize();
+    if (!mapShownOnce && state.location) map.setView([state.location.latitude, state.location.longitude], map.getZoom(), { animate: false });
+    mapShownOnce = true;
+  }, 50);
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll("[data-tabpane]").forEach(p => p.hidden = p.dataset.tabpane !== b.dataset.tab);
+});
+
+// ── Status ────────────────────────────────────────────────────
+async function loadStatus() {
+  try {
+    const s = await (await fetch(`${DEMO}/status`)).json();
+    state.status = s;
+    const pill = $("llmPill");
+    const map = {
+      ready: ["ok", `Model sẵn sàng · ${s.llm.model}`],
+      model_missing: ["warn", `Ollama chưa có model ${s.llm.model}`],
+      offline: ["bad", "Ollama tắt → chế độ dự phòng"],
+      error: ["bad", "LLM lỗi → chế độ dự phòng"]
+    };
+    let [cls, text] = map[s.llm.state] || ["", s.llm.state];
+    if (s.llm.state === "ready" && s.warmup?.state === "running")
+      [cls, text] = ["warn", `Đang làm nóng model (${s.warmup.completed}/${s.warmup.total}) – câu hỏi lúc này sẽ chậm`];
+    clearTimeout(loadStatus.timer);
+    loadStatus.timer = setTimeout(loadStatus, s.warmup?.state === "running" ? 5000 : 30000);
+    pill.className = "pill " + cls;
+    pill.innerHTML = `<span class="dot"></span><span>${esc(text)}</span>`;
+    $("envPill").textContent = `${s.environment} · Backend mock`;
+    $("sysInfo").textContent =
+      `Môi trường : ${s.environment}\nLLM        : ${s.llm.providers.join(" → ")} · ${s.llm.model} (${s.llm.state})\n` +
+      `Giọng đọc  : ${s.tts.enabled ? s.tts.providers.join(" → ") : "tắt (dùng giọng trình duyệt)"}\n` +
+      `Chỉ đường  : ${s.directions ? "SerpApi (thời gian thực)" : "chỉ link Google Maps"}\n` +
+      `Làm nóng   : ${s.warmup ? `${s.warmup.state} (${s.warmup.completed}/${s.warmup.total})` : "–"}
+` +
+      `Mock seed  : ${s.mockSeed ?? "ngẫu nhiên mỗi lần khởi động"}`;
+  } catch {
+    $("llmPill").className = "pill bad";
+    $("llmPill").innerHTML = `<span class="dot"></span><span>Không gọi được service</span>`;
+    clearTimeout(loadStatus.timer);
+    loadStatus.timer = setTimeout(loadStatus, 10000);
+  }
+}
+
+// ── Sample users ──────────────────────────────────────────────
+async function loadUsers() {
+  try {
+    const users = await (await fetch(`${DEMO}/users`)).json();
+    for (const u of users) {
+      const o = document.createElement("option");
+      o.value = u.id;
+      o.textContent = u.id;
+      o.title = u.label;
+      $("user").appendChild(o);
+    }
+  } catch { }
+  const saved = storage.get("user", "user001");
+  $("user").value = saved;
+  if ($("user").value !== saved) $("user").value = "";   // the saved user is no longer in the list
+  renderAccount();
+}
+
+$("user").onchange = () => {
+  storage.set("user", $("user").value);
+  renderAccount();
+  resetConversation(`Đã chuyển sang ${$("user").value || "khách vãng lai"} – bắt đầu hội thoại mới.`);
+};
+
+async function renderAccount() {
+  const box = $("account");
+  const user = $("user").value;
+  if (!user) {
+    box.innerHTML = `<div class="card"><b>Khách vãng lai</b><div class="muted">Hỏi được: tìm bãi, giá, chính sách, chỉ đường. Không xem/đặt/huỷ chỗ được (trợ lý sẽ mời đăng nhập).</div></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="empty">Đang tải…</div>`;
+  try {
+    const d = await (await fetch(`${DEMO}/users/${encodeURIComponent(user)}`)).json();
+    let html = `<div class="section-title">Xe đã đăng ký</div>`;
+    html += d.vehicles.map(v => `<div class="card"><b class="mono" style="font-size:13px">${esc(v.plateNumber)}</b> · ${esc(v.brand)} ${esc(v.model)}
+      <div class="muted">${esc(v.vehicleType)} · ${esc(v.color)}${v.isElectric ? " · xe điện" : ""}</div></div>`).join("") || `<div class="empty">Chưa có xe</div>`;
+    html += `<div class="section-title">Đang đỗ</div>`;
+    html += d.sessions.map(s => `<div class="card"><b>${esc(s.lotName)}</b> · ô <span class="mono">${esc(s.slotCode)}</span>
+      <div class="muted">${esc(s.plateNumber)} · ${esc(s.floor)} · vào lúc ${fmtTime(s.checkInTime)} · tạm tính ${money(s.estimatedFee)}</div></div>`).join("") || `<div class="empty">Không có xe đang đỗ</div>`;
+    html += `<div class="section-title">Đặt chỗ</div>`;
+    html += d.reservations.map(r => `<div class="card"><b>#${r.id} · ${esc(r.lotName)}</b> <span class="tag">${esc(r.status)}</span>
+      <div class="muted">${esc(r.plateNumber)} · ${fmtTime(r.startTime)} → ${fmtTime(r.endTime)} · ${money(r.estimatedFee)}${r.isPaid ? " · đã thanh toán" : ""}</div></div>`).join("") || `<div class="empty">Chưa có đặt chỗ</div>`;
+    box.innerHTML = html;
+  } catch {
+    box.innerHTML = `<div class="empty">Không tải được dữ liệu người dùng.</div>`;
+  }
+}
+
+// ── Location ──────────────────────────────────────────────────
+// Real GPS is read ONCE when chosen, then updated in the background (watchPosition) → no question waits for positioning.
+let gpsWatchId = null;
+
+function buildLocationSelect() {
+  const sel = $("location");
+  for (const [group, items] of PRESETS) {
+    const g = document.createElement("optgroup");
+    g.label = group;
+    for (const [id, label] of items) g.appendChild(new Option(label, id));
+    sel.appendChild(g);
+  }
+  const other = document.createElement("optgroup");
+  other.label = "Khác";
+  other.appendChild(new Option("Vị trí chọn trên bản đồ", "custom"));
+  other.appendChild(new Option("GPS thật của thiết bị", "gps"));
+  other.appendChild(new Option("Không gửi vị trí", "none"));
+  sel.appendChild(other);
+}
+
+function presetById(id) {
+  for (const [, items] of PRESETS) for (const p of items) if (p[0] === id) return { label: p[1], latitude: p[2], longitude: p[3] };
+  return null;
+}
+
+function setGpsStatus(text, cls) { $("gpsStatus").textContent = text; $("gpsStatus").className = "hint " + (cls || ""); }
+
+function applyLocationMode(fly = true) {
+  const mode = $("location").value;
+  storage.set("location", mode);
+  if (mode !== "gps" && gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+  if (mode === "gps") { setGpsStatus("Đang lấy vị trí…", "warn"); startGps(); return; }
+  if (mode === "none") { setLocation(null, "Không gửi vị trí"); setGpsStatus("Câu hỏi gửi đi không kèm vị trí – trợ lý sẽ hỏi bạn đang ở đâu."); return; }
+  if (mode === "custom") {
+    const c = storage.get("custom", null);
+    setLocation(c, "Vị trí chọn trên bản đồ", fly);
+    setGpsStatus(c ? "Kéo chấm xanh hoặc bấm “Chọn vị trí trên bản đồ” để đổi." : "Bấm “Chọn vị trí trên bản đồ” rồi bấm vào bản đồ.");
+    return;
+  }
+  const p = presetById(mode);
+  setLocation(p && { latitude: p.latitude, longitude: p.longitude }, p?.label, fly);
+  setGpsStatus("Kéo chấm xanh trên bản đồ để đổi vị trí.");
+}
+
+function startGps() {
+  if (!navigator.geolocation) { setGpsStatus("Trình duyệt không hỗ trợ định vị.", "bad"); return; }
+  if (!window.isSecureContext) { setGpsStatus("GPS cần HTTPS (hoặc localhost).", "bad"); return; }
+  if (gpsWatchId !== null) return;
+  let first = true;
+  gpsWatchId = navigator.geolocation.watchPosition(p => {
+    setLocation({ latitude: p.coords.latitude, longitude: p.coords.longitude }, "GPS", first);
+    first = false;
+    setGpsStatus(`GPS ✓ ${p.coords.latitude.toFixed(4)}, ${p.coords.longitude.toFixed(4)} (±${Math.round(p.coords.accuracy)} m)`, "ok");
+  }, err => {
+    const reasons = { 1: "bị từ chối quyền – cho phép Location cho trang này", 2: "không xác định được vị trí", 3: "quá thời gian chờ" };
+    setGpsStatus("GPS ✗ " + (reasons[err.code] || err.message), "bad");
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
+}
+
+function setLocation(loc, label, fly = true) {
+  state.location = loc;
+  state.locationLabel = label || "";
+  if (loc) {
+    meMarker.setLatLng([loc.latitude, loc.longitude]).addTo(map);
+    if (fly) map.setView([loc.latitude, loc.longitude], 14, { animate: false });
+  } else {
+    meMarker.remove();
+  }
+  renderLots();
+}
+
+$("location").onchange = () => applyLocationMode();
+
+// ── Map ───────────────────────────────────────────────────────
+const map = L.map("map", { zoomControl: true, preferCanvas: true, attributionControl: true }).setView([10.7725, 106.698], 14);
+map.zoomControl.setPosition("bottomright");
+// Free base map, no key. tile.openstreetmap.org is often blocked in VN → use the OSM France (HOT) server;
+// on repeated errors switch to Esri automatically. Dark theme: CSS inverts the base layer.
+const TILE_SOURCES = [
+  ["https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · tiles <a href="https://www.openstreetmap.fr/">OSM France</a>'],
+  ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    'Tiles &copy; <a href="https://www.esri.com/">Esri</a>']
+];
+let tileIndex = 0, tileErrors = 0;
+function useTiles(i) {
+  const [url, attribution] = TILE_SOURCES[i];
+  const layer = L.tileLayer(url, { maxZoom: 19, subdomains: "abc", attribution }).addTo(map);
+  layer.on("tileerror", () => {
+    if (++tileErrors < 6 || tileIndex + 1 >= TILE_SOURCES.length) return;
+    tileErrors = 0;
+    layer.remove();
+    useTiles(++tileIndex);
+  });
+}
+useTiles(0);
+
+const meMarker = L.marker([10.7725, 106.698], {
+  draggable: true, zIndexOffset: 1000, title: "Vị trí của bạn (kéo để đổi)",
+  icon: L.divIcon({ className: "", html: '<div class="me-marker"></div>', iconSize: [18, 18], iconAnchor: [9, 9] })
+});
+meMarker.on("dragend", () => {
+  const ll = meMarker.getLatLng();
+  useCustomLocation(ll.lat, ll.lng);
+});
+
+let picking = false;
+$("pickBtn").onclick = () => {
+  picking = !picking;
+  $("pickBtn").classList.toggle("active", picking);
+  map.getContainer().style.cursor = picking ? "crosshair" : "";
+  if (picking) toast("Bấm vào bản đồ để đặt vị trí của bạn");
+};
+map.on("click", e => {
+  if (!picking) return;
+  picking = false;
+  $("pickBtn").classList.remove("active");
+  map.getContainer().style.cursor = "";
+  useCustomLocation(e.latlng.lat, e.latlng.lng);
+});
+$("fitBtn").onclick = () => {
+  if (state.location) map.setView([state.location.latitude, state.location.longitude], 15);
+  showPane("paneMap");
+};
+
+function useCustomLocation(lat, lng) {
+  const c = { latitude: +lat.toFixed(6), longitude: +lng.toFixed(6) };
+  storage.set("custom", c);
+  $("location").value = "custom";
+  storage.set("location", "custom");
+  if (gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+  setLocation(c, "Vị trí chọn trên bản đồ", false);
+  setGpsStatus(`Vị trí tuỳ chọn: ${c.latitude.toFixed(4)}, ${c.longitude.toFixed(4)}`, "ok");
+}
+
+const markers = new Map();
+function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function lotColor(l) {
+  if (state.mentioned.has(l.id)) return cssVar("--status-res");
+  if (!l.isOpenNow) return cssVar("--status-maint");
+  return l.availableSpots > 0 ? cssVar("--status-avail") : cssVar("--status-occ");
+}
+function refreshMarkers() {
+  const ring = cssVar("--bg-surface");
+  for (const l of state.lots) {
+    const m = markers.get(l.id);
+    if (!m) continue;
+    const hot = state.mentioned.has(l.id) || state.selectedLot === l.id;
+    m.setStyle({ fillColor: lotColor(l), color: hot ? cssVar("--text-main") : ring, weight: hot ? 3 : 1.5 });
+    m.setRadius(hot ? 10 : 7);
+    if (hot) m.bringToFront();
+  }
+}
+
+function popupHtml(l) {
+  const dist = state.location ? ` · cách ${fmtKm(haversineKm(state.location, l))}` : "";
+  return `<div class="popup-title">${esc(l.name)}</div>
+    <div class="popup-addr">${esc(l.address)}</div>
+    <div class="lot-meta">${statusTag(l)}<span class="tag">${money(l.hourlyRate)}/giờ</span><span class="tag">${icon("clock")}${esc(l.operatingHours)}</span></div>
+    <div class="popup-addr" style="margin:8px 0 0">${esc(l.area || "")}${dist}</div>
+    <div class="popup-actions">
+      <button class="btn sm primary" data-ask="${l.id}">${icon("sparkles")}Hỏi trợ lý</button>
+      <a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${l.latitude},${l.longitude}">${icon("nav")}Chỉ đường</a>
+    </div>`;
+}
+map.on("popupopen", e => {
+  e.popup.getElement().querySelectorAll("[data-ask]").forEach(b => b.onclick = () => askAbout(+b.dataset.ask));
+});
+
+// ── Lot list ──────────────────────────────────────────────────
+async function loadLots() {
+  try {
+    state.lots = await (await fetch(`${DEMO}/lots`)).json();
+  } catch {
+    $("lotList").innerHTML = `<div class="empty">Không tải được danh sách bãi.</div>`;
+    return;
+  }
+  state.byId = new Map(state.lots.map(l => [l.id, l]));
+  for (const l of state.lots) {
+    const m = L.circleMarker([l.latitude, l.longitude], { radius: 7, fillOpacity: .95, weight: 1.5 })
+      .bindPopup(() => popupHtml(l), { maxWidth: 300 })
+      .on("click", () => selectLot(l.id, false));
+    m.addTo(map);
+    markers.set(l.id, m);
+  }
+  refreshMarkers();
+  renderLots();
+  const real = state.lots.filter(l => !/^LOT-(Q1|TB|BT|TNP|LB|FPT)-/.test(l.code)).length;
+  $("footStatus").innerHTML = `${icon("pin")}${state.lots.length} bãi · ${real} địa điểm thật từ Google Maps · 10 tỉnh/thành`;
+}
+
+function statusTag(l) {
+  if (!l.isOpenNow) return `<span class="tag closed">Đang đóng</span>`;
+  if (l.availableSpots <= 0) return `<span class="tag full">Hết chỗ</span>`;
+  return `<span class="tag avail">${l.availableSpots}/${l.totalCapacity} chỗ trống</span>`;
+}
+
+function visibleLots() {
+  const q = $("q").value.trim().toLowerCase();
+  const fold = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+  const qf = fold(q);
+  // Same as the server's TextSearch.ContainsTerm: "quan 1" doesn't match "quan 10".
+  const containsTerm = (text, term) => {
+    for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
+      const before = text[i - 1], after = text[i + term.length];
+      if (!(/\d/.test(term[0]) && /\d/.test(before ?? "")) && !(/\d/.test(term.at(-1)) && /\d/.test(after ?? ""))) return true;
+    }
+    return false;
+  };
+  const radius = +$("radius").value;
+  const here = state.location;
+  const nearestCity = here && state.lots.length
+    ? state.lots.reduce((best, l) => { const d = haversineKm(here, l); return d < best.d ? { d, city: l.city } : best; }, { d: Infinity, city: null }).city
+    : null;
+  let list = state.lots.map(l => ({ l, d: here ? haversineKm(here, l) : null }));
+  if (here && radius > 0) list = list.filter(x => x.d <= radius);
+  else if (here && nearestCity) list = list.filter(x => x.l.city === nearestCity);
+  if (qf) list = list.filter(x => containsTerm(fold(`${x.l.name} ${x.l.address} ${x.l.area}`), qf));
+  const f = state.filters;
+  if (f.has("avail")) list = list.filter(x => x.l.availableSpots > 0);
+  if (f.has("open")) list = list.filter(x => x.l.isOpenNow);
+  if (f.has("ev")) list = list.filter(x => x.l.hasEvCharging);
+  if (f.has("covered")) list = list.filter(x => x.l.hasCoveredRoof);
+  if (f.has("moto")) list = list.filter(x => x.l.vehicleTypes.includes("motorbike"));
+  list.sort((a, b) => (state.mentioned.has(b.l.id) - state.mentioned.has(a.l.id)) || ((a.d ?? 0) - (b.d ?? 0)) || a.l.name.localeCompare(b.l.name));
+  return { list, nearestCity };
+}
+
+const VEHICLE_VI = { car: "Ô tô", motorbike: "Xe máy", van: "Xe 9–16 chỗ", truck: "Xe tải" };
+function renderLots() {
+  if (!state.lots.length) return;
+  const { list, nearestCity } = visibleLots();
+  $("mTotal").textContent = list.length;
+  $("mAvail").textContent = list.filter(x => x.l.availableSpots > 0 && x.l.isOpenNow).length;
+  $("mNear").textContent = list.length && list[0].d != null ? fmtKm(Math.min(...list.map(x => x.d))) : "–";
+  const radius = +$("radius").value;
+  $("lotCount").textContent = state.location
+    ? `${list.length} bãi ${radius > 0 ? `trong ${radius} km` : `ở ${nearestCity ?? "khu vực"}`} · gần nhất trước`
+    : `${list.length} bãi · chưa có vị trí`;
+  const shown = list.slice(0, 120);
+  $("lotList").innerHTML = shown.map(({ l, d }) => `
+    <div class="lot ${state.selectedLot === l.id ? "selected" : ""} ${state.mentioned.has(l.id) ? "mentioned" : ""}" data-id="${l.id}">
+      <div class="lot-head">
+        <div style="min-width:0">
+          <div class="lot-name">${esc(l.name)}</div>
+          <div class="lot-addr">${icon("pin")}<span>${esc(l.address)}</span></div>
+        </div>
+        ${d != null ? `<span class="lot-dist">${fmtKm(d)}</span>` : ""}
+      </div>
+      <div class="lot-meta">
+        ${state.mentioned.has(l.id) ? `<span class="tag mention">${icon("sparkles")}Trợ lý vừa nhắc</span>` : ""}
+        ${statusTag(l)}
+        <span class="tag">${money(l.hourlyRate)}/giờ</span>
+        <span class="tag">${icon("clock")}${esc(l.operatingHours)}</span>
+        ${l.hasEvCharging ? `<span class="tag">${icon("zap")}Sạc EV</span>` : ""}
+        ${l.hasCoveredRoof ? `<span class="tag">${icon("umbrella")}Mái che</span>` : ""}
+        <span class="tag">${icon("car")}${l.vehicleTypes.map(t => VEHICLE_VI[t] || t).join(", ")}</span>
+        ${l.rating ? `<span class="tag">${icon("star")}${l.rating} (${l.reviewCount})</span>` : ""}
+      </div>
+      <div class="lot-actions">
+        <button class="btn sm primary grow" data-ask="${l.id}">${icon("sparkles")}Hỏi trợ lý về bãi này</button>
+        ${l.phone ? `<a class="btn sm" href="tel:${esc(l.phone.replace(/\s/g, ""))}">${icon("phone")}Gọi</a>` : ""}
+        <button class="btn sm" data-map="${l.id}">${icon("map")}Bản đồ</button>
+      </div>
+    </div>`).join("") + (list.length > shown.length ? `<div class="empty">… còn ${list.length - shown.length} bãi – thu hẹp bằng ô tìm kiếm.</div>` : "")
+    || `<div class="empty">Không có bãi nào khớp bộ lọc.</div>`;
+}
+
+$("lotList").addEventListener("click", e => {
+  const ask = e.target.closest("[data-ask]");
+  if (ask) { askAbout(+ask.dataset.ask); return; }
+  const onMap = e.target.closest("[data-map]");
+  if (onMap) { focusLot(+onMap.dataset.map); return; }
+  const card = e.target.closest(".lot");
+  if (card) selectLot(+card.dataset.id, true);
+});
+$("q").oninput = () => renderLots();
+$("radius").onchange = () => { storage.set("radius", $("radius").value); renderLots(); };
+document.querySelectorAll("#filters .chip").forEach(c => c.onclick = () => {
+  const f = c.dataset.filter;
+  state.filters.has(f) ? state.filters.delete(f) : state.filters.add(f);
+  c.classList.toggle("active", state.filters.has(f));
+  renderLots();
+});
+
+function selectLot(id, pan) {
+  state.selectedLot = state.selectedLot === id && pan ? null : id;
+  refreshMarkers();
+  renderLots();
+  const l = state.byId.get(id);
+  if (pan && l && state.selectedLot) map.panTo([l.latitude, l.longitude]);
+}
+function focusLot(id) {
+  const l = state.byId.get(id);
+  if (!l) return;
+  showPane("paneMap");
+  map.setView([l.latitude, l.longitude], 17);
+  markers.get(id)?.openPopup();
+}
+function askAbout(id) {
+  const l = state.byId.get(id);
+  if (!l) return;
+  map.closePopup();
+  showPane("paneChat");
+  // Include the ID so the model calls get_parking_lots(lot_id) – long Google names + addresses make it search by keyword and miss.
+  $("typed").value = `Bãi #${l.id} (${l.name}) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?`;
+  $("typed").focus();
+}
+
+// ── Test scenarios ────────────────────────────────────────────
+function buildScenarios() {
+  const bar = $("scenarios");
+  SCENARIOS.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.title = s.text + (s.user ? `\n(cần đăng nhập – dùng ${s.user})` : "");
+    b.innerHTML = `${i + 1}. ${esc(s.label)}${s.user ? `<span class="lock">· ${s.user}</span>` : ""}`;
+    b.onclick = () => {
+      if (s.user && $("user").value !== s.user) {
+        $("user").value = s.user;
+        storage.set("user", s.user);
+        renderAccount();
+        resetConversation(`Kịch bản này cần đăng nhập → đã chuyển sang ${s.user}.`);
+      }
+      showPane("paneChat");
+      send(s.text, { typed: true, speechEndAt: performance.now(), sttMs: null, confidence: null });
+    };
+    bar.appendChild(b);
+  });
+}
+
+// ── Chat ──────────────────────────────────────────────────────
+function headers() {
+  const h = { "Content-Type": "application/json" };
+  const user = $("user").value;
+  if (user) h["X-Dev-User-Id"] = user;
+  return h;
+}
+
+function welcome() {
+  const div = document.createElement("div");
+  div.className = "welcome";
+  div.innerHTML = `<h3>${icon("sparkles")}Xin chào! Mình là trợ lý đỗ xe.</h3>
+    Hỏi bằng giọng nói (bấm micro) hoặc gõ phím. Bạn có thể thử:
+    <ul><li>“Bãi nào gần đây còn chỗ, rẻ nhất?”</li><li>“Xe của tôi đang đỗ ở đâu?” (cần chọn user mẫu)</li>
+    <li>“Đặt chỗ lúc 8 giờ sáng mai, 2 tiếng” → bấm Xác nhận trên bản nháp</li><li>“Dẫn đường tới bãi đó”</li></ul>
+    <div class="hint" style="margin:8px 0 0">Vị trí gửi kèm: chấm xanh trên bản đồ. Model chạy trên CPU: thường 30–90 giây mỗi câu, câu đầu tiên có thể lâu hơn.</div>`;
+  $("chat").appendChild(div);
+}
+
+function scrollChat() { const s = $("chatScroll"); s.scrollTop = s.scrollHeight; }
+
+function addMessage(role, html, cls = "") {
+  const div = document.createElement("div");
+  div.className = `msg ${role} ${cls}`;
+  div.innerHTML = html;
+  $("chat").appendChild(div);
+  scrollChat();
+  return div;
+}
+
+// Minimal, safe Markdown: escape first, then add tags (bold, code, http/https links).
+function md(text) {
+  let h = esc(text);
+  h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  h = h.replace(/`([^`]+)`/g, "<code>$1</code>");
+  h = h.replace(/^\s*[-*] /gm, "• ");
+  return h;
+}
+
+async function resetConversation(note) {
+  stopSpeaking();
+  if (state.conversationId) {
+    fetch(`${API}/conversations/${state.conversationId}`, { method: "DELETE", headers: headers() }).catch(() => { });
+  }
+  state.conversationId = null;
+  state.mentioned.clear();
+  refreshMarkers();
+  renderLots();
+  $("chat").innerHTML = "";
+  welcome();
+  if (note) addMessage("note", esc(note), "note");
+  $("status").textContent = "Bấm micro rồi nói, hoặc gõ câu hỏi.";
+}
+$("reset").onclick = () => resetConversation("Đã bắt đầu hội thoại mới.");
+
+let busy = false;
+async function send(message, stt) {
+  if (busy) { toast("Trợ lý đang trả lời câu trước…"); return; }
+  busy = true;
+  $("send").disabled = true;
+  const voiceMode = !stt.typed || $("typedAsVoice").checked;
+  addMessage("user", `<div class="text">${esc(message)}</div><div class="msg-meta">${stt.typed ? "gõ tay"
+    : `${icon("mic")} giọng nói${stt.confidence != null ? ` · STT tin cậy ${(stt.confidence * 100).toFixed(0)}%` : ""}`}${state.location ? ` · ${icon("pin")}${esc(state.locationLabel)}` : ""}</div>`);
+  const pending = addMessage("bot", `<div class="row" style="gap:10px"><div class="typing"><i></i><i></i><i></i></div>
+    <span class="wait mono">0 s</span><button class="btn sm cancel">${icon("x")}Huỷ</button></div><div class="hint wait-hint" style="margin:6px 0 0" hidden></div>`);
+  $("status").textContent = "Trợ lý đang xử lý…";
+  const controller = new AbortController();
+  pending.querySelector(".cancel").onclick = () => controller.abort();
+  const waitStarted = performance.now();
+  const ticker = setInterval(() => {
+    const sec = Math.round((performance.now() - waitStarted) / 1000);
+    pending.querySelector(".wait").textContent = `${sec} s`;
+    const hint = pending.querySelector(".wait-hint");
+    if (sec >= 20 && hint.hidden) {
+      hint.hidden = false;
+      hint.textContent = "Model chạy trên CPU nên khá chậm: thường 30–90 giây/câu; câu đầu tiên sau khi khởi động, hoặc lần đầu đổi giữa gõ phím và giọng nói, có thể mất vài phút. Trang không bị treo.";
+    }
+  }, 1000);
+  if ($("location").value === "gps" && !state.location)
+    addMessage("note", "Chưa có GPS nên câu hỏi được gửi không kèm vị trí.", "note");
+
+  const started = performance.now();
+  let body;
+  try {
+    const res = await fetch(`${API}/chat`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: headers(),
+      body: JSON.stringify({ message, conversationId: state.conversationId, channel: voiceMode ? "voice" : "text", location: state.location })
+    });
+    body = await res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
+  } catch (err) {
+    body = err.name === "AbortError"
+      ? { success: false, message: "Bạn đã huỷ câu hỏi này.", errorCode: "CANCELLED" }
+      : { success: false, message: "Không gọi được API: " + err.message };
+  }
+  clearInterval(ticker);
+  const apiMs = Math.round(performance.now() - started);
+  busy = false;
+  $("send").disabled = false;
+
+  if (!body.success) {
+    pending.classList.add("error");
+    pending.innerHTML = `<div class="text">${esc(body.message || "Có lỗi xảy ra.")}</div><div class="msg-meta"><span class="badge bad">${esc(body.errorCode || "ERROR")}</span></div>`;
+    $("status").textContent = "Có lỗi – xem khung chat.";
+    return;
+  }
+
+  const data = body.data;
+  state.conversationId = data.conversationId;
+  renderReply(pending, data, voiceMode);
+  highlightLots(data);
+
+  const timing = document.createElement("div");
+  timing.className = "timing";
+  const server = data.debug ? ` (server ${data.debug.elapsedMs} ms${data.debug.modelsUsed?.length ? " · " + [...new Set(data.debug.modelsUsed)].join(", ") : ""})` : "";
+  timing.textContent = `STT ${stt.sttMs ?? "–"} ms · API ${apiMs} ms${server}`;
+  pending.appendChild(timing);
+
+  const navigation = setupNavigation(data, pending);
+  const shouldSpeak = !stt.typed || $("speakTyped").checked;
+  if (shouldSpeak) {
+    timing.textContent += " · chờ đọc…";
+    speak(data.reply, voiceLabel => {
+      const total = Math.round(performance.now() - stt.speechEndAt);
+      timing.innerHTML = `${esc(`STT ${stt.sttMs ?? "–"} ms · API ${apiMs} ms${server}`)} · <span class="${total <= TARGET_MS ? "ok" : "bad"}">nói xong → bắt đầu đọc: ${total} ms (mục tiêu ≤ ${TARGET_MS} ms)</span> · ${esc(voiceLabel)}`;
+    }, () => navigation?.autoOpen(), data.speechId);   // open Google Maps only after the whole reply was read
+  } else {
+    navigation?.autoOpen();
+  }
+  $("status").textContent = "Bấm micro để nói tiếp (bấm khi đang đọc sẽ ngắt lời).";
+  scrollChat();
+}
+
+const DEGRADED = {
+  NotConfigured: "chưa cấu hình LocalLlm (BaseUrl/Model)",
+  RateLimited: "LLM quá tải (429)",
+  Timeout: "model phản hồi quá chậm – tăng LocalLlm:TimeoutSeconds",
+  Unavailable: "không kết nối được Ollama",
+  BadRequest: "request gửi LLM bị từ chối (400)",
+  ModelUnavailable: "Ollama chưa có model (404) – kiểm tra ollama list",
+  InvalidResponse: "không đọc được response của LLM"
+};
+
+function renderReply(bubble, data, voiceMode) {
+  bubble.innerHTML = `<div class="text">${md(data.reply)}</div>`;
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+  const badge = (html, cls) => meta.insertAdjacentHTML("beforeend", `<span class="badge ${cls}">${html}</span>`);
+  if (data.degraded) badge(`Dự phòng: ${esc(DEGRADED[data.debug?.degradedReason] || data.debug?.degradedReason || "AI gián đoạn")}`, "warn");
+  else badge(`${icon("sparkles")}AI`, "ok");
+  if (data.escalation) badge("Đã chuyển nhân viên", "warn");
+  if (voiceMode) {
+    const words = data.reply.split(/\s+/).filter(Boolean).length;
+    badge(`${words} từ`, words <= 60 ? "ok" : "warn");
+    if (/[*#`|]|\]\(|https?:\/\//.test(data.reply)) badge("Có markdown/link – không hợp voice", "bad");
+  }
+  bubble.appendChild(meta);
+
+  // Route map embedded in the chat.
+  const route = data.actions?.find(a => a.type === "route_map");
+  if (route) {
+    const iframe = document.createElement("iframe");
+    iframe.className = "route-map";
+    iframe.src = route.url;
+    iframe.title = route.label;
+    iframe.loading = "lazy";
+    iframe.referrerPolicy = "no-referrer-when-downgrade";
+    iframe.allowFullscreen = true;
+    bubble.appendChild(iframe);
+  }
+
+  const links = (data.actions || []).filter(a => a.type !== "route_map" && a.type !== "start_navigation");
+  if (links.length) {
+    const box = document.createElement("div");
+    box.className = "links";
+    for (const a of links) {
+      if (a.url && /^https?:\/\//.test(a.url)) {
+        const link = document.createElement("a");
+        link.className = "btn sm";
+        link.href = a.url; link.target = "_blank"; link.rel = "noopener";
+        link.innerHTML = `${icon("nav")}${esc(a.label)}`;
+        box.appendChild(link);
+      } else {
+        const span = document.createElement("span");
+        span.className = "tag";
+        span.innerHTML = `${icon("phone")}${esc(a.label)}${a.detail ? ": " + esc(a.detail) : ""}`;
+        box.appendChild(span);
+      }
+    }
+    bubble.appendChild(box);
+  }
+
+  for (const p of data.pendingActions || []) {
+    const box = document.createElement("div");
+    box.className = "pending";
+    const kind = p.type === "cancel_reservation" ? "Bản nháp huỷ đặt chỗ" : "Bản nháp đặt chỗ";
+    box.innerHTML = `<div class="title">${icon("file")}${kind}</div><div>${esc(p.summary)}</div>
+      <div class="hint" style="margin:6px 0 0">Chưa có gì thay đổi cho tới khi bạn bấm Xác nhận · hết hạn lúc ${fmtTime(p.expiresAt)}</div>`;
+    const row = document.createElement("div");
+    row.className = "row";
+    const yes = document.createElement("button");
+    yes.className = "btn sm primary"; yes.innerHTML = `${icon("check")}Xác nhận`;
+    const no = document.createElement("button");
+    no.className = "btn sm"; no.innerHTML = `${icon("x")}Huỷ`;
+    yes.onclick = () => resolveAction(p.id, true, [yes, no]);
+    no.onclick = () => resolveAction(p.id, false, [yes, no]);
+    row.append(yes, no);
+    box.appendChild(row);
+    bubble.appendChild(box);
+  }
+
+  if (data.debug?.toolCalls?.length) {
+    const d = document.createElement("details");
+    d.className = "debug";
+    d.innerHTML = `<summary>Tool: ${esc(data.debug.toolCalls.map(t => `${t.name} (${t.status})`).join(", "))}</summary><pre>${esc(JSON.stringify(data.debug.toolCalls, null, 2))}</pre>`;
+    bubble.appendChild(d);
+  }
+}
+
+// Lots the assistant mentioned (action with lotId or a tool's lot_id argument) → highlighted orange on the map and moved to the top of the list.
+function highlightLots(data) {
+  const ids = new Set();
+  for (const a of data.actions || []) if (a.lotId) ids.add(a.lotId);
+  for (const t of data.debug?.toolCalls || []) {
+    const id = t.arguments?.lot_id;
+    if (Number.isInteger(id)) ids.add(id);
+  }
+  const known = [...ids].filter(id => state.byId.has(id));
+  if (!known.length) return;
+  state.mentioned = new Set(known);
+  refreshMarkers();
+  renderLots();
+  const pts = known.map(id => [state.byId.get(id).latitude, state.byId.get(id).longitude]);
+  if (state.location) pts.push([state.location.latitude, state.location.longitude]);
+  map.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 16 });
+}
+
+async function resolveAction(actionId, confirm, buttons) {
+  buttons.forEach(b => b.disabled = true);
+  let body;
+  try {
+    const res = await fetch(`${API}/conversations/${state.conversationId}/actions/${actionId}/confirm`, {
+      method: "POST", headers: headers(), body: JSON.stringify({ confirm })
+    });
+    body = await res.json().catch(() => ({ success: false, message: `HTTP ${res.status}` }));
+  } catch (err) {
+    body = { success: false, message: err.message };
+  }
+  const text = body.success ? body.data.reply : body.message;
+  addMessage("bot", `<div class="text">${md(text)}</div><div class="msg-meta">${body.success
+    ? `<span class="badge">Kết quả từ Backend (không qua AI)</span>` : `<span class="badge bad">${esc(body.errorCode || "ERROR")}</span>`}</div>`,
+    body.success ? "" : "error");
+  if (body.success) renderAccount();
+  speak(text, null, null, body.data?.speechId);
+}
+
+// ── STT (the browser's Web Speech API) ────────────────────────
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let listening = false;
+
+function startListening() {
+  if (!SR) { toast("Trình duyệt không hỗ trợ nhận dạng giọng nói – dùng Chrome/Edge, hoặc gõ phím."); return; }
+  if (!window.isSecureContext) { toast("Micro chỉ hoạt động trên HTTPS hoặc localhost."); return; }
+  stopSpeaking(); // stop reading when the user talks over it
+  recognition = new SR();
+  recognition.lang = "vi-VN";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+
+  let finalText = "", confidence = null, speechEndAt = null, failed = false;
+
+  recognition.onstart = () => {
+    listening = true;
+    $("mic").classList.add("listening");
+    $("status").textContent = "Đang nghe… nói xong sẽ tự gửi.";
+    $("interim").textContent = "";
+  };
+  recognition.onresult = e => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i];
+      if (r.isFinal) { finalText += r[0].transcript; confidence = r[0].confidence; }
+      else interim += r[0].transcript;
+    }
+    $("interim").textContent = finalText + interim;
+  };
+  recognition.onspeechend = () => { speechEndAt = performance.now(); };
+  recognition.onerror = e => {
+    failed = true;
+    const messages = {
+      "not-allowed": "Chưa cấp quyền micro cho trang này.",
+      "no-speech": "Không nghe thấy gì, thử nói lại.",
+      "audio-capture": "Không tìm thấy micro.",
+      "network": "Lỗi mạng khi nhận dạng (STT của Chrome cần internet)."
+    };
+    $("status").textContent = "⚠ " + (messages[e.error] || "Lỗi nhận dạng: " + e.error);
+  };
+  recognition.onend = () => {
+    listening = false;
+    $("mic").classList.remove("listening");
+    $("interim").textContent = "";
+    const doneAt = performance.now();
+    if (finalText.trim()) {
+      send(finalText.trim(), { speechEndAt: speechEndAt ?? doneAt, sttMs: speechEndAt ? Math.round(doneAt - speechEndAt) : null, confidence });
+    } else if (!failed) {
+      $("status").textContent = "Không nhận được câu nào. Bấm micro để thử lại.";
+    }
+  };
+  recognition.start();
+}
+
+$("mic").onclick = () => listening ? recognition.stop() : startListening();
+$("send").onclick = () => {
+  const text = $("typed").value.trim();
+  if (!text) return;
+  $("typed").value = "";
+  send(text, { speechEndAt: performance.now(), sttMs: null, confidence: null, typed: true });
+};
+$("typed").addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) $("send").click(); });
+
+// ── TTS ───────────────────────────────────────────────────────
+let viVoices = [];
+function loadVoices() {
+  if (!window.speechSynthesis) return;
+  const voices = speechSynthesis.getVoices();
+  viVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith("vi"));
+  const sel = $("voice");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const list = viVoices.length ? viVoices : voices;
+  for (const v of list) sel.appendChild(new Option(`${v.name} (${v.lang})`, v.name));
+  if (!list.length) sel.appendChild(new Option("Không có giọng nào", ""));
+  const natural = viVoices.find(v => /natural|online/i.test(v.name));
+  sel.value = prev || natural?.name || viVoices[0]?.name || "";
+}
+if (window.speechSynthesis) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+
+function toSpeakable(text) {
+  return text.replace(/https?:\/\/\S+/g, "").replace(/[*_#`>|]/g, "").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "").replace(/\s+/g, " ").trim();
+}
+
+// Server voice (Azure → Piper, chosen by the server) when there is a speechId; on error / none, the browser's voice.
+// onStart(label) reports the voice source; onEnd runs only when the WHOLE reply was read (interrupted → no auto-open of Maps).
+function speak(text, onStart, onEnd, speechId) {
+  stopSpeaking();
+  $("stopSpeak").hidden = false;
+  const end = () => { $("stopSpeak").hidden = true; onEnd?.(); };
+  if (speechId && $("engine").value !== "browser") {
+    playServerSpeech(speechId, onStart, end).catch(err => {
+      if (err.name === "AbortError") return;
+      if ($("engine").value === "server") { onStart?.("giọng server lỗi: " + err.message); end(); return; }
+      speakWithBrowser(text, label => onStart?.(label + " (server lỗi: " + err.message + ")"), end);
+    });
+    return;
+  }
+  speakWithBrowser(text, onStart, end);
+}
+
+function speakWithBrowser(text, onStart, onEnd) {
+  if (!window.speechSynthesis) { onStart?.("không có TTS"); onEnd?.(); return; }
+  const u = new SpeechSynthesisUtterance(toSpeakable(text));
+  u.lang = "vi-VN";
+  const chosen = speechSynthesis.getVoices().find(v => v.name === $("voice").value) || viVoices[0];
+  if (chosen) u.voice = chosen;
+  u.rate = 1.05;
+  const label = "giọng trình duyệt: " + (chosen ? chosen.name : "mặc định");
+  let started = false;
+  u.onstart = () => { if (!started) { started = true; onStart?.(label); } };
+  u.onend = () => onEnd?.();
+  u.onerror = e => {
+    if (!started) { started = true; onStart?.(label); }
+    if (e.error !== "interrupted" && e.error !== "canceled") onEnd?.();
+  };
+  speechSynthesis.speak(u);
+}
+
+// Server voice: stream 16-bit LE mono PCM → Web Audio, start playing on the first chunk.
+let audioCtx = null;
+let currentPlayback = null;
+function unlockAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) audioCtx = new Ctx();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  return audioCtx;
+}
+document.addEventListener("click", unlockAudio, true);
+
+function stopSpeaking() {
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (currentPlayback) {
+    currentPlayback.stopped = true;
+    currentPlayback.controller.abort();
+    currentPlayback.sources.forEach(s => { try { s.stop(); } catch { } });
+    currentPlayback = null;
+  }
+  $("stopSpeak").hidden = true;
+}
+$("stopSpeak").onclick = stopSpeaking;
+
+async function playServerSpeech(speechId, onStart, onEnd) {
+  const ctx = unlockAudio();
+  if (!ctx) throw new Error("trình duyệt không hỗ trợ Web Audio");
+  const playback = { controller: new AbortController(), sources: [], stopped: false };
+  currentPlayback = playback;
+
+  const res = await fetch(`${API}/speech/${speechId}`, { signal: playback.controller.signal });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || "HTTP " + res.status);
+  }
+  const rate = Number(res.headers.get("X-Audio-Sample-Rate")) || 24000;
+  const model = res.headers.get("X-Tts-Model") || "server";
+  const reader = res.body.getReader();
+  const FIRST = rate * 0.1, NEXT = rate * 0.3;   // first chunk ~0.1 s to start early, then ~0.3 s for smoothness
+  let pending = new Uint8Array(0), playAt = 0, started = false;
+
+  const schedule = bytes => {
+    const n = Math.floor(bytes.length / 2);
+    if (n === 0 || playback.stopped) return;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+    const samples = new Float32Array(n);
+    for (let i = 0; i < n; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+    const buffer = ctx.createBuffer(1, n, rate);
+    buffer.copyToChannel(samples, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    if (playAt < ctx.currentTime + 0.02) playAt = ctx.currentTime + 0.05;
+    source.start(playAt);
+    playAt += buffer.duration;
+    playback.sources.push(source);
+    if (!started) { started = true; onStart?.("giọng server: " + model); }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const merged = new Uint8Array(pending.length + value.length);
+    merged.set(pending); merged.set(value, pending.length);
+    pending = merged;
+    if (pending.length >= (started ? NEXT : FIRST) * 2) {
+      const usable = pending.length - (pending.length % 2);
+      schedule(pending.subarray(0, usable));
+      pending = pending.slice(usable);
+    }
+  }
+  schedule(pending);
+  const last = playback.sources[playback.sources.length - 1];
+  if (!last) { onStart?.("giọng server: rỗng"); onEnd?.(); return; }
+  last.onended = () => { if (!playback.stopped) { currentPlayback = null; onEnd?.(); } };
+}
+
+// ── Navigation: open Google Maps automatically when the user ORDERS it (start_navigation action) ──
+const IS_MOBILE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+function setupNavigation(data, bubble) {
+  const action = data.actions?.find(a => a.type === "start_navigation");
+  if (!action || !/^https?:\/\//.test(action.url || "")) return null;
+  let cancelled = false;
+  const autoEnabled = $("autoNav").checked;
+  const banner = document.createElement("div");
+  banner.className = "nav-banner";
+  banner.innerHTML = `<span class="grow"></span>`;
+  const text = banner.firstChild;
+  const open = document.createElement("button");
+  open.className = "btn sm primary";
+  open.innerHTML = `${icon("nav")}Mở Google Maps`;
+  const cancel = document.createElement("button");
+  cancel.className = "btn sm";
+  cancel.textContent = "Không tự mở";
+  banner.append(open);
+  if (autoEnabled) banner.append(cancel);
+  bubble.appendChild(banner);
+  const setText = t => text.textContent = t;
+  setText(autoEnabled ? `Sẽ mở Google Maps sau khi đọc xong${IS_MOBILE ? " (app Google Maps)" : ""}…` : "Bấm để mở Google Maps dẫn đường.");
+
+  const launch = viaClick => {
+    if (IS_MOBILE) { window.location.href = action.url; return; }
+    const w = window.open(action.url, "_blank");
+    if (w) { w.opener = null; setText("✓ Đã mở Google Maps ở tab mới."); cancel.remove(); return; }
+    setText(viaClick ? "Trình duyệt chặn tab mới – cho phép popup cho trang này." : "Trình duyệt chặn tự mở tab. Bấm nút để mở:");
+  };
+  open.onclick = () => { cancelled = true; launch(true); };
+  cancel.onclick = () => { cancelled = true; cancel.remove(); setText("Đã tắt tự mở. Bấm nút khi bạn sẵn sàng."); };
+  return { autoOpen() { if (cancelled || !autoEnabled) return; cancelled = true; launch(false); } };
+}
+
+// ── Settings remembered in this browser ───────────────────────
+for (const id of ["speakTyped", "typedAsVoice", "autoNav"]) {
+  $(id).checked = storage.get(id, $(id).checked);
+  $(id).onchange = () => storage.set(id, $(id).checked);
+}
+$("engine").value = storage.get("engine", "auto");
+$("engine").onchange = () => storage.set("engine", $("engine").value);
+
+if (!SR) $("status").textContent = "Trình duyệt không có nhận dạng giọng nói (dùng Chrome/Edge) – vẫn gõ phím được.";
+else if (!window.isSecureContext) $("status").textContent = "Micro/GPS cần HTTPS – trang đang chạy HTTP nên chỉ gõ phím được.";
+
+// ── Startup ───────────────────────────────────────────────────
+buildLocationSelect();
+buildScenarios();
+$("radius").value = storage.get("radius", "5");
+$("location").value = storage.get("location", "hcm-q1");
+if (!$("location").value) $("location").value = "hcm-q1";
+welcome();
+applyLocationMode();
+loadStatus();
+loadUsers();
+loadLots();
+if (window.innerWidth <= 1100) showPane("paneChat");
+</script>
+</body>
+</html>

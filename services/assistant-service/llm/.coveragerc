@@ -1,0 +1,12 @@
+# Độ phủ test của script LLM:  cd services/assistant-service/llm && python -m pytest tests --cov --cov-report=term-missing
+[run]
+source = eval, finetune
+branch = false
+
+[report]
+fail_under = 90
+show_missing = true
+skip_empty = true
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:

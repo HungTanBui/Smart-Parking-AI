@@ -1,0 +1,8 @@
+# Train / xuất model / chạy bản PyTorch + EasyOCR (VISION_RUNTIME=torch, VISION_OCR_ENGINE=easyocr).
+# Trên máy không có GPU: pip install -r requirements-ml.txt --extra-index-url https://download.pytorch.org/whl/cpu
+-r requirements.txt
+ultralytics==8.4.164
+easyocr==1.7.2
+torch==2.14.0
+torchvision==0.29.0
+onnx==1.23.2

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Presentation (Minimal API) + composition root. Only Program.cs knows about Infrastructure. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Keep the old id so stored secrets (SerpApi:ApiKey, AzureSpeech:Key, Jwt:PublicKeyPem) keep working. -->
+    <UserSecretsId>smartparking-assistant-service</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartParking.Assistant.Application\SmartParking.Assistant.Application.csproj" />
+    <ProjectReference Include="..\SmartParking.Assistant.Infrastructure\SmartParking.Assistant.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.2.3" />
+  </ItemGroup>
+
+</Project>
