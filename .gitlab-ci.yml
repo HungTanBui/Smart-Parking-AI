@@ -135,15 +135,23 @@ vision:test:
         -r services/vision-service/requirements.txt
         -r services/vision-service/requirements-dev.txt
         --extra-index-url https://download.pytorch.org/whl/cpu
-    - echo "==> Run pytest"
+    - echo "==> Run pytest + coverage (.coveragerc: app, dataset, eval)"
     - cd services/vision-service
     - python -m pytest tests/ -v
         --junitxml="$CI_PROJECT_DIR/test-results/junit-vision.xml"
         --tb=short
+        --cov --cov-report=term --cov-report=xml
+  # Hiện % coverage trên MR (dòng TOTAL của pytest-cov)
+  coverage: '/^TOTAL.*\s+(\d+(?:\.\d+)?%)$/'
   artifacts:
     when: always
+    paths:
+      - services/vision-service/coverage.xml
     reports:
       junit: "test-results/junit-vision.xml"
+      coverage_report:
+        coverage_format: cobertura
+        path: services/vision-service/coverage.xml
     expire_in: 7 days
   needs:
     - vision:build

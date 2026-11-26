@@ -6,6 +6,8 @@ source =
     dataset
     eval
 branch = false
+# Đường dẫn tương đối (app/...) để SonarQube (kể cả chạy trong Docker) khớp file với báo cáo.
+relative_files = true
 
 [report]
 fail_under = 90
@@ -15,3 +17,9 @@ exclude_lines =
     pragma: no cover
     if __name__ == .__main__.:
     raise SystemExit\(main\(\)\)
+
+[xml]
+output = coverage.xml
+
+[html]
+directory = CoverageReport
