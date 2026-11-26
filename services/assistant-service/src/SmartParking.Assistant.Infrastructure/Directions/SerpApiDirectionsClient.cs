@@ -24,6 +24,12 @@ public sealed partial class SerpApiDirectionsClient(
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_options.ApiKey);
 
+    /// <summary>Gets cached or live routes, translating service failures into directions unavailable errors.</summary>
+    /// <param name="origin">The route's starting coordinates.</param>
+    /// <param name="destination">The route's destination coordinates.</param>
+    /// <param name="mode">The requested travel mode.</param>
+    /// <param name="ct">The token that cancels the request; caller cancellation is propagated.</param>
+    /// <returns>The routes and travel mode durations, marked when served from cache.</returns>
     public async Task<DirectionsResult> GetDirectionsAsync(GeoPoint origin, GeoPoint destination, TravelMode mode, CancellationToken ct)
     {
         if (!IsConfigured) throw new DirectionsUnavailableException("SerpApi:ApiKey is not configured.");
@@ -58,11 +64,19 @@ public sealed partial class SerpApiDirectionsClient(
         {
             using var response = await http.GetAsync(url, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
-            root = JsonNode.Parse(body) as JsonObject ?? throw new DirectionsUnavailableException("Invalid SerpApi response.");
+            if (!response.IsSuccessStatusCode)
+            {
+                // Keep a textual API error when available; a malformed error body must not hide the HTTP status.
+                try { root = JsonNode.Parse(body) as JsonObject ?? new JsonObject(); }
+                catch (System.Text.Json.JsonException) { root = new JsonObject(); }
+            }
+            else
+                root = JsonNode.Parse(body) as JsonObject ?? throw new DirectionsUnavailableException("Invalid SerpApi response.");
 
             if (!response.IsSuccessStatusCode || root["error"] is not null)
             {
-                var error = root["error"]?.GetValue<string>() ?? $"HTTP {(int)response.StatusCode}";
+                var error = root["error"] is JsonValue value && value.TryGetValue<string>(out var detail)
+                    ? detail : $"HTTP {(int)response.StatusCode}";
                 logger.LogWarning("SerpApi directions error: {Error}", error);
                 throw new DirectionsUnavailableException($"The directions service returned an error: {error}");
             }

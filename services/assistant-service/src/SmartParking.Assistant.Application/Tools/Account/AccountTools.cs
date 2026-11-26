@@ -30,6 +30,11 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
     public override JsonObject? Parameters { get; } = ObjectOf(
         Optional("plate_number", Text("Biển số cần tìm (vd 51K-123.45). Bỏ trống để lấy mọi xe của người dùng đang trong bãi.")));
 
+    /// <summary>Finds the user's parked vehicles and formats session and camera times in Vietnam time.</summary>
+    /// <param name="args">The optional plate number to look up.</param>
+    /// <param name="context">The authenticated user and current time.</param>
+    /// <param name="ct">The token that cancels backend requests.</param>
+    /// <returns>The matching sessions and navigation actions, or a vehicle ownership error.</returns>
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
         var userId = context.RequireUserId();
@@ -63,7 +68,7 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
                 floor = s.Floor,
                 slot_code = s.Camera?.SlotCode ?? s.SlotCode,          // where the camera sees the car is where it is
                 assigned_slot_code = s.Camera is { } c && c.SlotCode != s.SlotCode ? s.SlotCode : null,
-                located_by = s.Camera is { } seen ? $"camera AI lúc {seen.ObservedAt:HH:mm}" : "ghi nhận lúc vào bãi",
+                located_by = s.Camera is { } seen ? $"camera AI lúc {seen.ObservedAt.ToVietnam():HH:mm}" : "ghi nhận lúc vào bãi",
                 spot_warning = SpotWarning(s),
                 check_in_time = VietnamTime.Format(s.CheckInTime),
                 parked_minutes = (int)(context.Now - s.CheckInTime).TotalMinutes,

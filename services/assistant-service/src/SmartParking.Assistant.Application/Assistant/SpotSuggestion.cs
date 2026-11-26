@@ -91,6 +91,14 @@ public static partial class SpotSuggestion
     /// or station: near the elevator → lower floor → shortest walk to the elevator → shortest drive; a hospital: lower floor first
     /// (no ramps for patients), then as an office. Ties: zone and slot number.
     /// </summary>
+    /// <param name="lot">The parking lot whose slots are being considered.</param>
+    /// <param name="vehicles">The user's registered vehicles used to check compatibility.</param>
+    /// <param name="slots">The current slots and their availability.</param>
+    /// <param name="signedIn">Whether the user is authenticated.</param>
+    /// <param name="wantsCharging">Whether the user explicitly asked about charging.</param>
+    /// <param name="pickSlot">Whether to select a slot or only answer about charging.</param>
+    /// <param name="profile">The layout profile, or null to use the lot's default profile.</param>
+    /// <returns>The slot suggestion or an explanation of why no slot can be selected.</returns>
     internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots,
         bool signedIn = true, bool wantsCharging = false, bool pickSlot = true, LotProfile? profile = null)
     {
@@ -168,7 +176,7 @@ public static partial class SpotSuggestion
         if (lot.PriceNote is { } price and not "chưa có bảng giá")
         {
             lines.Add("**Giá gửi xe:**");
-            lines.AddRange(price.Split("; vé tháng")[0].Split("; ").Select(p => $"- {char.ToUpper(p[0])}{p[1..]}"));
+            lines.AddRange(price.Split("; vé tháng")[0].Split("; ", StringSplitOptions.RemoveEmptyEntries).Select(p => $"- {char.ToUpper(p[0])}{p[1..]}"));
         }
         lines.Add("Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!");
         if (vehicles.Count == 0 && !wantsCharging)

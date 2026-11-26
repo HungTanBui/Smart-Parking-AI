@@ -366,6 +366,13 @@ public sealed class HybridParkingBackendClient(
         return sessions;
     }
 
+    /// <summary>
+    /// Maps a backend parking session to the assistant's session view, estimating the running fee from the injected clock when the backend has not priced it yet.
+    /// </summary>
+    /// <param name="s">The active session returned by the backend.</param>
+    /// <param name="id">The assistant-side lot id the session belongs to.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The session with lot name, floor, slot and estimated fee (0 when the fee cannot be estimated).</returns>
     private async Task<ParkingSessionInfo> ToSessionInfoAsync(BackendSession s, int id, CancellationToken ct)
     {
         await LotsAsync(ct);   // fills the lot id map
@@ -385,7 +392,7 @@ public sealed class HybridParkingBackendClient(
         var fee = s.TotalFeeVnd;
         if (fee <= 0)
         {
-            var minutes = Math.Max(1, (int)Math.Ceiling((DateTimeOffset.UtcNow - checkIn).TotalMinutes));
+            var minutes = Math.Max(1, (int)Math.Ceiling((_clock.GetUtcNow() - checkIn).TotalMinutes));
             var quote = await EstimateFeeAsync(lotId, checkIn, minutes, isGuest: false, ct);
             fee = quote.Success ? (long)quote.Value!.Amount : 0;
         }
@@ -438,13 +445,20 @@ public sealed class HybridParkingBackendClient(
         return body?.Data is { } r ? [await ToReservationInfoAsync(r, ct)] : [];
     }
 
+    /// <summary>
+    /// Checks a reservation request against the booking rules (duration limits, start time against the injected clock, sign-in) before a draft is shown to the user.
+    /// </summary>
+    /// <param name="userId">The signed-in user asking for the reservation.</param>
+    /// <param name="request">The lot, plate, start time and duration requested.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The reservation draft on success, or a failure with an error code and a Vietnamese message.</returns>
     public async Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {
         if (request.DurationMinutes < MinBookingMinutes)
             return BackendResult<ReservationDraft>.Fail("DURATION_TOO_SHORT", "Thời lượng đặt chỗ tối thiểu là 30 phút.");
         if (request.DurationMinutes > MaxBookingMinutes)
             return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 7 ngày.");
-        if (request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-10))   // the Backend's own tolerance
+        if (request.StartTime < _clock.GetUtcNow().AddMinutes(-10))   // the Backend's own tolerance
             return BackendResult<ReservationDraft>.Fail("START_IN_PAST", "Thời gian bắt đầu đã qua.");
         if (token.Current is not { } bearer)
             return BackendResult<ReservationDraft>.Fail("LOGIN_REQUIRED", "Bạn cần đăng nhập để đặt chỗ.");

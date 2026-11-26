@@ -30,6 +30,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
     public const string VehiclesUnavailable = "VEHICLES_UNAVAILABLE";
 
+    /// <summary>Repairs tool arguments using the user's words and verified backend data.</summary>
+    /// <param name="call">The model's proposed tool call.</param>
+    /// <param name="history">The conversation messages used to ground arguments.</param>
+    /// <param name="context">The current user, message, location, and time.</param>
+    /// <param name="ct">The token that cancels backend requests.</param>
+    /// <returns>The original or repaired call, grounding evidence, and any rejection.</returns>
     public async Task<Outcome> RepairAsync(LlmToolCall call, IReadOnlyList<LlmMessage> history, ToolContext context, CancellationToken ct)
     {
         // 1. The user names an area ("giá rẻ nhất ở quận 1") but the model searches around GPS → look up that area.
@@ -66,7 +72,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         // 2. "Bãi #28 (lot name)" (the web "Ask the assistant" button) put the whole phrase into area_keyword (model v5) → look up by lot_id.
         if (call.Name == "get_parking_lots" && call.Arguments["lot_id"] is null
             && Regex.Match(new ToolArguments(call.Arguments).GetString("area_keyword") ?? "", @"#\s*(\d+)") is { Success: true } idMatch
-            && await backend.GetParkingLotAsync(int.Parse(idMatch.Groups[1].Value), ct) is { } byId)
+            && int.TryParse(idMatch.Groups[1].Value, out var parsedId)
+            && await backend.GetParkingLotAsync(parsedId, ct) is { } byId)
             return new(call with { Arguments = new JsonObject { ["lot_id"] = byId.Id } }, NoLots,
                 Note: $"area_keyword '{call.Arguments["area_keyword"]}' → lot_id {byId.Id}");
 
@@ -226,8 +233,14 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     private static string Join(string? first, string second) => first is null ? second : $"{first}; {second}";
 
     /// <summary>The get_directions call the model should have made (see <see cref="Assistant.DirectionsGuard"/>); null if not needed.</summary>
+    /// <param name="context">The current message and user location.</param>
+    /// <param name="turn">Messages of the current turn, including any route tool calls.</param>
+    /// <param name="ct">The token that cancels the lot lookup.</param>
+    /// <returns>The missing directions call, or null without a backend lookup when no route is needed.</returns>
     public async Task<LlmToolCall?> MissingDirectionsAsync(ToolContext context, IReadOnlyList<LlmMessage> turn, CancellationToken ct) =>
-        Assistant.DirectionsGuard.MissingDirections(context, turn, await backend.GetParkingLotsAsync(ct));
+        Assistant.DirectionsGuard.NeedsDirections(context, turn)
+            ? Assistant.DirectionsGuard.MissingDirections(context, turn, await backend.GetParkingLotsAsync(ct))
+            : null;
 
     /// <summary>The latest user message naming a lot (this turn first, then earlier turns).</summary>
     private static IReadOnlyList<ParkingLotInfo> MentionedLots(IReadOnlyList<LlmMessage> history, IReadOnlyList<ParkingLotInfo> lots)

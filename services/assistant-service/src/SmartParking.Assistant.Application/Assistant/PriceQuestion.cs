@@ -32,6 +32,13 @@ public static partial class PriceQuestion
     [GeneratedRegex(@"\b(?:dat (?:cho|truoc|giup|ho|ve)|giu (?:cho|giup)|book|huy|xac nhan)\b")]
     private static partial Regex AboutBooking();
 
+    /// <summary>Answers tariff, stay cost, and price comparison questions using backend prices.</summary>
+    /// <param name="message">The current user message.</param>
+    /// <param name="previousReply">The previous reply, used to resolve a lot in a follow-up question.</param>
+    /// <param name="backend">The source of parking lots and fee estimates.</param>
+    /// <param name="now">The current time used to resolve dates and label future stays.</param>
+    /// <param name="ct">The token that cancels backend requests.</param>
+    /// <returns>The price answer, or null when the question cannot be answered here.</returns>
     public static async Task<ServerAnswer?> AnswerAsync(string message, string? previousReply, IParkingBackendClient backend,
         DateTimeOffset now, CancellationToken ct)
     {
@@ -49,13 +56,13 @@ public static partial class PriceQuestion
         var start = statedStart ?? now;
 
         if (comparison)
-            return tooManyToList ? null : new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, start, statedStart is not null, backend, ct));
+            return tooManyToList ? null : new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct));
 
         var named = LotNameMatcher.FindMentioned(message, lots);
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
             return tooManyToList ? null
-                : new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, start, statedStart is not null, backend, ct) : AllTariffs(lots));
+                : new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, start, now, statedStart is not null, backend, ct) : AllTariffs(lots));
         if (mentioned is not [var lot]) return null;
         if (lot.PriceNote is null or "chưa có bảng giá")
             return new ServerAnswer($"{lot.Name} chưa có bảng giá trên hệ thống nên mình chưa báo giá được. Bạn hỏi giúp mình bãi khác nhé.");
@@ -98,7 +105,16 @@ public static partial class PriceQuestion
         return vn.Date == now.ToVietnam().Date ? $"{vn:HH:mm}" : $"{vn:HH:mm dd/MM}";
     }
 
-    private static async Task<string> CompareAsync(IReadOnlyList<ParkingLotInfo> lots, int minutes, DateTimeOffset start, bool startStated,
+    /// <summary>Compares estimated fees and describes the start time in Vietnam time.</summary>
+    /// <param name="lots">The lots to compare.</param>
+    /// <param name="minutes">The stay duration in minutes.</param>
+    /// <param name="start">The start time used for every estimate.</param>
+    /// <param name="now">The current time used to decide whether the start date must be shown.</param>
+    /// <param name="startStated">Whether the user explicitly stated the start time.</param>
+    /// <param name="backend">The source of fee estimates.</param>
+    /// <param name="ct">The token that cancels backend requests.</param>
+    /// <returns>The comparison reply, including any unavailable tariffs.</returns>
+    private static async Task<string> CompareAsync(IReadOnlyList<ParkingLotInfo> lots, int minutes, DateTimeOffset start, DateTimeOffset now, bool startStated,
         IParkingBackendClient backend, CancellationToken ct)
     {
         var priced = new List<(ParkingLotInfo Lot, decimal Amount)>();
@@ -120,7 +136,7 @@ public static partial class PriceQuestion
                    : "") +
                (unpriced.Count > 0 ? $" {string.Join(", ", unpriced)} chưa có bảng giá." : "") +
                // Bare totals read as final prices; the overnight fee makes them depend on when the stay starts
-               $"\nĐây là ước tính theo bảng giá, tính từ {(startStated ? Clock(start, start) : $"bây giờ ({start.ToVietnam():HH:mm})")}" +
+               $"\nĐây là ước tính theo bảng giá, tính từ {(startStated ? Clock(start, now) : $"bây giờ ({start.ToVietnam():HH:mm})")}" +
                ", đã gồm phí qua đêm nếu lượt gửi chạm khung đêm.";
     }
 }
