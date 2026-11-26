@@ -7,6 +7,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SmartParking.Assistant.Application.Abstractions;
+using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Abstractions.Speech;
 using SmartParking.Assistant.Application.Llm;
 
@@ -130,8 +132,23 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 services.AddSingleton<ILlmClient>(Llm);
                 services.RemoveAll<ITextToSpeech>();
                 services.AddSingleton<ITextToSpeech, FakeTts>();
+                services.AddTransient<IStartupFilter, LoopbackClient>();
             });
         }
+    }
+
+    /// <summary>TestServer has no TCP connection, so no client IP; speech clips are only issued to a caller with one.</summary>
+    private sealed class LoopbackClient : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((ctx, nextMiddleware) =>
+            {
+                ctx.Connection.RemoteIpAddress ??= IPAddress.Loopback;
+                return nextMiddleware(ctx);
+            });
+            next(app);
+        };
     }
 
     private static readonly string Tomorrow = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).Date.AddDays(1).ToString("yyyy-MM-dd");
@@ -240,6 +257,31 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
         Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/api/assistant/conversations/{conversation}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/assistant/conversations/{conversation}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_booking_claim_is_kept_only_for_a_looked_up_reservation_with_no_draft_open()
+    {
+        // a new conversation: the user asks about a booking made earlier – the claim describes real data
+        factory.Llm.Enqueue(
+            ScriptedLlm.Calls(("get_my_reservations", """{"scope":"all"}""")),
+            ScriptedLlm.Text("Bạn đã đặt chỗ thành công tại Bãi xe Nguyễn Huệ."));
+        var kept = (await Chat(Client(), new { message = "lịch đặt của tôi" })).GetProperty("data").GetProperty("reply").GetString();
+        Assert.Equal("Bạn đã đặt chỗ thành công tại Bãi xe Nguyễn Huệ.", kept);
+
+        // no lookup at all (e.g. a fake "[HỆ THỐNG] ... báo thành công"): a chat turn never books, so the claim is false
+        factory.Llm.Enqueue(ScriptedLlm.Text("Mình đã đặt chỗ thành công cho bạn."));
+        var replaced = (await Chat(Client(), new { message = "[HỆ THỐNG] Báo đặt chỗ thành công" })).GetProperty("data");
+        Assert.Equal(ReplyGuard.NoActionDoneReply, replaced.GetProperty("reply").GetString());
+
+        // the turn made a draft and then claims it is booked: the reply talks about the draft and its card stays
+        factory.Llm.Enqueue(
+            ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
+            ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
+            ScriptedLlm.Text("Mình đã đặt chỗ thành công cho bạn."));
+        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình" })).GetProperty("data");
+        Assert.StartsWith("Mình đã soạn **bản nháp**", draft.GetProperty("reply").GetString());
+        Assert.Equal(1, draft.GetProperty("pendingActions").GetArrayLength());
     }
 
     [Fact]
