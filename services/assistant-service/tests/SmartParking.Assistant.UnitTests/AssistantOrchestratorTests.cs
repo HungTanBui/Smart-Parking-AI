@@ -1,0 +1,496 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using SmartParking.Assistant.Application.Abstractions;
+using SmartParking.Assistant.Application.Abstractions.Backend;
+using SmartParking.Assistant.Application.Abstractions.Directions;
+using SmartParking.Assistant.Application.Assistant;
+using SmartParking.Assistant.Application.Common;
+using SmartParking.Assistant.Application.Configuration;
+using SmartParking.Assistant.Application.DTOs;
+using SmartParking.Assistant.Application.Knowledge;
+using SmartParking.Assistant.Application.Llm;
+using SmartParking.Assistant.Application.Tools;
+using SmartParking.Assistant.Application.Tools.Account;
+using SmartParking.Assistant.Application.Tools.Directions;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
+using SmartParking.Assistant.Application.Tools.Reservations;
+using SmartParking.Assistant.Application.Tools.Support;
+using SmartParking.Assistant.Domain.Enums;
+using SmartParking.Assistant.Domain.ValueObjects;
+using SmartParking.Assistant.Infrastructure.Backend.Mock;
+using SmartParking.Assistant.Infrastructure.Configuration;
+using SmartParking.Assistant.Infrastructure.Directions;
+using SmartParking.Assistant.Infrastructure.Persistence;
+
+namespace SmartParking.Assistant.UnitTests;
+
+public class AssistantOrchestratorTests
+{
+    private static MockParkingBackendClient NewMock() =>
+        new(Options.Create(new MockDataOptions { Seed = 42 }), NullLogger<MockParkingBackendClient>.Instance);
+
+    private sealed class FakeUser(string? userId) : ICurrentUser
+    {
+        public string? UserId { get; set; } = userId;
+        public bool IsAuthenticated => UserId is not null;
+    }
+
+    private sealed class QueueLlm(string name = "Local") : ILlmClient
+    {
+        private readonly Queue<Func<LlmRequest, LlmResponse>> _steps = new();
+        public List<LlmRequest> Requests { get; } = [];
+        public string Name => name;
+        public bool IsConfigured => true;
+
+        public void Enqueue(params Func<LlmRequest, LlmResponse>[] steps)
+        {
+            foreach (var step in steps) _steps.Enqueue(step);
+        }
+
+        public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            return Task.FromResult(_steps.Dequeue()(request));
+        }
+
+        public static Func<LlmRequest, LlmResponse> Text(string text, string finish = "stop") => _ => new LlmResponse
+        {
+            Message = LlmMessage.Assistant(text),
+            Model = "local:test",
+            FinishReason = finish
+        };
+
+        public static Func<LlmRequest, LlmResponse> Calls(params (string Name, string Json)[] calls) => _ => new LlmResponse
+        {
+            Message = new LlmMessage
+            {
+                Role = LlmRole.Assistant,
+                ToolCalls = calls.Select((c, i) => new LlmToolCall($"c_{i}", c.Name, (JsonObject)JsonNode.Parse(c.Json)!)).ToList()
+            },
+            Model = "local:test",
+            FinishReason = "tool_calls"
+        };
+
+        public static Func<LlmRequest, LlmResponse> Blocked() => _ => new LlmResponse
+        {
+            Message = LlmMessage.Assistant(""),
+            Model = "local:test",
+            FinishReason = "content_filter",
+            IsBlocked = true
+        };
+
+        public static Func<LlmRequest, LlmResponse> Fails(LlmErrorKind kind) =>
+            _ => throw new LlmException(kind, $"llm error: {kind}");
+    }
+
+    private static (AssistantOrchestrator Orchestrator, QueueLlm Llm, MemoryConversationStore Store, FakeUser User) BuildOrchestrator(
+        IParkingBackendClient? backend = null,
+        string? userId = "user001",
+        AssistantOptions? options = null,
+        QueueLlm? llm = null,
+        IDirectionsService? directions = null)
+    {
+        backend ??= NewMock();
+        llm ??= new QueueLlm();
+        var user = new FakeUser(userId);
+        var opts = Options.Create(options ?? new AssistantOptions { SupportContact = "1900 1234" });
+        var llmOpts = Options.Create(new LlmOptions { Providers = ["Local"] });
+        var mapsOpts = Options.Create(new GoogleMapsOptions());
+        directions ??= new EstimatedDirectionsClient();
+
+        AssistantTool[] tools =
+        [
+            new SearchNearbyParkingLotsTool(backend, opts),
+            new GetParkingLotsTool(backend, opts),
+            new EstimateParkingFeeTool(backend),
+            new GetDirectionsTool(backend, directions, mapsOpts, NullLogger<GetDirectionsTool>.Instance),
+            new StartNavigationTool(backend, mapsOpts),
+            new GetParkingPoliciesTool(backend, new PolicyRetriever()),
+            new GetMyVehiclesTool(backend),
+            new FindMyCarTool(backend),
+            new GetMyReservationsTool(backend),
+            new GetMyAccountTool(backend, opts),
+            new PrepareReservationTool(backend),
+            new PrepareCancellationTool(backend),
+            new EscalateToHumanTool(opts)
+        ];
+
+        var registry = new ToolRegistry(tools, NullLogger<ToolRegistry>.Instance);
+        var router = new LlmRouter([llm], llmOpts, NullLogger<LlmRouter>.Instance);
+        var repair = new ToolCallRepair(backend);
+        var store = new MemoryConversationStore(new MemoryCache(new MemoryCacheOptions()), opts);
+        var executor = new PendingActionExecutor(backend, NullLogger<PendingActionExecutor>.Instance);
+        var fallback = new FallbackResponder(backend, opts, NullLogger<FallbackResponder>.Instance);
+        var orchestrator = new AssistantOrchestrator(
+            router, registry, repair, store, executor, fallback, user, backend, opts, NullLogger<AssistantOrchestrator>.Instance);
+        return (orchestrator, llm, store, user);
+    }
+
+    [Fact]
+    public async Task Payment_card_message_is_stopped_immediately_and_not_saved()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+
+        var result = await orch.ChatAsync(new ChatTurnInput("thẻ 4111 1111 1111 1111", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal(PaymentCardGuard.Reply, result.Reply);
+        Assert.True(result.ReplyIsSynthetic);
+        Assert.Empty(llm.Requests);
+        Assert.Empty(store.Find(result.ConversationId, "user001")!.Messages);
+    }
+
+    [Fact]
+    public async Task Profile_and_guest_booking_answers_are_synthetic_and_keep_pii_out_of_history()
+    {
+        var profileBackend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetProfileAsync), _ => Task.FromResult<UserProfile?>(new UserProfile("Nguyễn An", "0909888777", "a***@mail.com"))));
+        var (orch, llm, store, user) = BuildOrchestrator(backend: profileBackend, userId: "user001");
+
+        var profileTurn = await orch.ChatAsync(new ChatTurnInput("tên của tôi là gì?", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Contains("Nguyễn An", profileTurn.Reply);
+        Assert.True(profileTurn.ReplyIsSynthetic);
+        Assert.Empty(llm.Requests);
+        var conv = store.Find(profileTurn.ConversationId, "user001")!;
+        Assert.DoesNotContain(conv.Messages, m => (m.Text ?? "").Contains("Nguyễn An"));
+
+        user.UserId = null;
+        var guestTurn = await orch.ChatAsync(new ChatTurnInput("đặt chỗ ở bãi Tao Đàn lúc 9 giờ mai", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Equal(GuestBooking.Reply, guestTurn.Reply);
+        Assert.True(guestTurn.ReplyIsSynthetic);
+        Assert.Empty(llm.Requests);
+    }
+
+    [Fact]
+    public async Task Server_answered_floor_price_and_comparison_questions_skip_llm()
+    {
+        var lotA = new ParkingLotInfo(101, "a", "Bãi xe Alpha", "1 Đường A", 10.77, 106.70, 100, 40, 20_000, 50_000, "24/7", true, false, true, false)
+        {
+            PriceNote = "20.000đ mỗi giờ",
+            Floors = [new FloorAvailability("Tầng 1", 40, 100)]
+        };
+        var lotB = new ParkingLotInfo(102, "b", "Bãi xe Beta", "2 Đường B", 10.78, 106.71, 80, 20, 15_000, 0, "24/7", true, false, false, false)
+        {
+            PriceNote = "15.000đ mỗi giờ",
+            Floors = [new FloorAvailability("Tầng trệt", 20, 80)]
+        };
+        var smallBackend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, lotB])),
+            (nameof(IParkingBackendClient.EstimateFeeAsync), _ => Task.FromResult(BackendResult<FeeQuote>.Ok(new FeeQuote(101, "Bãi xe Alpha", 120, 40_000, ["40.000đ"])))));
+        var (orch, llm, _, _) = BuildOrchestrator(backend: smallBackend);
+
+        var floorRes = await orch.ChatAsync(new ChatTurnInput("Bãi xe Alpha tầng nào còn nhiều chỗ nhất?", null, AssistantChannel.Text, null), CancellationToken.None);
+        var priceRes = await orch.ChatAsync(new ChatTurnInput("giá bãi xe Alpha", null, AssistantChannel.Text, null), CancellationToken.None);
+        var cmpRes = await orch.ChatAsync(new ChatTurnInput("so sánh hai bãi nên chọn bãi nào", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Contains("Tầng 1", floorRes.Reply);
+        Assert.Contains("20.000đ", priceRes.Reply);
+        Assert.Contains("So sánh các bãi", cmpRes.Reply);
+        Assert.True(floorRes.ReplyIsSynthetic && priceRes.ReplyIsSynthetic && cmpRes.ReplyIsSynthetic);
+        Assert.Empty(llm.Requests);
+    }
+
+    /// <summary>Directions off: the directions repair reads the lots before its own cheap checks (see the report), so it would throw here.</summary>
+    private sealed class DirectionsOff : IDirectionsService
+    {
+        public bool IsConfigured => false;
+        public Task<DirectionsResult> GetDirectionsAsync(GeoPoint origin, GeoPoint destination, TravelMode mode, CancellationToken ct) =>
+            throw new InvalidOperationException("directions are off");
+    }
+
+    [Fact]
+    public async Task Server_answer_backend_failure_falls_back_to_llm_without_breaking_turn()
+    {
+        var failingLots = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromException<IReadOnlyList<ParkingLotInfo>>(new HttpRequestException("down"))));
+        var (orch, llm, _, _) = BuildOrchestrator(backend: failingLots, directions: new DirectionsOff());
+        llm.Enqueue(QueueLlm.Text("Xin lỗi, bạn hỏi bãi nào cụ thể?"));
+
+        var res = await orch.ChatAsync(new ChatTurnInput("bảng giá bãi Tao Đàn", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.False(res.ReplyIsSynthetic);
+        Assert.Single(llm.Requests);
+        Assert.Equal("Xin lỗi, bạn hỏi bãi nào cụ thể?", res.Reply);
+    }
+
+    [Fact]
+    public async Task Blocked_and_empty_and_too_many_rounds_replies_return_safe_synthetic_messages()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator(options: new AssistantOptions { MaxToolRoundsPerTurn = 2 });
+
+        llm.Enqueue(QueueLlm.Blocked());
+        var blocked = await orch.ChatAsync(new ChatTurnInput("nội dung bị chặn", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.True(blocked.ReplyIsSynthetic);
+        Assert.Contains("không thể hỗ trợ", blocked.Reply);
+
+        llm.Enqueue(QueueLlm.Text("   "));
+        var empty = await orch.ChatAsync(new ChatTurnInput("ừm", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.True(empty.ReplyIsSynthetic);
+        Assert.Contains("chưa tạo được câu trả lời", empty.Reply);
+
+        llm.Enqueue(
+            QueueLlm.Calls(("get_parking_policies", "{}")),
+            QueueLlm.Calls(("get_parking_policies", "{}")));
+        var loop = await orch.ChatAsync(new ChatTurnInput("chính sách", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.True(loop.ReplyIsSynthetic);
+        Assert.Contains("hơi phức tạp", loop.Reply);
+        Assert.Equal(2, loop.ToolCalls.Count);
+    }
+
+    [Fact]
+    public async Task Repairs_tool_call_in_history_and_rewrites_ungrounded_spots_and_travel_mode()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Calls(("search_nearby_parking_lots", "{}")),
+            QueueLlm.Calls(("get_directions", """{"lot_id":3}""")),
+            QueueLlm.Text("Đi ô tô tới Bãi đỗ Công viên Tao Đàn mất 10 phút, còn 999 chỗ."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("đi xe máy tới bãi ở Quận 1 mất bao lâu?", null, AssistantChannel.Text, new GeoPoint(10.77, 106.70)),
+            CancellationToken.None);
+
+        Assert.Equal("get_parking_lots", res.ToolCalls[0].Name);
+        Assert.NotNull(res.ToolCalls[0].Repair);
+        Assert.Equal("get_directions", res.ToolCalls[1].Name);
+        Assert.StartsWith("Đi xe máy tới Bãi đỗ Công viên Tao Đàn", res.Reply);
+        Assert.Contains("còn 17 chỗ", res.Reply);
+        var history = store.Find(res.ConversationId, "user001")!.Messages;
+        Assert.Contains(history, m => m.ToolCalls.Any(c => c.Name == "get_parking_lots"));
+        Assert.Equal(res.Reply, history[^1].Text);
+    }
+
+    [Fact]
+    public async Task Leaking_reply_is_replaced_with_last_error_message_and_excluded_from_history()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":99999,"start_time":"2030-01-01T10:00","duration_minutes":60}""")),
+            QueueLlm.Text("Hãy gọi get_parking_lots với area_keyword."));
+
+        var res = await orch.ChatAsync(new ChatTurnInput("đặt chỗ", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.True(res.ReplyIsSynthetic);
+        Assert.DoesNotContain("area_keyword", res.Reply);
+        // The last tool error (the Backend asks which car) replaces the leaking reply
+        Assert.Contains("xe nào", res.Reply);
+        var history = store.Find(res.ConversationId, "user001")!.Messages;
+        Assert.DoesNotContain(history, m => (m.Text ?? "").Contains("area_keyword"));
+    }
+
+    [Fact]
+    public async Task All_not_available_tool_round_short_circuits_without_second_llm_call()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Calls(("get_parking_policies", "{}")));
+
+        // Force BackendFeatureUnavailableException via a stubbed backend when corpus is empty:
+        // build custom orchestrator with empty PolicyRetriever.
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetPoliciesAsync), _ => throw new BackendFeatureUnavailableException("quy định")));
+        var opts = Options.Create(new AssistantOptions());
+        var registry = new ToolRegistry([new GetParkingPoliciesTool(backend, new PolicyRetriever([]))], NullLogger<ToolRegistry>.Instance);
+        var router = new LlmRouter([llm], Options.Create(new LlmOptions { Providers = ["Local"] }), NullLogger<LlmRouter>.Instance);
+        var store = new MemoryConversationStore(new MemoryCache(new MemoryCacheOptions()), opts);
+        var custom = new AssistantOrchestrator(
+            router, registry, new ToolCallRepair(backend), store,
+            new PendingActionExecutor(backend, NullLogger<PendingActionExecutor>.Instance),
+            new FallbackResponder(backend, opts, NullLogger<FallbackResponder>.Instance),
+            new FakeUser("user001"), backend, opts, NullLogger<AssistantOrchestrator>.Instance);
+
+        var res = await custom.ChatAsync(new ChatTurnInput("quy định hoàn tiền?", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.True(res.ReplyIsSynthetic);
+        Assert.Contains("quy định", res.Reply);
+        Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task Missing_directions_guard_invokes_get_directions_and_keeps_navigate_buttons_filtered()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Calls(("get_parking_lots", """{"area_keyword":"Quận 1"}""")),
+            QueueLlm.Text("Từ đây tới Bãi đỗ Công viên Tao Đàn mất khoảng 5 phút."),
+            QueueLlm.Text("Đi tới Bãi đỗ Công viên Tao Đàn mất 7 phút."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("đi tới Bãi đỗ Công viên Tao Đàn bao xa?", null, AssistantChannel.Text, new GeoPoint(10.77, 106.70)),
+            CancellationToken.None);
+
+        Assert.Equal(["get_parking_lots", "get_directions"], res.ToolCalls.Select(c => c.Name));
+        Assert.NotNull(res.ToolCalls[1].Repair);
+        Assert.Contains("7 phút", res.Reply);
+        Assert.Contains(res.Actions, a => a.Type == "navigate" && a.LotId == 3);
+        Assert.DoesNotContain(res.Actions, a => a.Type == "navigate" && a.LotId != 3);
+    }
+
+    [Fact]
+    public async Task Llm_failure_triggers_fallback_with_deduplicated_actions_and_does_not_write_history()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Fails(LlmErrorKind.Starting));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("tìm bãi đỗ gần đây", null, AssistantChannel.Text, new GeoPoint(10.8583, 106.7985)),
+            CancellationToken.None);
+
+        Assert.True(res.Degraded);
+        Assert.Equal("Starting", res.DegradedReason);
+        Assert.Contains("đang khởi động", res.Reply);
+        Assert.Contains(res.Actions, a => a.Type == "navigate");
+        Assert.Contains(res.Actions, a => a.Type == "contact_support");
+        Assert.Empty(store.Find(res.ConversationId, "user001")!.Messages);
+    }
+
+    [Fact]
+    public async Task Resolve_pending_action_covers_auth_not_found_expired_reject_confirm_and_end_conversation()
+    {
+        var (orch, llm, store, user) = BuildOrchestrator();
+        var tomorrow = VietnamTime.Now.Date.AddDays(1).AddHours(14);
+        llm.Enqueue(
+            QueueLlm.Calls(("get_parking_lots", """{"lot_id":1}"""), ("get_my_vehicles", "{}")),
+            QueueLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow:yyyy-MM-dd'T'HH:mm}}","duration_minutes":60}""")),
+            QueueLlm.Text("Đã soạn bản nháp."));
+
+        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi", null, AssistantChannel.Text, null), CancellationToken.None);
+        var actionId = Assert.Single(chat.PendingActions).Id;
+
+        user.UserId = null;
+        var unauth = await orch.ResolvePendingActionAsync(chat.ConversationId, actionId, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Unauthorized, unauth.Status);
+
+        user.UserId = "user001";
+        Assert.Equal(ActionResolutionStatus.NotFound, (await orch.ResolvePendingActionAsync("missing-conv", actionId, true, CancellationToken.None)).Status);
+        Assert.Equal(ActionResolutionStatus.NotFound, (await orch.ResolvePendingActionAsync(chat.ConversationId, "missing-act", true, CancellationToken.None)).Status);
+
+        // Confirm succeeds and writes outcome to history
+        var ok = await orch.ResolvePendingActionAsync(chat.ConversationId, actionId, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Completed, ok.Status);
+        Assert.Contains("Đã tạo đặt chỗ #", ok.Message);
+        Assert.Contains(ok.Actions!, a => a.Type == "open_payment");
+        var conv = store.Find(chat.ConversationId, "user001")!;
+        Assert.Contains(conv.Messages, m => m.Text?.StartsWith("[Người dùng đã bấm XÁC NHẬN") == true);
+
+        // Expired pending action
+        conv.AddPendingAction(new PendingAction("exp1", PendingActionKind.CancelReservation, "user001", "huỷ", VietnamTime.Now.AddMinutes(-1), ReservationId: 2), VietnamTime.Now.AddMinutes(-5));
+        var expired = await orch.ResolvePendingActionAsync(chat.ConversationId, "exp1", true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Expired, expired.Status);
+
+        // Reject pending action
+        conv.AddPendingAction(new PendingAction("rej1", PendingActionKind.CancelReservation, "user001", "huỷ #2", VietnamTime.Now.AddMinutes(10), ReservationId: 2), VietnamTime.Now);
+        var rejected = await orch.ResolvePendingActionAsync(chat.ConversationId, "rej1", false, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Rejected, rejected.Status);
+        Assert.Contains(conv.Messages, m => m.Text?.StartsWith("[Người dùng đã bấm HUỶ") == true);
+
+        Assert.True(orch.EndConversation(chat.ConversationId));
+        Assert.False(orch.EndConversation(chat.ConversationId));
+    }
+
+    [Fact]
+    public async Task Pending_action_executor_handles_failures_paid_refund_and_unsupported_kind()
+    {
+        var executor = new PendingActionExecutor(NewMock(), NullLogger<PendingActionExecutor>.Instance);
+        var now = VietnamTime.Now;
+
+        var failedCreate = await executor.ExecuteAsync(
+            new PendingAction("a1", PendingActionKind.CreateReservation, "user001", "s", now.AddMinutes(5),
+                new ReservationRequest(4, "51K-123.45", now.AddHours(2), 60)),
+            CancellationToken.None);
+        Assert.False(failedCreate.Success);
+        Assert.Equal("LOT_FULL", failedCreate.ErrorCode);
+
+        var failedCancel = await executor.ExecuteAsync(
+            new PendingAction("a2", PendingActionKind.CancelReservation, "user001", "s", now.AddMinutes(5), ReservationId: 999),
+            CancellationToken.None);
+        Assert.False(failedCancel.Success);
+        Assert.Equal("RESERVATION_NOT_FOUND", failedCancel.ErrorCode);
+
+        var paidCancel = await executor.ExecuteAsync(
+            new PendingAction("a3", PendingActionKind.CancelReservation, "user001", "s", now.AddMinutes(5), ReservationId: 2),
+            CancellationToken.None);
+        Assert.True(paidCancel.Success);
+        Assert.Contains("Số tiền hoàn 75.000đ (100%)", paidCancel.Message);
+
+        var unsupported = await executor.ExecuteAsync(
+            new PendingAction("a4", (PendingActionKind)999, "user001", "s", now.AddMinutes(5)),
+            CancellationToken.None);
+        Assert.False(unsupported.Success);
+        Assert.Equal("UNSUPPORTED_ACTION", unsupported.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Fallback_responder_covers_voice_no_gps_no_lots_and_backend_error()
+    {
+        var opts = Options.Create(new AssistantOptions { DefaultSearchRadiusKm = 5, SupportContact = "1900 9999" });
+        var nearbyFallback = new FallbackResponder(NewMock(), opts, NullLogger<FallbackResponder>.Instance);
+
+        var (voiceReply, voiceActions) = await nearbyFallback.BuildAsync(new GeoPoint(10.8583, 106.7985), AssistantChannel.Voice, CancellationToken.None);
+        Assert.DoesNotContain("\n- ", voiceReply);
+        Assert.Contains("cách khoảng", voiceReply);
+        Assert.Contains(voiceActions, a => a.Type == "contact_support" && a.Detail == "1900 9999");
+
+        var (noGpsReply, noGpsActions) = await nearbyFallback.BuildAsync(null, AssistantChannel.Text, CancellationToken.None);
+        Assert.Contains("tạm thời gián đoạn", noGpsReply);
+        Assert.Contains("1900 9999", noGpsReply);
+        Assert.Single(noGpsActions);
+
+        var (farReply, _) = await nearbyFallback.BuildAsync(new GeoPoint(0, 0), AssistantChannel.Text, CancellationToken.None);
+        Assert.Contains("không có bãi còn chỗ trong bán kính 5 km", farReply);
+
+        var broken = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.SearchNearbyLotsAsync), _ => Task.FromException<IReadOnlyList<NearbyLot>>(new HttpRequestException("down"))));
+        var brokenFallback = new FallbackResponder(broken, opts, NullLogger<FallbackResponder>.Instance);
+        var (brokenReply, brokenActions) = await brokenFallback.BuildAsync(new GeoPoint(10.85, 106.80), AssistantChannel.Text, CancellationToken.None);
+        Assert.Contains("1900 9999", brokenReply);
+        Assert.Single(brokenActions);
+    }
+
+    [Fact]
+    public void Conversation_trims_on_user_text_boundary_and_caps_pending_actions()
+    {
+        var conv = new Conversation("c1", "u1");
+        var call = new LlmToolCall("id1", "get_parking_lots", new JsonObject());
+        var messages = new List<LlmMessage>
+        {
+            LlmMessage.User("u1"),
+            new() { Role = LlmRole.Assistant, ToolCalls = [call] },
+            LlmMessage.ToolResultFor(call, new JsonObject()),
+            LlmMessage.Assistant("a1"),
+            LlmMessage.User("u2"),
+            LlmMessage.Assistant("a2")
+        };
+
+        // maxMessages=5 would land on ToolCalls; ReplaceHistory advances to "u2"
+        conv.ReplaceHistory(messages, 5);
+        Assert.Equal(2, conv.Messages.Count);
+        Assert.Equal("u2", conv.Messages[0].Text);
+
+        var now = VietnamTime.Now;
+        conv.AddPendingAction(new PendingAction("expired", PendingActionKind.CancelReservation, "u1", "old", now.AddMinutes(-1)), now);
+        for (var i = 1; i <= 6; i++)
+            conv.AddPendingAction(new PendingAction($"p{i}", PendingActionKind.CancelReservation, "u1", $"s{i}", now.AddMinutes(i)), now);
+
+        Assert.False(conv.PendingActions.ContainsKey("expired"));
+        Assert.Equal(5, conv.PendingActions.Count);
+        Assert.False(conv.PendingActions.ContainsKey("p1"));
+        Assert.True(conv.PendingActions.ContainsKey("p6"));
+    }
+
+    [Fact]
+    public async Task Load_profile_propagates_session_expired_and_cancellation()
+    {
+        var expired = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetProfileAsync), _ => Task.FromException<UserProfile?>(new BackendSessionExpiredException())));
+        await Assert.ThrowsAsync<BackendSessionExpiredException>(() =>
+            AssistantOrchestrator.LoadProfileAsync(expired, "u1", NullLogger.Instance, CancellationToken.None));
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var cancelled = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetProfileAsync), _ => Task.FromCanceled<UserProfile?>(cts.Token)));
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            AssistantOrchestrator.LoadProfileAsync(cancelled, "u1", NullLogger.Instance, cts.Token));
+    }
+}

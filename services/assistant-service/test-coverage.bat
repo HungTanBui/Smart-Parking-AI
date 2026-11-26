@@ -17,7 +17,7 @@ dotnet test tests/SmartParking.Assistant.UnitTests --settings coverlet.runsettin
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.UnitTests that bai!
     echo Neu assistant-service dang chay va khoa DLL thi tat no truoc.
-    pause
+    if not defined NO_PAUSE pause
     exit /b %ERRORLEVEL%
 )
 
@@ -25,7 +25,7 @@ rem Integration tests host the real API in memory (WebApplicationFactory): no da
 dotnet test tests/SmartParking.Assistant.IntegrationTests --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory ./TestResults/AssistantApi
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.IntegrationTests that bai!
-    pause
+    if not defined NO_PAUSE pause
     exit /b %ERRORLEVEL%
 )
 
@@ -59,5 +59,5 @@ echo           %~dp0CoverageReport\index.html
 echo =====================================================================
 echo.
 echo [DEMO] Dang tu dong mo bao cao tren trinh duyet...
-start "" "%~dp0CoverageReport\index.html"
-pause
+if not defined NO_PAUSE start "" "%~dp0CoverageReport\index.html"
+if not defined NO_PAUSE pause
