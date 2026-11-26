@@ -69,9 +69,6 @@ public static class ToolGrounding
         }
     }
 
-    /// <summary>The plate was said by the user or returned by a tool earlier in the conversation.</summary>
-    public static bool PlateSeen(string plate, IReadOnlyList<LlmMessage> history) => PlateIsKnown(Normalize(plate), history);
-
     private static bool PlateIsKnown(string plate, IReadOnlyList<LlmMessage> history) =>
         plate.Length > 0 && history.Any(m =>
             (m.IsUserText && Normalize(m.Text!).Contains(plate, StringComparison.Ordinal))

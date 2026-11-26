@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Common;
 using SmartParking.Assistant.Domain.Enums;
 using SmartParking.Assistant.Domain.ValueObjects;
@@ -74,7 +75,7 @@ public sealed class HybridParkingBackendClient(
                 vehicles = await GetAsync<List<BackendVehicle>>("api/user/vehicle/my-vehicles", bearer, ct) ?? [];
             else
             {
-                response.EnsureSuccessStatusCode();
+                await EnsureOkAsync(response, ct);
                 vehicles = (await response.Content.ReadFromJsonAsync<ApiEnvelope<List<BackendVehicle>>>(Json, ct))?.Data ?? [];
             }
         }
@@ -107,8 +108,26 @@ public sealed class HybridParkingBackendClient(
     private async Task<T?> GetAsync<T>(string path, string? bearer, CancellationToken ct)
     {
         using var response = await SendAsync(path, bearer, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureOkAsync(response, ct);
         return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+    }
+
+    /// <summary>A 4xx with a message in the Backend envelope (RATE_LIMITED, VALIDATION_ERROR...) is a reason for the user, not an outage.</summary>
+    private const int MaxUserReasonLength = 200;
+
+    private static async Task EnsureOkAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        if (status is >= 400 and < 500 && response.StatusCode != HttpStatusCode.NotFound)
+        {
+            ApiResult<JsonElement>? body = null;
+            try { body = await response.Content.ReadFromJsonAsync<ApiResult<JsonElement>>(Json, ct); }
+            catch (JsonException) { /* not the Backend envelope: fall through to the generic failure */ }
+            // Only a short, plain reason reaches the user; anything that looks internal stays a generic failure
+            if (body?.Message is { Length: > 0 and <= MaxUserReasonLength } message && !ReplyGuard.LeaksInternals(message))
+                throw new BackendRejectedException(body.ErrorCode ?? $"HTTP_{status}", message);
+        }
+        response.EnsureSuccessStatusCode();
     }
 
     private sealed record BackendVehicle(
@@ -213,7 +232,7 @@ public sealed class HybridParkingBackendClient(
         BackendPricing? pricing = null;
         if (response.StatusCode != HttpStatusCode.NotFound)
         {
-            response.EnsureSuccessStatusCode();
+            await EnsureOkAsync(response, ct);
             pricing = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendPricing>>(Json, ct))?.Data;
         }
         _pricing[lotId] = (_clock.GetUtcNow(), pricing);
@@ -340,7 +359,7 @@ public sealed class HybridParkingBackendClient(
         {
             using var response = await SendAsync($"api/v1/sessions/active-lookup?plate={Uri.EscapeDataString(vehicle.PlateNumber)}", bearer, ct);
             if (response.StatusCode == HttpStatusCode.NotFound) continue;   // that car is not in a lot
-            response.EnsureSuccessStatusCode();
+            await EnsureOkAsync(response, ct);
             if ((await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendSession>>(Json, ct))?.Data is { } s)
                 sessions.Add(await ToSessionInfoAsync(s, sessions.Count + 1, ct));
         }
@@ -434,16 +453,26 @@ public sealed class HybridParkingBackendClient(
         if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } lotGuid)
             return BackendResult<ReservationDraft>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
 
-        var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
+        var vehicles = await GetUserVehiclesAsync(userId, ct);
+        var vehicle = vehicles.FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
-            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} không có trong danh sách xe đã đăng ký của bạn.");
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", vehicles.Count == 0
+                ? "Bạn chưa đăng ký xe nào nên mình chưa đặt chỗ được. Bạn thêm xe ở mục \"Xe của tôi\" trước nhé."
+                : $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
+                  $"{string.Join(", ", vehicles.Select(v => v.PlateNumber))}). Bạn trả lời bằng một biển số trong số đó, hoặc thêm xe ở mục \"Xe của tôi\".");
+        if (!lot.VehicleTypes.Contains(vehicle.VehicleType))
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_TYPE_NOT_ACCEPTED",
+                $"{lot.Name} chỉ nhận {string.Join(", ", lot.VehicleTypes.Select(VehicleCategories.Label))}, " +
+                $"chưa nhận {VehicleCategories.Label(vehicle.VehicleType)} như xe {vehicle.PlateNumber} của bạn.");
 
         var end = request.StartTime.AddMinutes(request.DurationMinutes);
         // Booking returns a bare array since BE df43cca (16/11); older builds wrapped it in {data:[…]}.
         var free = await GetAsync<JsonElement>(
             $"api/v1/reservations/availability?lotId={lotGuid}&startTime={Utc(request.StartTime)}&endTime={Utc(end)}", bearer, ct);
         var slots = free.ValueKind == JsonValueKind.Object && free.TryGetProperty("data", out var data) ? data : free;
-        if (slots.ValueKind != JsonValueKind.Array || slots.GetArrayLength() == 0)
+        if (slots.ValueKind != JsonValueKind.Array)   // an unknown shape is a contract break, not a full lot
+            throw new InvalidOperationException($"Unexpected availability response: {free.ValueKind}");
+        if (slots.GetArrayLength() == 0)
             return BackendResult<ReservationDraft>.Fail("LOT_FULL", $"{lot.Name} không còn ô trống trong khung giờ này.");
 
         if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))
@@ -464,8 +493,13 @@ public sealed class HybridParkingBackendClient(
             ParkingLotId = _ids.GuidOf(d.Lot.Id),
             SlotId = (Guid?)null,   // the Backend picks the first free slot
             d.PlateNumber,
-            // The Backend's reservation types are car4 (default) and ev; the Vehicle service registers cars only
-            VehicleType = d.Vehicle is { IsElectric: true } ? "ev" : "car4",
+            // Booking's codes (ReservationDtos: car4, car7, moto, ev). shortcut: van/truck go as car4 until Booking has codes for them.
+            VehicleType = d.Vehicle switch
+            {
+                { IsElectric: true } => "ev",
+                { VehicleType: VehicleCategories.Motorbike } => "moto",
+                _ => "car4"
+            },
             StartTime = d.StartTime.UtcDateTime,
             EndTime = d.EndTime.UtcDateTime
         };

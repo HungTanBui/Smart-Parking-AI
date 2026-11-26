@@ -288,6 +288,13 @@ public class ToolCallRepairTests
     public void ReplyGuard_detects_internal_identifiers(string reply, bool leaks) =>
         Assert.Equal(leaks, ReplyGuard.LeaksInternals(reply));
 
+    [Theory]
+    [InlineData("START_IN_PAST", "Thời gian bắt đầu đã qua. Bây giờ là 09:26 26/11/2026.", "Mình chưa thực hiện được: thời gian bắt đầu đã qua")]
+    [InlineData("RATE_LIMITED", "Thao tác quá nhanh. Vui lòng thử lại sau ít phút.", "thao tác quá nhanh")]
+    [InlineData("X", "gọi get_parking_lots với area_keyword", "Xin lỗi, mình chưa xử lý được")]   // a leaking message is never echoed
+    public void A_leaking_reply_is_replaced_by_the_reason_of_the_last_error(string code, string message, string expected) =>
+        Assert.Contains(expected, ReplyGuard.SafeReply(code, message));
+
     // 26/11: a driver with registered cars was asked for the plate – the server knows their vehicles, so it must not ask for a plate it can look up.
     [Theory]
     [InlineData("""{"lot_id":1}""")]                               // no plate at all
@@ -362,14 +369,119 @@ public class ToolCallRepairTests
         Assert.False(ReplyGuard.LeaksInternals(outcome.Reject.ErrorMessage!));
     }
 
+    // 26/11: the model passed a fragment ("51") that appears in a lot list, so it counted as "seen" and the user got "không thấy xe".
+    [Fact]
+    public async Task A_plate_fragment_seen_in_a_tool_result_is_replaced_by_the_registered_car()
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng";
+        var lots = Call("get_parking_lots", "{}");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User(message),
+            LlmMessage.ToolResultFor(lots, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":1,"address":"51 Nguyễn Huệ"}]}}""")!)
+        };
+
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51"}"""), history,
+            Context(message, userId: "user002"), CancellationToken.None);
+
+        Assert.Null(outcome.Reject);
+        Assert.True(outcome.PlateVerified);
+        Assert.Equal("51F-654.32", new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+    }
+
+    [Fact]
+    public async Task A_full_unregistered_plate_the_user_typed_is_left_for_the_tool_to_explain()
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 88A-111.11";
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11"}""");
+
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
+
+        Assert.Same(call, outcome.Call);
+        Assert.Null(outcome.Reject);
+        Assert.False(outcome.PlateVerified);
+        Assert.Null(ToolGrounding.Check(call, [LlmMessage.User(message)], new HashSet<int> { 1 }));   // the tool runs → VEHICLE_NOT_OWNED with the list
+    }
+
+    [Theory]
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 88A-111.11", """{"lot_id":1}""", "88A-111.11", false)]                 // model dropped it
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 30a 678 90", """{"lot_id":1,"plate_number":"51K-123.45"}""", "30A-678.90", true)]   // model swapped it
+    public async Task The_plate_typed_in_this_message_wins_over_the_model(string message, string args, string expected, bool verified)
+    {
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", args), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Null(outcome.Reject);
+        Assert.Equal(verified, outcome.PlateVerified);
+        Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+    }
+
+    [Fact]
+    public async Task An_earlier_unregistered_plate_does_not_override_the_car_picked_from_the_list()
+    {
+        // Turn 1 named 88A (not registered) and got the list; turn 2 picks the Vios by name, the model passes its plate.
+        var history = new List<LlmMessage> { LlmMessage.User("đặt bãi #1 mai 9 giờ cho xe 88A-111.11"), LlmMessage.User("xe Vios") };
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30A-678.90"}""");
+
+        var outcome = await _repair.RepairAsync(call, history, Context("xe Vios"), CancellationToken.None);
+
+        Assert.Same(call, outcome.Call);
+        Assert.True(outcome.PlateVerified);
+    }
+
+    // Staff review 26/11: "đặt cho xe 99X-999.99" then "ok đặt đi" booked the user's only car, which they never named.
+    [Fact]
+    public async Task An_earlier_unregistered_plate_is_never_swapped_for_the_only_car()
+    {
+        var history = new List<LlmMessage> { LlmMessage.User("đặt bãi #1 mai 9 giờ cho xe 99X-999.99"), LlmMessage.User("ok đặt đi") };
+
+        var first = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1}"""), history, Context("ok đặt đi", userId: "user002"), CancellationToken.None);
+        Assert.Equal("99X-999.99", new ToolArguments(first.Call.Arguments).GetString("plate_number"));   // the tool answers VEHICLE_NOT_OWNED
+        Assert.False(first.PlateVerified);
+
+        // Once refused with the list, an answer without a plate asks again instead of picking the car.
+        history.Insert(1, LlmMessage.ToolResultFor(first.Call, ToolResult.Error("VEHICLE_NOT_OWNED", "…").ToModelPayload()));
+        var second = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1}"""), history, Context("ok đặt đi", userId: "user002"), CancellationToken.None);
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, second.Reject?.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("cho xe 51K-123.45 nhé", "51K-123.45")]
+    [InlineData("xe 51g12345", "51g12345")]
+    [InlineData("xe máy 59X1 234.56", "59X1 234.56")]
+    [InlineData("bãi 24/24 ở 51 Nguyễn Huệ, mai 9 giờ", null)]
+    [InlineData("gọi 0901234567", null)]
+    [InlineData("mã RES-20261104-000001", null)]
+    [InlineData("ngày 26/11/2026 lúc 09:00", null)]
+    public void Finds_plates_in_text_but_not_phone_numbers_or_addresses(string text, string? expected) =>
+        Assert.Equal(expected, PlateNumber.FindIn(text).LastOrDefault());
+
+    [Fact]
+    public async Task A_rate_limited_vehicle_lookup_reports_that_reason()
+    {
+        var repair = new ToolCallRepair(VehiclesFail.Create(new BackendRejectedException("RATE_LIMITED", "Thao tác quá nhanh. Vui lòng thử lại sau ít phút.")));
+
+        var outcome = await repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1}"""), [LlmMessage.User("đặt chỗ ở bãi #1")],
+            Context("đặt chỗ ở bãi #1"), CancellationToken.None);
+
+        Assert.Equal("RATE_LIMITED", outcome.Reject?.ErrorCode);
+        Assert.Contains("Thao tác quá nhanh", outcome.Reject!.ErrorMessage);
+    }
+
     /// <summary>A backend whose Vehicle service refuses every call.</summary>
     public class VehiclesFail : System.Reflection.DispatchProxy
     {
-        public static IParkingBackendClient Create() => Create<IParkingBackendClient, VehiclesFail>();
+        private Exception _error = new HttpRequestException("503 (Service Unavailable)");
+
+        public static IParkingBackendClient Create(Exception? error = null)
+        {
+            var proxy = Create<IParkingBackendClient, VehiclesFail>();
+            if (error is not null) ((VehiclesFail)(object)proxy)._error = error;
+            return proxy;
+        }
 
         protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) =>
             method?.Name == nameof(IParkingBackendClient.GetUserVehiclesAsync)
-                ? Task.FromException<IReadOnlyList<VehicleInfo>>(new HttpRequestException("400 (Bad Request)"))
+                ? Task.FromException<IReadOnlyList<VehicleInfo>>(_error)
                 : throw new NotSupportedException(method?.Name);
     }
 
