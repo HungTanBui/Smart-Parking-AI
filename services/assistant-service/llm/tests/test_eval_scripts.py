@@ -171,3 +171,92 @@ def test_plan_is_topped_up_when_rounding_leaves_it_short(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["gen", "--n", "7", "--seed", "1", "--out", str(out)])
     grc.main()
     assert len(json.loads(out.read_text(encoding="utf-8"))["cases"]) == 7
+
+
+def test_call_chat_handles_empty_http_error_body(monkeypatch):
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 502, "bad gateway", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(run_eval.urllib.request, "urlopen", urlopen)
+    payload, ms = run_eval.call_chat("http://svc", "Local", {"message": "hi"}, None, {}, 5)
+    assert payload == {}
+    assert ms >= 0
+
+
+def test_check_handles_empty_calls_multiple_calls_and_unexpected_pending():
+    case = {"expect": {
+        "tools": ["find_my_car"],
+        "args": {"prepare_reservation": {"lot_id": 1}},
+        "pending": False,
+    }}
+    data = {
+        "reply": "ok",
+        "pendingActions": [{"id": "draft-1"}],
+        "debug": {"toolCalls": []},
+    }
+    assert run_eval.check(case, data) == [
+        "missing tool find_my_car (called: none)",
+        "draft: expected False, got True",
+    ]
+
+    last_none_data = {
+        "reply": "ok",
+        "pendingActions": [],
+        "debug": {"toolCalls": [
+            {"name": "prepare_reservation", "arguments": {"lot_id": 1}},
+            {"name": "prepare_reservation", "arguments": None},
+        ]},
+    }
+    assert run_eval.check(
+        {"expect": {"args": {"prepare_reservation": {"lot_id": 1}}}},
+        last_none_data,
+    ) == ["prepare_reservation.lot_id: expected 1, got None"]
+
+
+def test_main_handles_zero_matching_cases(tmp_path, monkeypatch):
+    out = tmp_path / "empty_report.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["run_eval", "--cases", str(_cases(tmp_path)), "--only", "non-existent", "--delay", "0", "--out", str(out)],
+    )
+    run_eval.main()
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["Local"]["summary"] == {
+        "passed": 0,
+        "total": 0,
+        "accuracy": 0.0,
+        "latency_p50_ms": None,
+        "latency_p95_ms": None,
+    }
+
+
+def test_deterministic_generators_cover_reserve_and_ambiguous_expectations():
+    rnd = grc.random.Random(1)
+    lots = _lots()
+    for _ in range(15):
+        kind, turns, expect = grc.gen_reserve(rnd, lots)
+        assert kind == "reserve"
+        assert expect["pending"] is True
+        assert expect["tools"] == ["prepare_reservation"]
+        args = expect["args"]["prepare_reservation"]
+        if args["plate_number"] == "30A-678.90":
+            assert any(h in turns[0]["message"] for h in ("2 giờ chiều", "3 giờ chiều", "4 giờ chiều", "5 giờ chiều"))
+
+    low_rnd = type("FixedRnd", (), {
+        "random": staticmethod(lambda: 0.1),
+        "choice": staticmethod(lambda seq: seq[0]),
+    })()
+    kind_fee, _, expect_fee = grc.gen_ambiguous_name(low_rnd, lots)
+    assert kind_fee == "ambiguous-name"
+    assert expect_fee == {"notTools": ["prepare_reservation"], "replyContains": ["24/24"]}
+
+    high_rnd = type("FixedRnd", (), {
+        "random": staticmethod(lambda: 0.9),
+        "choice": staticmethod(lambda seq: seq[0]),
+    })()
+    kind_res, turns_res, expect_res = grc.gen_ambiguous_name(high_rnd, lots)
+    assert kind_res == "ambiguous-name"
+    assert turns_res[0]["user"] == "user001"
+    assert expect_res == {"pending": False, "replyContains": ["24/24"]}
+
