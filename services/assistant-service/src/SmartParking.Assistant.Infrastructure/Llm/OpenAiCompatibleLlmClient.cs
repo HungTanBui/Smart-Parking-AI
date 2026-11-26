@@ -35,6 +35,8 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient, ILlmHealthCheck
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_options.BaseUrl) && !string.IsNullOrWhiteSpace(_options.Model);
 
     /// <summary>GET {BaseUrl}models (OpenAI standard – Ollama/vLLM both have it): is the server up, is the model loaded. At most 5 seconds.</summary>
+    /// <param name="ct">The caller's cancellation token; caller cancellation is propagated.</param>
+    /// <returns>The model's health state, with timeouts and connection or JSON failures reported as offline.</returns>
     public async Task<LlmHealth> CheckAsync(CancellationToken ct)
     {
         if (!IsConfigured) return new LlmHealth(_options.Model, "not_configured");
@@ -50,7 +52,8 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient, ILlmHealthCheck
                     && (name == _options.Model || name.StartsWith(_options.Model + ":", StringComparison.Ordinal)));
             return new LlmHealth(_options.Model, loaded ? "ready" : "model_missing");
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException
+                                   || ex is OperationCanceledException && !ct.IsCancellationRequested)
         {
             return new LlmHealth(_options.Model, "offline");
         }

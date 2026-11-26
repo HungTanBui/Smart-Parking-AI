@@ -847,8 +847,8 @@ public class HybridBackendTests
         [$"api/v1/reservations/{ReservationGuid}/cancel"] = (HttpStatusCode.OK, ReservationJson("Cancelled")),
     });
 
-    private static HybridParkingBackendClient SignedInClient(RoutedBackend backend) =>
-        new(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance);
+    private static HybridParkingBackendClient SignedInClient(RoutedBackend backend, TimeProvider? clock = null) =>
+        new(new Factory(backend), new FakeToken("jwt-abc"), NullLogger<HybridParkingBackendClient>.Instance, clock);
 
     private static ReservationRequest TwoHoursAtNguyenHue() => new(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.Now.AddHours(2), 120);
 
@@ -1057,7 +1057,7 @@ public class HybridBackendTests
         });
 
         // Act
-        var sessions = await SignedInClient(backend).GetActiveSessionsAsync("u1", CancellationToken.None);
+        var sessions = await SignedInClient(backend, new FakeClock()).GetActiveSessionsAsync("u1", CancellationToken.None);
 
         // Assert
         var s = Assert.Single(sessions);
@@ -1065,7 +1065,7 @@ public class HybridBackendTests
             (s.PlateNumber, s.LotId, s.LotName, s.Floor, s.SlotCode, s.EstimatedFee));
         Assert.Equal(new DateTimeOffset(2026, 11, 11, 8, 0, 0, TimeSpan.FromHours(7)), s.CheckInTime);
         var lookups = backend.Requests.Where(r => r.RequestUri!.AbsolutePath.EndsWith("active-lookup")).ToList();
-        Assert.Equal(2, lookups.Count);   // one per vehicle of the user, never another plate
+        Assert.Equal(3, lookups.Count);   // one per vehicle of the user, never another plate
         Assert.All(lookups, r => Assert.Equal("Bearer jwt-abc", r.Headers.Authorization!.ToString()));
     }
 

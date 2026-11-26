@@ -139,18 +139,6 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
 
     // ── Personal data ───────────────────────────────────────────
 
-    /// <summary>Hybrid mode: the real Backend's spot counts for a lot it owns; null = couldn't fetch them (count is hidden, not invented).</summary>
-    internal void ApplyLiveSpots(int lotId, int? available, IReadOnlyList<FloorAvailability>? floors)
-    {
-        lock (_sync)
-        {
-            var lot = _lots.First(l => l.Id == lotId);
-            lot.SpotsUnknown = available is null;
-            if (available is { } a) lot.AvailableSpots = a;
-            lot.LiveFloors = floors;
-        }
-    }
-
     public Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct) => Task.FromResult<UserProfile?>(null);
 
     public Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct)

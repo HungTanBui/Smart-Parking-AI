@@ -11,8 +11,6 @@ public sealed class LlmRouter(IEnumerable<ILlmClient> clients, IOptions<LlmOptio
 {
     private readonly Dictionary<string, ILlmClient> _clients = clients.ToDictionary(c => c.Name, StringComparer.OrdinalIgnoreCase);
 
-    public IReadOnlyList<string> AvailableProviders => _clients.Keys.ToList();
-
     /// <param name="providerOverride">Development only (header X-Dev-Llm-Provider), for comparing providers.</param>
     public async Task<LlmResponse> GenerateAsync(LlmRequest request, string? providerOverride, CancellationToken ct)
     {

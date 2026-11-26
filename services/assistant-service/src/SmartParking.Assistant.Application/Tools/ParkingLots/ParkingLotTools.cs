@@ -97,6 +97,11 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
         .. LotQuery.ExtendedSchema(options.Value.ExtendedTools)
     ]);
 
+    /// <summary>Searches nearby lots and offers the system's few lots when none are within the radius.</summary>
+    /// <param name="args">The search radius, filters, and sort options.</param>
+    /// <param name="context">The user's location and request context.</param>
+    /// <param name="ct">The token that cancels backend requests.</param>
+    /// <returns>The matching lots, counts within the radius, and navigation actions, or a location error.</returns>
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
         if (context.Location is null)
@@ -116,7 +121,7 @@ public sealed class SearchNearbyParkingLotsTool(IParkingBackendClient backend, I
         {
             radius_km = radius,
             total_lots_in_radius = onlyLots is null ? nearby.Count : 0,
-            bookable_for_cars_in_radius = nearby.Count(n => n.Lot.IsBookableForCars),
+            bookable_for_cars_in_radius = onlyLots is null ? nearby.Count(n => n.Lot.IsBookableForCars) : 0,
             excluded_by_user_filters = nearby.Count - filtered.Count,
             more_results_not_shown = filtered.Count - matches.Count,
             lots = matches.Select(n => LotView.From(n.Lot, n.DistanceKm)).ToList(),
