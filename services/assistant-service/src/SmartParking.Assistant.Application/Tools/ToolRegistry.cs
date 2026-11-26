@@ -17,7 +17,17 @@ public sealed class ToolRegistry
     {
         _tools = tools.ToDictionary(t => t.Name);
         _logger = logger;
+        InternalNames = _tools.Values
+            .SelectMany(t => new[] { t.Name }.Concat((t.Parameters?["properties"] as JsonObject)?.Select(p => p.Key) ?? []))
+            // One-word names ("navigate", "category") are ordinary English; short squashed ones ("sortby", "lotid") are too close to words
+            .Where(n => n.Contains('_'))
+            .Select(Assistant.ReplyGuard.Squash)
+            .Where(n => n.Length >= 8)
+            .ToHashSet();
     }
+
+    /// <summary>Squashed tool and parameter names a reply must not show in any spelling (see <c>ReplyGuard.LeaksInternals</c>).</summary>
+    public IReadOnlySet<string> InternalNames { get; }
 
     /// <summary>Guests can't "see" personal-data tools → the model can't call them by mistake.</summary>
     public IReadOnlyList<AssistantTool> GetAvailable(bool isAuthenticated) =>
