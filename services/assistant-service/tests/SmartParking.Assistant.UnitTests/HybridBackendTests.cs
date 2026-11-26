@@ -79,7 +79,8 @@ public class HybridBackendTests
         {"success":true,"message":"Lấy danh sách xe thành công.","data":[
           {"id":"2f0c…","vehicleCode":"veh-51k-12345","licensePlate":"51K-123.45","vehicleType":"Car","engineType":"ev",
            "vehicleBrand":"VinFast","vehicleModel":"VF8","customName":"Xe nhà","vehicleColor":"Trắng","accessRole":"Owner"},
-          {"id":"9a1d…","vehicleCode":"veh-59x-00000","licensePlate":"59X-000.00","vehicleType":"Motorbike","engineType":"gas/oil","accessRole":"Owner"}
+          {"id":"9a1d…","vehicleCode":"veh-59x-00000","licensePlate":"59X-000.00","vehicleType":"Motorbike","engineType":"gas/oil","accessRole":"Owner"},
+          {"id":"4c7e…","vehicleCode":"veh-30a-67890","licensePlate":"30A-678.90","vehicleType":"Car","engineType":"gas/oil","accessRole":"Owner"}
         ],"errors":null}
         """;
 
@@ -97,8 +98,8 @@ public class HybridBackendTests
         var request = Assert.Single(backend.Requests);
         Assert.Equal("http://gateway.test/api/vehicles", request.RequestUri!.ToString());
         Assert.Equal("jwt-abc", request.Headers.Authorization!.Parameter);
-        Assert.Equal(["51K-123.45", "59X-000.00"], vehicles.Select(v => v.PlateNumber));
-        Assert.Equal([VehicleCategories.Car, VehicleCategories.Motorbike], vehicles.Select(v => v.VehicleType));
+        Assert.Equal(["51K-123.45", "59X-000.00", "30A-678.90"], vehicles.Select(v => v.PlateNumber));
+        Assert.Equal([VehicleCategories.Car, VehicleCategories.Motorbike, VehicleCategories.Car], vehicles.Select(v => v.VehicleType));
         Assert.True(vehicles[0].IsElectric);
     }
 
@@ -829,7 +830,8 @@ public class HybridBackendTests
          "holdExpiresAt":"2026-11-04T10:15:00","remainingHoldSeconds":900,"status":"{{status}}","totalAmount":40000} }
         """;
 
-    private const string OneFreeSlot = """{"success":true,"data":[{"slotCode":"G-A01"}]}""";
+    // Booking returns a bare array since BE df43cca (16/11).
+    private const string OneFreeSlot = """[{"slotCode":"G-A01"}]""";
 
     private static RoutedBackend ReservationService(string availability = OneFreeSlot,
         (HttpStatusCode Status, string Body)? pending = null) => new(new()
@@ -872,11 +874,13 @@ public class HybridBackendTests
         Assert.Equal("Bearer jwt-abc", post.Headers.Authorization!.ToString());
     }
 
-    [Fact]
-    public async Task A_window_without_free_slots_is_refused_before_anything_is_reserved()
+    [Theory]
+    [InlineData("""[]""")]
+    [InlineData("""{"success":true,"data":[]}""")]   // Booking builds before df43cca wrapped the list
+    public async Task A_window_without_free_slots_is_refused_before_anything_is_reserved(string availability)
     {
         // Arrange
-        var backend = ReservationService(availability: """{"success":true,"data":[]}""");
+        var backend = ReservationService(availability: availability);
         var client = SignedInClient(backend);
 
         // Act
@@ -1145,7 +1149,7 @@ public class HybridBackendTests
 
     [Theory]
     [InlineData("51K-123.45", "ev")]    // the VinFast VF8 of NewApiVehicles is electric
-    [InlineData("59X-000.00", "car4")]
+    [InlineData("30A-678.90", "car4")]
     public async Task The_reservation_vehicle_type_follows_the_users_vehicle(string plate, string expected)
     {
         // Arrange
@@ -1159,5 +1163,61 @@ public class HybridBackendTests
         Assert.True(result.Success, result.ErrorMessage);
         Assert.Contains($"\"vehicleType\":\"{expected}\"", Assert.Single(backend.Bodies));
         Assert.Equal("RES-20261104-000001", result.Value!.Code);
+    }
+
+    // 26/11: a motorbike was sent as "car4" to a car-only lot; each refusal now names its own reason.
+    [Theory]
+    [InlineData("59X-000.00", "VEHICLE_TYPE_NOT_ACCEPTED", "chưa nhận xe máy")]
+    [InlineData("88A-111.11", "VEHICLE_NOT_OWNED", "xe đã đăng ký: 51K-123.45, 59X-000.00, 30A-678.90")]
+    public async Task A_refused_vehicle_names_the_reason_before_anything_is_reserved(string plate, string code, string reason)
+    {
+        // Arrange
+        var backend = ReservationService();
+
+        // Act
+        var result = await SignedInClient(backend).CreateReservationAsync("u1", TwoHoursAtNguyenHue() with { PlateNumber = plate }, CancellationToken.None);
+
+        // Assert
+        Assert.Equal(code, result.ErrorCode);
+        Assert.Contains(reason, result.ErrorMessage);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task A_rate_limited_read_reports_the_backend_reason_not_a_system_error()
+    {
+        // Arrange: the Gateway's limiter answers 400 RATE_LIMITED
+        var backend = new RoutedBackend(new()
+        {
+            ["api/vehicles"] = (HttpStatusCode.BadRequest,
+                """{"success":false,"message":"Thao tác quá nhanh. Vui lòng thử lại sau ít phút.","errorCode":"RATE_LIMITED","data":null}""")
+        });
+
+        // Act
+        var error = await Assert.ThrowsAsync<BackendRejectedException>(() => SignedInClient(backend).GetUserVehiclesAsync("u1", CancellationToken.None));
+
+        // Assert
+        Assert.Equal("RATE_LIMITED", error.ErrorCode);
+        Assert.Contains("Thao tác quá nhanh", error.Message);
+    }
+
+    [Fact]
+    public async Task An_internal_looking_backend_message_stays_a_generic_failure()
+    {
+        var backend = new RoutedBackend(new()
+        {
+            ["api/vehicles"] = (HttpStatusCode.BadRequest, """{"success":false,"message":"Invalid column vehicle_owner_id","errorCode":"SQL"}""")
+        });
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => SignedInClient(backend).GetUserVehiclesAsync("u1", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task An_unknown_availability_shape_is_a_failure_not_a_full_lot()
+    {
+        var backend = ReservationService(availability: """{"success":true,"data":{"slots":[]}}""");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            SignedInClient(backend).CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None));
     }
 }

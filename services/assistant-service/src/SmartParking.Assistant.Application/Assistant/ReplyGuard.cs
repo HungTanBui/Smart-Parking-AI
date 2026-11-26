@@ -15,12 +15,15 @@ public static partial class ReplyGuard
 
     public static bool LeaksInternals(string reply) => SnakeCase().IsMatch(reply);
 
-    public static string SafeReply(string? lastErrorCode) => lastErrorCode switch
+    /// <param name="lastErrorMessage">The tool's own user-facing reason: "lỗi nào báo lỗi đó" (26/11) beats a generic apology.</param>
+    public static string SafeReply(string? lastErrorCode, string? lastErrorMessage = null) => lastErrorCode switch
     {
         ToolGrounding.LotNotLookedUp or ToolCallRepair.AmbiguousLot =>
             "Mình chưa xác định được chính xác bãi bạn muốn. Bạn cho mình tên bãi (hoặc khu vực) để mình tra nhé.",
         ToolGrounding.PlateNotVerified =>
             "Bạn muốn dùng xe nào? Bạn cho mình biển số xe đã đăng ký trong tài khoản nhé.",
+        _ when !string.IsNullOrWhiteSpace(lastErrorMessage) && !LeaksInternals(lastErrorMessage) =>
+            $"Mình chưa thực hiện được: {char.ToLowerInvariant(lastErrorMessage[0])}{lastErrorMessage[1..]}",
         _ => "Xin lỗi, mình chưa xử lý được yêu cầu này. Bạn nói rõ hơn tên bãi, thời gian hoặc biển số giúp mình nhé."
     };
 

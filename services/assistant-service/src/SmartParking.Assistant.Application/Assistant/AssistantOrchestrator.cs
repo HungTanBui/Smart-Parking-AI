@@ -103,6 +103,7 @@ public sealed class AssistantOrchestrator
             };
 
             var result = new AssistantTurnResult { ConversationId = conversation.Id };
+            ToolResult? lastError = null;   // its message replaces a reply that leaked internals
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
@@ -171,9 +172,10 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
+                        if (!toolResult.Success) lastError = toolResult;
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                         roundResults.Add(toolResult);
                     }
@@ -202,7 +204,7 @@ public sealed class AssistantOrchestrator
                 {
                     _logger.LogWarning("Reply leaked internal details, replaced. Conversation {ConversationId}: {Reply}", conversation.Id, reply);
                     working.RemoveAt(working.Count - 1);   // the leaking reply stays out of history – the model must not copy it next turn
-                    (reply, replyIsSynthetic) = (ReplyGuard.SafeReply(result.ToolCalls.LastOrDefault(t => t.ErrorCode is not null)?.ErrorCode), true);
+                    (reply, replyIsSynthetic) = (ReplyGuard.SafeReply(lastError?.ErrorCode, lastError?.ErrorMessage), true);
                 }
             }
             catch (LlmException ex)
