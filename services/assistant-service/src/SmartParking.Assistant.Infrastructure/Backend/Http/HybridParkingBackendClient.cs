@@ -45,6 +45,9 @@ public sealed class HybridParkingBackendClient(
     private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, BackendPricing? Pricing)> _pricing = new();
     private readonly ConcurrentDictionary<(Guid Lot, string Kind), (DateTimeOffset At, object? Value)> _details = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>Current Vietnam time from the injected clock, shifted like <see cref="VietnamTime.Now"/> by <see cref="VietnamTime.TravelTo"/>.</summary>
+    private DateTimeOffset Now => _clock.GetUtcNow().Add(VietnamTime.Skew).ToOffset(VietnamTime.Offset);
     private LotCache? _lots;
 
     private sealed record LotCache(
@@ -151,6 +154,12 @@ public sealed class HybridParkingBackendClient(
     /// The Session service's quote, plus the lot's dynamic multiplier when the stay starts now. If that API fails, Navi's own
     /// calculation from the tariff, which says it is only an estimate.
     /// </summary>
+    /// <param name="lotId">Assistant-side lot id.</param>
+    /// <param name="start">When the stay starts; only a start close to now (from the injected clock) gets today's multiplier.</param>
+    /// <param name="durationMinutes">Length of the stay in minutes (1 minute to 7 days).</param>
+    /// <param name="isGuest">Whether the driver is not signed in.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The fee quote, or a failure code (unknown lot, invalid duration, no tariff).</returns>
     public async Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
     {
         var cache = await LotsAsync(ct);
@@ -163,7 +172,7 @@ public sealed class HybridParkingBackendClient(
 
         // shortcut: the multiplier is locked when the car enters, so only a stay starting now gets today's; a later stay gets the cap
         // wording. Upgrade when the Backend can tell the multiplier of a future time.
-        var now = VietnamTime.Now;   // the service clock (follows VietnamTime.TravelTo in data generation)
+        var now = Now;   // the service clock (follows VietnamTime.TravelTo in data generation)
         var surge = start >= now.AddMinutes(-5) && start <= now.AddMinutes(15) ? cache.Dynamic.GetValueOrDefault(lotId) : null;
         try
         {
@@ -370,7 +379,7 @@ public sealed class HybridParkingBackendClient(
     /// Maps a backend parking session to the assistant's session view, estimating the running fee from the injected clock when the backend has not priced it yet.
     /// </summary>
     /// <param name="s">The active session returned by the backend.</param>
-    /// <param name="id">The assistant-side lot id the session belongs to.</param>
+    /// <param name="id">The assistant-side sequential id given to this session.</param>
     /// <param name="ct">Cancellation token for the backend calls.</param>
     /// <returns>The session with lot name, floor, slot and estimated fee (0 when the fee cannot be estimated).</returns>
     private async Task<ParkingSessionInfo> ToSessionInfoAsync(BackendSession s, int id, CancellationToken ct)
@@ -378,7 +387,7 @@ public sealed class HybridParkingBackendClient(
         await LotsAsync(ct);   // fills the lot id map
         var lotId = _ids.IdOf(s.ParkingLotId) ?? 0;
         var lot = await GetParkingLotAsync(lotId, ct);
-        var checkIn = s.EntryTimeUtc is { } utc ? Vn(utc) : VietnamTime.Now;
+        var checkIn = s.EntryTimeUtc is { } utc ? Vn(utc) : Now;
         var floor = "";
         try
         {
@@ -392,7 +401,7 @@ public sealed class HybridParkingBackendClient(
         var fee = s.TotalFeeVnd;
         if (fee <= 0)
         {
-            var minutes = Math.Max(1, (int)Math.Ceiling((_clock.GetUtcNow() - checkIn).TotalMinutes));
+            var minutes = Math.Max(1, (int)Math.Ceiling((Now - checkIn).TotalMinutes));
             var quote = await EstimateFeeAsync(lotId, checkIn, minutes, isGuest: false, ct);
             fee = quote.Success ? (long)quote.Value!.Amount : 0;
         }

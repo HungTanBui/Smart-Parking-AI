@@ -191,20 +191,12 @@ public class AssistantOrchestratorTests
         Assert.Empty(llm.Requests);
     }
 
-    /// <summary>Directions off: the directions repair reads the lots before its own cheap checks (see the report), so it would throw here.</summary>
-    private sealed class DirectionsOff : IDirectionsService
-    {
-        public bool IsConfigured => false;
-        public Task<DirectionsResult> GetDirectionsAsync(GeoPoint origin, GeoPoint destination, TravelMode mode, CancellationToken ct) =>
-            throw new InvalidOperationException("directions are off");
-    }
-
     [Fact]
     public async Task Server_answer_backend_failure_falls_back_to_llm_without_breaking_turn()
     {
         var failingLots = StubBackend.Over(NewMock(),
             (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromException<IReadOnlyList<ParkingLotInfo>>(new HttpRequestException("down"))));
-        var (orch, llm, _, _) = BuildOrchestrator(backend: failingLots, directions: new DirectionsOff());
+        var (orch, llm, _, _) = BuildOrchestrator(backend: failingLots);
         llm.Enqueue(QueueLlm.Text("Xin lỗi, bạn hỏi bãi nào cụ thể?"));
 
         var res = await orch.ChatAsync(new ChatTurnInput("bảng giá bãi Tao Đàn", null, AssistantChannel.Text, null), CancellationToken.None);
@@ -282,7 +274,7 @@ public class AssistantOrchestratorTests
     [Fact]
     public async Task All_not_available_tool_round_short_circuits_without_second_llm_call()
     {
-        var (orch, llm, _, _) = BuildOrchestrator();
+        var llm = new QueueLlm();
         llm.Enqueue(QueueLlm.Calls(("get_parking_policies", "{}")));
 
         // Force BackendFeatureUnavailableException via a stubbed backend when corpus is empty:

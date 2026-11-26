@@ -176,7 +176,7 @@ public static partial class SpotSuggestion
         if (lot.PriceNote is { } price and not "chưa có bảng giá")
         {
             lines.Add("**Giá gửi xe:**");
-            lines.AddRange(price.Split("; vé tháng")[0].Split("; ", StringSplitOptions.RemoveEmptyEntries).Select(p => $"- {char.ToUpper(p[0])}{p[1..]}"));
+            lines.AddRange(price.Split("; vé tháng")[0].Split(";", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(p => $"- {char.ToUpper(p[0])}{p[1..]}"));
         }
         lines.Add("Mình đánh dấu sẵn ô này trên sơ đồ rồi, chúc bạn đỗ xe thật thuận lợi nhé!");
         if (vehicles.Count == 0 && !wantsCharging)

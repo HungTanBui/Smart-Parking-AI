@@ -1,4 +1,5 @@
 @echo off
+setlocal
 title Smart Parking AI - Test and Code Coverage Runner
 echo =====================================================================
 echo    SMART PARKING AI ASSISTANT - UNIT TEST AND CODE COVERAGE
@@ -45,6 +46,11 @@ if %ERRORLEVEL% NEQ 0 (
 
 rem Every layer is counted (LLM, TTS and SerpApi adapters are tested with fake HTTP); only source-generated code is left out.
 %REPORTGEN_EXE% -reports:"./TestResults/**/coverage.cobertura.xml" -targetdir:"./CoverageReport" -reporttypes:"Html;TextSummary" -assemblyfilters:"-Microsoft.*" -classfilters:"-*Generated*" -filefilters:"-*.g.cs;-*.generated.cs"
+if %ERRORLEVEL% NEQ 0 (
+    echo [LOI] Khong tao duoc bao cao coverage ^(ReportGenerator^). Cai bang: dotnet tool install --global dotnet-reportgenerator-globaltool
+    if not defined NO_PAUSE pause
+    exit /b 1
+)
 
 echo.
 echo =====================================================================
@@ -61,3 +67,4 @@ echo.
 echo [DEMO] Dang tu dong mo bao cao tren trinh duyet...
 if not defined NO_PAUSE start "" "%~dp0CoverageReport\index.html"
 if not defined NO_PAUSE pause
+exit /b 0
