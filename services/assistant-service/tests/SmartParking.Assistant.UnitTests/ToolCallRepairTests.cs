@@ -25,6 +25,53 @@ public class ToolCallRepairTests
     private readonly ToolCallRepair _repair = new(Backend);
 
     [Theory]
+    [InlineData("Bãi #9999999999999999999999999999")]
+    [InlineData("Bãi #2147483648")]
+    [InlineData("Bãi #không-phải-số")]
+    public async Task Rule2_ignores_hash_ids_that_are_not_valid_integers(string keyword)
+    {
+        var lookups = 0;
+        var backend = StubBackend.Over(Backend,
+            (nameof(IParkingBackendClient.GetParkingLotAsync), _ =>
+            {
+                lookups++;
+                return Task.FromResult<ParkingLotInfo?>(null);
+            }));
+        var call = Call("get_parking_lots", "{}");
+        call.Arguments["area_keyword"] = keyword;
+
+        var outcome = await new ToolCallRepair(backend).RepairAsync(call, [LlmMessage.User(keyword)], Context(keyword), CancellationToken.None);
+
+        Assert.Same(call, outcome.Call);
+        Assert.Null(outcome.Reject);
+        Assert.Equal(0, lookups);
+    }
+
+    [Theory]
+    [InlineData("bãi An Khang còn chỗ không", true, false)]
+    [InlineData("đi tới bãi An Khang bao xa", false, false)]
+    [InlineData("đi tới bãi An Khang bao xa", true, true)]
+    public async Task Missing_directions_skips_backend_when_no_route_is_needed(string message, bool hasLocation, bool alreadyRouted)
+    {
+        var lookups = 0;
+        var backend = StubBackend.Over(Backend,
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ =>
+            {
+                lookups++;
+                return Task.FromResult<IReadOnlyList<ParkingLotInfo>>([]);
+            }));
+        IReadOnlyList<LlmMessage> turn = alreadyRouted
+            ? [LlmMessage.User(message), new() { Role = LlmRole.Assistant, ToolCalls = [Call("get_directions", """{"lot_id":7}""")] }]
+            : [LlmMessage.User(message)];
+
+        var call = await new ToolCallRepair(backend).MissingDirectionsAsync(
+            Context(message, hasLocation ? new GeoPoint(10.8512, 106.7980) : null), turn, CancellationToken.None);
+
+        Assert.Null(call);
+        Assert.Equal(0, lookups);
+    }
+
+    [Theory]
     [InlineData("3 giờ chiều mai đặt giúp mình chỗ ở Landmark 81 trong 5 tiếng cho xe 51F-654.32", "prepare_reservation", 81, 5)]
     [InlineData("giữ chỗ ở bãi Tân Hoà 2 lúc 5 giờ chiều mai, hai tiếng, xe 51K-123.45", "prepare_reservation", 2, 11)]
     [InlineData("10 giờ sáng mai đặt giúp mình chỗ ở An Khang trong 2 tiếng cho xe 51F-654.32", "prepare_reservation", 1, 7)]
@@ -527,4 +574,135 @@ public class ToolCallRepairTests
         Now = now ?? DateTimeOffset.Now,
         PendingActionTtl = TimeSpan.FromMinutes(15)
     };
+
+    [Fact]
+    public async Task Area_and_landmark_repairs_omit_only_available_when_absent_and_area_wins_over_landmark()
+    {
+        var areaOnly = await _repair.RepairAsync(Call("search_nearby_parking_lots", "{}"),
+            [LlmMessage.User("bãi ở Quận 1")], Context("bãi ở Quận 1"), CancellationToken.None);
+        Assert.Equal("get_parking_lots", areaOnly.Call.Name);
+        Assert.Null(areaOnly.Call.Arguments["only_available"]);
+
+        var landmarkOnly = await _repair.RepairAsync(Call("search_nearby_parking_lots", "{}"),
+            [LlmMessage.User("gần F-Town 1")], Context("gần F-Town 1"), CancellationToken.None);
+        Assert.Equal("FPT Software F-Town 1", landmarkOnly.Call.Arguments["area_keyword"]?.GetValue<string>());
+        Assert.Null(landmarkOnly.Call.Arguments["only_available"]);
+
+        // Message names both an area ("Quận 1") and a landmark ("Chợ Bến Thành") → Rule 1 (area) wins
+        var both = await _repair.RepairAsync(Call("search_nearby_parking_lots", "{}"),
+            [LlmMessage.User("bãi gần Chợ Bến Thành ở Quận 1")], Context("bãi gần Chợ Bến Thành ở Quận 1"), CancellationToken.None);
+        Assert.Equal("Quận 1", both.Call.Arguments["area_keyword"]?.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("xe đang ở tầng nào?", true)]
+    [InlineData("vị trí xe của mình", true)]
+    [InlineData("tìm xe giúp tôi", true)]
+    [InlineData("chỗ nào gửi xe?", true)]
+    public void Asks_where_car_is_covers_null_and_every_phrase(string? message, bool expected) =>
+        Assert.Equal(expected, ToolCallRepair.AsksWhereCarIs(message));
+
+    [Fact]
+    public async Task Chains_navigation_repair_and_day_and_duration_repairs_with_lot_id_repair()
+    {
+        var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
+        const string navMsg = "đi tới bãi An Khang bao xa";
+        var navOutcome = await _repair.RepairAsync(Call("start_navigation", """{"lot_id":999}"""),
+            [LlmMessage.User(navMsg)], Context(navMsg, now: now), CancellationToken.None);
+        Assert.Equal("get_directions", navOutcome.Call.Name);
+        Assert.Equal(7, ToolGrounding.LotId(navOutcome.Call.Arguments));
+        Assert.Contains("start_navigation → get_directions", navOutcome.Note);
+        Assert.Contains("lot_id 999 → 7", navOutcome.Note);
+
+        // Exact boundary wanted == context.Now on "thứ sáu 10h" shifts +7 days; combined with duration & lot_id repair
+        const string resMsg = "đặt bãi An Khang thứ sáu 10h trong 1 tiếng rưỡi cho xe 51K-123.45";
+        var resOutcome = await _repair.RepairAsync(
+            Call("prepare_reservation", """{"lot_id":999,"plate_number":"51K-123.45","start_time":"2026-10-16T10:00","duration_minutes":120}"""),
+            [LlmMessage.User(resMsg)], Context(resMsg, now: now), CancellationToken.None);
+        Assert.Equal(7, ToolGrounding.LotId(resOutcome.Call.Arguments));
+        Assert.Equal(90, new ToolArguments(resOutcome.Call.Arguments).GetInt("duration_minutes"));
+        Assert.Equal("2026-10-23T10:00", new ToolArguments(resOutcome.Call.Arguments).GetString("start_time"));
+        Assert.True(resOutcome.PlateVerified);
+    }
+
+    [Fact]
+    public async Task Rule2_ignores_unknown_hash_id_and_existing_lot_id_and_non_lot_tools_skip_rule4()
+    {
+        var unknownHash = Call("get_parking_lots", """{"area_keyword":"Bãi #999999"}""");
+        Assert.Same(unknownHash, (await _repair.RepairAsync(unknownHash, [LlmMessage.User("Bãi #999999")], Context("Bãi #999999"), CancellationToken.None)).Call);
+
+        var hasId = Call("get_parking_lots", """{"lot_id":7,"area_keyword":"Bãi #1"}""");
+        Assert.Same(hasId, (await _repair.RepairAsync(hasId, [LlmMessage.User("Bãi #1")], Context("Bãi #1"), CancellationToken.None)).Call);
+
+        var nonLot = Call("find_my_car", """{"lot_id":999}""");
+        Assert.Same(nonLot, (await _repair.RepairAsync(nonLot, [LlmMessage.User("An Khang")], Context("An Khang"), CancellationToken.None)).Call);
+    }
+
+    [Fact]
+    public async Task Rule3c_handles_guest_earlier_registered_plate_blank_vehicle_model_and_propagates_session_and_cancel()
+    {
+        // Guest skips Rule 3c
+        var guestCall = Call("prepare_reservation", """{"lot_id":7}""");
+        var guestCtx = new ToolContext { ConversationId = "c1", UserId = null, UserMessage = "An Khang", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5) };
+        var guestOutcome = await _repair.RepairAsync(guestCall, [LlmMessage.User("An Khang")], guestCtx, CancellationToken.None);
+        Assert.False(guestOutcome.PlateVerified);
+
+        // Multi-car user typed registered plate on an earlier turn → reused on follow-up when model drops plate
+        var history = new List<LlmMessage> { LlmMessage.User("xe 30A-678.90 của mình"), LlmMessage.Assistant("Bạn muốn đặt ở đâu?"), LlmMessage.User("bãi An Khang") };
+        var reused = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":999}"""), history, Context("bãi An Khang"), CancellationToken.None);
+        Assert.Equal("30A-678.90", new ToolArguments(reused.Call.Arguments).GetString("plate_number"));
+        Assert.Equal(7, ToolGrounding.LotId(reused.Call.Arguments));
+        Assert.True(reused.PlateVerified);
+
+        // Describe(VehicleInfo) with empty brand & model renders bare plates
+        var plainVehicles = StubBackend.Over(Backend,
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => Task.FromResult<IReadOnlyList<VehicleInfo>>(
+            [
+                new("51K-111.11", "car", "", "", "", false),
+                new("51K-222.22", "car", "", "", "", false)
+            ])));
+        var multi = await new ToolCallRepair(plainVehicles).RepairAsync(
+            Call("prepare_reservation", """{"lot_id":1}"""), [LlmMessage.User("đặt bãi #1")], Context("đặt bãi #1"), CancellationToken.None);
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, multi.Reject?.ErrorCode);
+        Assert.Contains("51K-111.11 hay 51K-222.22?", multi.Reject!.ErrorMessage);
+
+        // BackendSessionExpiredException and OperationCanceledException propagate
+        await Assert.ThrowsAsync<BackendSessionExpiredException>(() =>
+            new ToolCallRepair(VehiclesFail.Create(new BackendSessionExpiredException()))
+                .RepairAsync(Call("prepare_reservation", """{"lot_id":1}"""), [LlmMessage.User("đặt bãi #1")], Context("đặt bãi #1"), CancellationToken.None));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            new ToolCallRepair(VehiclesFail.Create(new OperationCanceledException()))
+                .RepairAsync(Call("prepare_reservation", """{"lot_id":1}"""), [LlmMessage.User("đặt bãi #1")], Context("đặt bãi #1"), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Ask_which_lot_orders_by_gps_and_caps_at_four_and_respects_hash_id_boundary()
+    {
+        const string msg = "gửi xe 1 tiếng ở bãi 24/24";
+        var outcome = await _repair.RepairAsync(Call("estimate_parking_fee", """{"lot_id":2424}"""),
+            [LlmMessage.User(msg)], Context(msg, new GeoPoint(10.87, 106.81)), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject?.ErrorCode);
+        Assert.Contains("km)", outcome.Reject!.ErrorMessage);
+        // The seeded lots whose name is exactly "24/24" (the others carry extra words, a lower match)
+        Assert.Equal(3, outcome.Reject.ToModelPayload()["data"]!["candidates"]!.AsArray().Count);
+
+        // Six lots share the name: the list is ordered by GPS distance and capped at four
+        ParkingLotInfo Named(int id, double lat) =>
+            new(id, $"lot-{id}", "Bãi xe 24/24", "TP.HCM", lat, 106.81, 30, 9, 20000, 50000, "24/7", true, false, false, false);
+        var sixLots = StubBackend.Over(Backend,
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>(
+                [Named(1, 10.95), Named(2, 10.94), Named(3, 10.93), Named(4, 10.92), Named(5, 10.91), Named(6, 10.90)])));
+        var capped = await new ToolCallRepair(sixLots).RepairAsync(Call("estimate_parking_fee", """{"lot_id":2424}"""),
+            [LlmMessage.User(msg)], Context(msg, new GeoPoint(10.87, 106.81)), CancellationToken.None);
+        Assert.Equal([6, 5, 4, 3], capped.Reject!.ToModelPayload()["data"]!["candidates"]!.AsArray()
+            .Select(c => c!["lot_id"]!.GetValue<int>()));
+
+        // "#30" in user text does not ground lot_id=3
+        var hashBoundary = await _repair.RepairAsync(Call("estimate_parking_fee", """{"lot_id":3}"""),
+            [LlmMessage.User("bãi #30 An Khang")], Context("bãi #30 An Khang"), CancellationToken.None);
+        Assert.Equal(7, ToolGrounding.LotId(hashBoundary.Call.Arguments));
+    }
 }

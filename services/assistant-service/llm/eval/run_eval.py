@@ -121,14 +121,13 @@ def main():
         print(f"\n===== {provider} =====")
         rows = []
         for case in cases:
-            conversation_id, data, ms_total, ms_last = None, {}, 0, 0
+            conversation_id, data, ms_last = None, {}, 0
             for turn in case["turns"]:
                 payload, ms_last = call_chat(args.base, provider, turn, conversation_id, spec["locations"], args.timeout)
                 data = payload.get("data") or {}
                 if not payload.get("success"):
                     data = {"degraded": True, "debug": {"degradedReason": payload.get("errorCode")}, "reply": payload.get("message", "")}
                 conversation_id = data.get("conversationId")
-                ms_total += ms_last
                 time.sleep(args.delay)
             if "debug" not in data:
                 sys.exit("The response has no debug info – run the service in the Development environment.")

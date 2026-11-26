@@ -33,7 +33,6 @@ public static class ErrorCodes
     public const string InvalidLocation = "INVALID_LOCATION";
     public const string Unauthorized = "UNAUTHORIZED";
     public const string SessionExpired = "SESSION_EXPIRED";
-    public const string ConversationNotFound = "CONVERSATION_NOT_FOUND";
     public const string ActionNotFound = "ACTION_NOT_FOUND";
     public const string ActionExpired = "ACTION_EXPIRED";
     public const string ActionFailed = "ACTION_FAILED";
