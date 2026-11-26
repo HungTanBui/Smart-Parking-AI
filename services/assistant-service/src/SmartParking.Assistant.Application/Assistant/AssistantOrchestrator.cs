@@ -171,7 +171,7 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));

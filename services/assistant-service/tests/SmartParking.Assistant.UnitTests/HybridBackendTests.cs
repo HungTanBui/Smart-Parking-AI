@@ -829,7 +829,8 @@ public class HybridBackendTests
          "holdExpiresAt":"2026-11-04T10:15:00","remainingHoldSeconds":900,"status":"{{status}}","totalAmount":40000} }
         """;
 
-    private const string OneFreeSlot = """{"success":true,"data":[{"slotCode":"G-A01"}]}""";
+    // Booking returns a bare array since BE df43cca (16/11).
+    private const string OneFreeSlot = """[{"slotCode":"G-A01"}]""";
 
     private static RoutedBackend ReservationService(string availability = OneFreeSlot,
         (HttpStatusCode Status, string Body)? pending = null) => new(new()
@@ -872,11 +873,13 @@ public class HybridBackendTests
         Assert.Equal("Bearer jwt-abc", post.Headers.Authorization!.ToString());
     }
 
-    [Fact]
-    public async Task A_window_without_free_slots_is_refused_before_anything_is_reserved()
+    [Theory]
+    [InlineData("""[]""")]
+    [InlineData("""{"success":true,"data":[]}""")]   // Booking builds before df43cca wrapped the list
+    public async Task A_window_without_free_slots_is_refused_before_anything_is_reserved(string availability)
     {
         // Arrange
-        var backend = ReservationService(availability: """{"success":true,"data":[]}""");
+        var backend = ReservationService(availability: availability);
         var client = SignedInClient(backend);
 
         // Act

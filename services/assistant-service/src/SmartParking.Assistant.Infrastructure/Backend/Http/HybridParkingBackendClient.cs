@@ -439,9 +439,11 @@ public sealed class HybridParkingBackendClient(
             return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} không có trong danh sách xe đã đăng ký của bạn.");
 
         var end = request.StartTime.AddMinutes(request.DurationMinutes);
-        var free = await GetAsync<ApiEnvelope<List<JsonElement>>>(
+        // Booking returns a bare array since BE df43cca (16/11); older builds wrapped it in {data:[…]}.
+        var free = await GetAsync<JsonElement>(
             $"api/v1/reservations/availability?lotId={lotGuid}&startTime={Utc(request.StartTime)}&endTime={Utc(end)}", bearer, ct);
-        if (free?.Data is not { Count: > 0 })
+        var slots = free.ValueKind == JsonValueKind.Object && free.TryGetProperty("data", out var data) ? data : free;
+        if (slots.ValueKind != JsonValueKind.Array || slots.GetArrayLength() == 0)
             return BackendResult<ReservationDraft>.Fail("LOT_FULL", $"{lot.Name} không còn ô trống trong khung giờ này.");
 
         if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))

@@ -10,13 +10,13 @@ public sealed class PrepareReservationTool(IParkingBackendClient backend) : Assi
 
     public override string Description =>
         "Soạn BẢN NHÁP đặt chỗ (chưa đặt thật). Backend kiểm tra bãi, xe, giờ mở cửa, trùng lịch và báo phí ước tính; " +
-        "người dùng phải bấm 'Xác nhận' trên màn hình thì mới đặt. Cần đủ: bãi, biển số, giờ bắt đầu, thời lượng — thiếu thì hỏi lại.";
+        "người dùng phải bấm 'Xác nhận' trên màn hình thì mới đặt. Cần đủ: bãi, giờ bắt đầu, thời lượng — thiếu thì hỏi lại; biển số bỏ trống thì máy chủ dùng xe đã đăng ký.";
 
     public override bool RequiresAuthentication => true;
 
     public override JsonObject? Parameters { get; } = ObjectOf(
         Required("lot_id", Integer("ID bãi đỗ.")),
-        Required("plate_number", Text("Biển số xe của người dùng, vd 51K-123.45.")),
+        Optional("plate_number", Text("Biển số xe người dùng đã nói, vd 51K-123.45. Bỏ trống nếu họ chưa nói: máy chủ dùng xe đã đăng ký.")),
         Required("start_time", Text("Giờ bắt đầu, ISO 8601 giờ Việt Nam, vd 2026-09-30T18:00.")),
         Required("duration_minutes", Integer("Thời lượng đặt, phút (30–10080, tối đa 7 ngày).")));
 

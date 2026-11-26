@@ -301,7 +301,8 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
         var data = (await Chat(client, new { message = "làm giúp mình" })).GetProperty("data");
 
-        Assert.Equal("MISSING_FIELDS,LOT_NOT_LOOKED_UP,MISSING_RESERVATION_ID,RESERVATION_NOT_FOUND,,,PLATE_NOT_VERIFIED,LOT_FULL",
+        // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate.
+        Assert.Equal("VEHICLE_CHOICE_NEEDED,LOT_NOT_LOOKED_UP,MISSING_RESERVATION_ID,RESERVATION_NOT_FOUND,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",
             string.Join(",", ToolErrors(data)));
         Assert.Empty(data.GetProperty("pendingActions").EnumerateArray());
     }

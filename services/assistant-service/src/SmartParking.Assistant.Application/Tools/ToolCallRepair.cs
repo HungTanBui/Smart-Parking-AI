@@ -22,7 +22,13 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     /// <param name="GroundedLotIds">lot_ids the server derived from the user's message – accepted by <see cref="ToolGrounding"/>.</param>
     /// <param name="Reject">Non-null → don't run the tool, return this result to the model.</param>
     /// <param name="Note">What was repaired (debug/log); null if unchanged.</param>
-    public sealed record Outcome(LlmToolCall Call, IReadOnlySet<int> GroundedLotIds, ToolResult? Reject = null, string? Note = null);
+    /// <param name="PlateVerified">The plate is one of the user's registered vehicles – accepted by <see cref="ToolGrounding"/>.</param>
+    public sealed record Outcome(LlmToolCall Call, IReadOnlySet<int> GroundedLotIds, ToolResult? Reject = null, string? Note = null,
+        bool PlateVerified = false);
+
+    public const string VehicleChoiceNeeded = "VEHICLE_CHOICE_NEEDED";
+    public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
+    public const string VehiclesUnavailable = "VEHICLES_UNAVAILABLE";
 
     public async Task<Outcome> RepairAsync(LlmToolCall call, IReadOnlyList<LlmMessage> history, ToolContext context, CancellationToken ct)
     {
@@ -89,6 +95,36 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             }
         }
 
+        // 3c. Reservation without a plate the conversation knows → the user's registered vehicles decide. Drivers expect Navi to know
+        //     their cars (26/11: Navi asked for the plate of a registered car); one vehicle → use it, several → ask which one.
+        var plateVerified = false;
+        if (call.Name == "prepare_reservation" && context.UserId is { } userId)
+        {
+            var plate = new ToolArguments(call.Arguments).GetString("plate_number");
+            if (plate is null || !ToolGrounding.PlateSeen(plate, history))
+            {
+                // Without the list the tool would only ask for a plate again – the very bug this step fixes – so say why instead.
+                if (await VehiclesOrNullAsync(userId, ct) is not { } vehicles)
+                    return new(call, NoLots, ToolResult.Error(VehiclesUnavailable,
+                        "mình chưa lấy được danh sách xe của bạn lúc này. Bạn thử lại sau ít phút nhé.",
+                        "Không hỏi biển số; nhờ người dùng thử lại sau."), "vehicle lookup failed → retry later");
+                // The plate given, else a registered plate the user wrote earlier ("cho xe 51K-123.45"), else their only vehicle.
+                var chosen = vehicles.FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, plate))
+                             ?? vehicles.FirstOrDefault(v => UserWrotePlate(history, v.PlateNumber))
+                             ?? (vehicles.Count == 1 ? vehicles[0] : null);
+                if (chosen is null)
+                    return new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': {vehicles.Count} registered vehicles → ask back");
+                if (!PlateNumber.AreEqual(chosen.PlateNumber, plate))
+                {
+                    var args = call.Arguments.DeepClone().AsObject();
+                    args["plate_number"] = chosen.PlateNumber;
+                    call = call with { Arguments = args };
+                    note = Join(note, $"plate_number '{plate}' → {chosen.PlateNumber} (registered vehicle)");
+                }
+                plateVerified = true;
+            }
+        }
+
         // 4. lot_id never looked up → the lot the user named. Including get_parking_lots: "bãi 24/24" → lot_id 2424 (eval v5, r072).
         if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && ToolGrounding.LotId(call.Arguments) is { } guessed
             && !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed))
@@ -100,14 +136,42 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
                 var args = call.Arguments.DeepClone().AsObject();
                 args["lot_id"] = lot.Id;
                 return new(call with { Arguments = args }, new HashSet<int> { lot.Id },
-                    Note: Join(note, $"lot_id {guessed} → {lot.Id} ({lot.Name}, named by the user)"));
+                    Note: Join(note, $"lot_id {guessed} → {lot.Id} ({lot.Name}, named by the user)"), PlateVerified: plateVerified);
             }
             if (mentioned.Count > 1)
                 return new(call, NoLots, AskWhichLot(mentioned, context), $"lot_id {guessed}: {mentioned.Count} lots share the name → ask back");
         }
 
-        return new(call, NoLots, Note: note);
+        return new(call, NoLots, Note: note, PlateVerified: plateVerified);
     }
+
+    /// <summary>No vehicle, or several and the user has not said which: ask, listing the plates so the next call is grounded.</summary>
+    private static ToolResult AskWhichVehicle(IReadOnlyList<VehicleInfo> vehicles) => vehicles.Count == 0
+        ? ToolResult.Error(NoRegisteredVehicle,
+            "bạn chưa có xe nào đã đăng ký. Bạn thêm xe ở mục \"Xe của tôi\" rồi mình đặt chỗ giúp nhé.",
+            "Không đặt chỗ và không hỏi biển số: người dùng cần đăng ký xe trước.")
+        : new ToolResult
+        {
+            Success = false,
+            ErrorCode = VehicleChoiceNeeded,
+            ErrorMessage = $"bạn muốn đặt chỗ cho xe nào: {string.Join(" hay ", vehicles.Select(Describe))}?",
+            NextStep = "Hỏi người dùng chọn một xe trong danh sách, rồi gọi lại prepare_reservation với đúng plate_number của xe đó.",
+            Data = new { vehicles = vehicles.Select(v => new { plate_number = v.PlateNumber, brand = v.Brand, model = v.Model }) }
+        };
+
+    private static string Describe(VehicleInfo v) =>
+        $"{v.Brand} {v.Model}".Trim() is { Length: > 0 } name ? $"{v.PlateNumber} ({name})" : v.PlateNumber;
+
+    /// <summary>A Vehicle service failure (rate limit, outage) must not fail the whole turn with a 500.</summary>
+    private async Task<IReadOnlyList<VehicleInfo>?> VehiclesOrNullAsync(string userId, CancellationToken ct)
+    {
+        try { return await backend.GetUserVehiclesAsync(userId, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException and not BackendSessionExpiredException) { return null; }
+    }
+
+    /// <summary>Only the user's own words pick a car: a vehicle list in a tool result names every car, not the chosen one.</summary>
+    private static bool UserWrotePlate(IReadOnlyList<LlmMessage> history, string plate) =>
+        history.Any(m => m.IsUserText && PlateNumber.Normalize(m.Text).Contains(PlateNumber.Normalize(plate), StringComparison.Ordinal));
 
     /// <summary>"Bãi #28 (name)…" – the web "Ask the assistant" button writes the ID; that lot_id is not a guess.</summary>
     private static bool UserWroteLotId(string? message, int lotId) =>
