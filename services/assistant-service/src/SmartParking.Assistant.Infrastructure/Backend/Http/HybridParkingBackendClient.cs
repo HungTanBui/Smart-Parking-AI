@@ -83,9 +83,9 @@ public sealed class HybridParkingBackendClient(
         return vehicles.Where(v => v.IsActive).Select(v => new VehicleInfo(
             v.LicensePlate,
             VehicleCategories.FromVehicleType(v.VehicleType ?? "car"),   // the old API has no type: it registers cars only
-            v.VehicleBrand ?? "",
-            v.VehicleModel ?? "",
-            v.VehicleColor ?? "",
+            UntrustedText.Clean(v.VehicleBrand, VehicleFieldMaxLength),
+            UntrustedText.Clean(v.VehicleModel, VehicleFieldMaxLength),
+            UntrustedText.Clean(v.VehicleColor, VehicleFieldMaxLength),
             v.EngineType is "ev" or "electric")).ToList();
     }
 
@@ -114,6 +114,9 @@ public sealed class HybridParkingBackendClient(
 
     /// <summary>A 4xx with a message in the Backend envelope (RATE_LIMITED, VALIDATION_ERROR...) is a reason for the user, not an outage.</summary>
     private const int MaxUserReasonLength = 200;
+
+    // The user types these; 40 fits any real brand, model or colour name
+    private const int VehicleFieldMaxLength = 40;
 
     private static async Task EnsureOkAsync(HttpResponseMessage response, CancellationToken ct)
     {
