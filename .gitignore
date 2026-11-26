@@ -32,8 +32,10 @@ services/assistant-service/tools/mockdata/.cache/
 # OpenStreetMap extract used to build the landmark directory (~330 MB)
 services/assistant-service/tools/landmarks/.cache/
 
-# Coverage / SonarQube output (services/assistant-service/*.bat)
+# Coverage / SonarQube output (services/*/test-coverage.bat, sonar-scan.bat)
 CoverageReport/
 .sonarqube/
 .coverage
 coverage.xml
+.scannerwork/
+services/vision-service/test-results/
