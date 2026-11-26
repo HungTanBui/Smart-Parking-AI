@@ -19,7 +19,9 @@ public static class ToolGrounding
     public static readonly IReadOnlySet<string> LotTools =
         new HashSet<string> { "prepare_reservation", "estimate_parking_fee", "start_navigation", "get_directions" };
 
-    public static ToolResult? Check(LlmToolCall call, IReadOnlyList<LlmMessage> history, IReadOnlySet<int>? groundedLotIds = null)
+    /// <param name="plateVerified">The server matched the plate with the user's registered vehicles (<see cref="ToolCallRepair"/>).</param>
+    public static ToolResult? Check(LlmToolCall call, IReadOnlyList<LlmMessage> history, IReadOnlySet<int>? groundedLotIds = null,
+        bool plateVerified = false)
     {
         if (LotTools.Contains(call.Name) && LotId(call.Arguments) is { } lotId
             && groundedLotIds?.Contains(lotId) != true && !SeenLotIds(history).Contains(lotId))
@@ -28,7 +30,7 @@ public static class ToolGrounding
                 $"Bãi #{lotId} chưa có trong kết quả tra cứu – không tự đoán lot_id. Gọi get_parking_lots với " +
                            "area_keyword là tên bãi người dùng nói (hoặc search_nearby_parking_lots), rồi dùng đúng lot_id trong kết quả.");
 
-        if (call.Name == "prepare_reservation"
+        if (call.Name == "prepare_reservation" && !plateVerified
             && new ToolArguments(call.Arguments).GetString("plate_number") is { } plate
             && !PlateIsKnown(Normalize(plate), history))
             // The plate is usually one the model made up: echoing it reads like another user's car, so the message stays generic.
