@@ -269,6 +269,23 @@ public class ToolCallRepairTests
     }
 
     [Theory]
+    [InlineData("đặt bãi Hoàng Quân 2 3 giờ chiều mai 2 tiếng", "2026-10-17T10:00", "2026-10-17T15:00")]   // model kept its own time
+    [InlineData("dat bai Hoang Quan 2 3 gio chieu mai 2 tieng", "2026-10-17T03:00", "2026-10-17T15:00")]   // no diacritics
+    [InlineData("từ 8h đến 11h sáng mai", "2026-10-17T09:00", "2026-10-17T08:00")]
+    [InlineData("lúc 9h sáng, 2 tiếng", "2026-10-16T07:00", "2026-10-17T09:00")]   // 09:00 today has passed, no day named → tomorrow
+    [InlineData("3 giờ mai", "2026-10-17T10:00", "2026-10-17T10:00")]              // ambiguous → left for grounding to ask
+    public async Task Takes_the_time_of_day_the_user_said(string message, string given, string expected)
+    {
+        var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 120, ["start_time"] = given };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            [LlmMessage.User(message)], Context(message, now: now), CancellationToken.None);
+
+        Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+    }
+
+    [Theory]
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, false, 9)]          // eval r098: answered "6 minutes" without calling get_directions
     [InlineData("đi tới bãi 20k/Chiếc bao xa", false, false, null)]      // no GPS → no route possible
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, true, null)]        // the model already called get_directions

@@ -102,6 +102,19 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             }
         }
 
+        // 3e. Time of day differs from the one the user said ("3 giờ chiều" → 10:00) → the user's, on the date already chosen.
+        if (call.Arguments["start_time"] is not null && ClockMention.Find(context.UserMessage) is { Ambiguous: false } clock
+            && new ToolArguments(call.Arguments).GetDateTime("start_time")?.ToVietnam() is { } modelStart
+            && modelStart.TimeOfDay != TimeSpan.FromMinutes(clock.Minutes))
+        {
+            var wanted = new DateTimeOffset(modelStart.Date.AddMinutes(clock.Minutes), modelStart.Offset);
+            if (DayMention.Find(context.UserMessage, context.Now) is null && wanted < context.Now) wanted = wanted.AddDays(1);
+            var args = call.Arguments.DeepClone().AsObject();
+            args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
+            call = call with { Arguments = args };
+            note = Join(note, $"start_time {modelStart:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (clock from the user's message)");
+        }
+
         // 3c. Reservation → the plate is checked against the user's registered vehicles, never against loose text: a fragment such as
         //     "51" is "seen" somewhere in any lot list (26/11: "không thấy xe" for a registered car). One car → use it, several → ask.
         var plateVerified = false;
