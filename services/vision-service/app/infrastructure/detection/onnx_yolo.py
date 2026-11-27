@@ -3,6 +3,8 @@ chạy service (nhanh hơn trên CPU, image Docker nhỏ hơn nhiều). Xuất m
 Tiền / hậu xử lý giống Ultralytics: letterbox về imgsz, RGB 0..1, lọc ngưỡng, NMS theo từng lớp."""
 from __future__ import annotations
 
+import os
+
 import cv2
 import numpy as np
 import onnxruntime as ort
@@ -20,11 +22,14 @@ STRIDE = 32
 
 def session_options(threads: int = 0) -> ort.SessionOptions:
     """Service chạy 3 model ONNX nối tiếp nhau (xe → biển → chữ). Mặc định luồng của ONNX Runtime quay vòng chờ việc
-    sau mỗi lần chạy và giành CPU với model kế tiếp → chậm ~3 lần (đo: tìm xe + tìm biển 262 ms → 74 ms khi tắt)."""
+    sau mỗi lần chạy và giành CPU với model kế tiếp → chậm ~3 lần (đo: tìm xe + tìm biển 262 ms → 74 ms khi tắt).
+    Giới hạn số luồng (mặc định tối đa 4 hoặc theo VISION_ONNX_THREADS) để tránh tranh chấp CPU trên host nhiều nhân."""
     options = ort.SessionOptions()
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    if threads:
-        options.intra_op_num_threads = threads
+    if threads <= 0:
+        env_threads = int(os.environ.get("VISION_ONNX_THREADS", "0") or 0)
+        threads = env_threads if env_threads > 0 else min(4, os.cpu_count() or 2)
+    options.intra_op_num_threads = threads
     return options
 
 
