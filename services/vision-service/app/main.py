@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.application.analyze_spots import AnalyzeSpots
 from app.application.face_scan import CheckFace, EnrollFace, FaceScan, VerifyFace
@@ -43,15 +43,17 @@ class Components:
     images: object
     lock: threading.Lock
     body_types: object | None = None   # Sedan / SUV / ... – tuỳ chọn, thiếu file model thì bỏ qua
+    spot_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def build_components(settings: Settings) -> Components:
     from app.infrastructure.imaging.opencv_images import OpenCvImages
 
     runtime = resolve_runtime(settings)
+    ocr_engine = resolve_ocr_engine(settings)
     # Chỉ nạp PyTorch khi thật sự dùng (YOLO .pt hoặc EasyOCR): có torch trong cùng tiến trình, ONNX Runtime chậm ~3 lần
     # (hai bộ thread pool OpenMP tranh CPU).
-    device = resolve_device(settings.device) if runtime == "torch" or resolve_ocr_engine(settings) == "easyocr" else "cpu"
+    device = resolve_device(settings.device) if runtime == "torch" or ocr_engine == "easyocr" else "cpu"
     if runtime == "onnx":
         from app.infrastructure.detection.onnx_yolo import OnnxPlateDetector as PlateDetector
         from app.infrastructure.detection.onnx_yolo import OnnxVehicleDetector as VehicleDetector
@@ -70,10 +72,17 @@ def build_components(settings: Settings) -> Components:
     else:
         log.warning("Không thấy %s → chỉ đoán vùng biển số theo hình học (độ tin cậy bị hạ).", plate_model)
     vehicles = VehicleDetector(str(vehicle_model), **load)
-    spot_vehicles = VehicleDetector(str(vehicle_model), imgsz=settings.spot_imgsz, conf=settings.spot_conf,
-                                    shared=vehicles, **load)
-    return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), threading.Lock(),
-                      build_body_types(settings))
+    gate_lock = threading.Lock()
+    if runtime == "onnx" and ocr_engine != "easyocr":
+        # Instance + lock riêng cho camera khu đỗ (1280px) để không chặn luồng nhận diện biển ở cổng.
+        spot_vehicles = VehicleDetector(str(vehicle_model), imgsz=settings.spot_imgsz, conf=settings.spot_conf, **load)
+        spot_lock = threading.Lock()
+    else:
+        spot_vehicles = VehicleDetector(str(vehicle_model), imgsz=settings.spot_imgsz, conf=settings.spot_conf,
+                                        shared=vehicles, **load)
+        spot_lock = gate_lock
+    return Components(vehicles, spot_vehicles, plates, build_reader(settings, device), OpenCvImages(), gate_lock,
+                      build_body_types(settings), spot_lock)
 
 
 def build_body_types(settings: Settings):
@@ -93,7 +102,7 @@ def build_recognizer(settings: Settings, parts: Components | None = None) -> Rec
 
 def build_spot_analyzer(settings: Settings, parts: Components | None = None) -> AnalyzeSpots:
     p = parts or build_components(settings)
-    return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.lock, p.body_types)
+    return AnalyzeSpots(p.spot_vehicles, p.plates, p.reader, p.images, p.spot_lock, p.body_types)
 
 
 def build_face_scan(settings: Settings) -> FaceScan | None:
