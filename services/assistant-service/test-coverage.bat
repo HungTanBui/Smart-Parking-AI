@@ -1,4 +1,5 @@
 @echo off
+setlocal
 title Smart Parking AI - Test and Code Coverage Runner
 echo =====================================================================
 echo    SMART PARKING AI ASSISTANT - UNIT TEST AND CODE COVERAGE
@@ -17,7 +18,7 @@ dotnet test tests/SmartParking.Assistant.UnitTests --settings coverlet.runsettin
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.UnitTests that bai!
     echo Neu assistant-service dang chay va khoa DLL thi tat no truoc.
-    pause
+    if not defined NO_PAUSE pause
     exit /b %ERRORLEVEL%
 )
 
@@ -25,7 +26,7 @@ rem Integration tests host the real API in memory (WebApplicationFactory): no da
 dotnet test tests/SmartParking.Assistant.IntegrationTests --settings coverlet.runsettings --collect:"XPlat Code Coverage" --results-directory ./TestResults/AssistantApi
 if %ERRORLEVEL% NEQ 0 (
     echo [LOI] Co test case trong SmartParking.Assistant.IntegrationTests that bai!
-    pause
+    if not defined NO_PAUSE pause
     exit /b %ERRORLEVEL%
 )
 
@@ -45,6 +46,11 @@ if %ERRORLEVEL% NEQ 0 (
 
 rem Every layer is counted (LLM, TTS and SerpApi adapters are tested with fake HTTP); only source-generated code is left out.
 %REPORTGEN_EXE% -reports:"./TestResults/**/coverage.cobertura.xml" -targetdir:"./CoverageReport" -reporttypes:"Html;TextSummary" -assemblyfilters:"-Microsoft.*" -classfilters:"-*Generated*" -filefilters:"-*.g.cs;-*.generated.cs"
+if %ERRORLEVEL% NEQ 0 (
+    echo [LOI] Khong tao duoc bao cao coverage ^(ReportGenerator^). Cai bang: dotnet tool install --global dotnet-reportgenerator-globaltool
+    if not defined NO_PAUSE pause
+    exit /b 1
+)
 
 echo.
 echo =====================================================================
@@ -59,5 +65,6 @@ echo           %~dp0CoverageReport\index.html
 echo =====================================================================
 echo.
 echo [DEMO] Dang tu dong mo bao cao tren trinh duyet...
-start "" "%~dp0CoverageReport\index.html"
-pause
+if not defined NO_PAUSE start "" "%~dp0CoverageReport\index.html"
+if not defined NO_PAUSE pause
+exit /b 0

@@ -91,7 +91,8 @@ internal static class BackendLotMapper
             PriceNote = pricing is null ? "chưa có bảng giá" : PriceNote(pricing, dynamic),
             // No tariff: say so, or the lot view reads HourlyRate 0 as "free overnight" (live test 22/10/2026, lot B)
             OvernightNote = pricing is null ? "chưa có bảng giá" : OvernightNote(pricing),
-            Rules = isNguyenHue ? NguyenHueLot.HouseRules : lot.Description,
+            // Lot staff write the description and every driver asking about the lot reads it through the model
+            Rules = isNguyenHue ? NguyenHueLot.HouseRules : UntrustedText.Clean(lot.Description, 400) is { Length: > 0 } rules ? rules : null,
             VehicleTypes = (lot.SupportedVehicleTypes ?? []).Select(VehicleCategories.FromVehicleType).Distinct().DefaultIfEmpty(VehicleCategories.Car).ToList(),
             Area = Area(lot.Address),
             Phone = lot.ContactPhone ?? (isNguyenHue ? NguyenHueLot.Phone : null),

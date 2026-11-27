@@ -40,6 +40,15 @@ $env:VISION_API_KEY = "<khoá dùng chung với Backend>"     # bỏ trống = k
 .venv\Scripts\python -m eval.benchmark                     # thời gian / ảnh trên CPU
 ```
 
+Độ phủ test và SonarQube (Windows):
+
+- `test-coverage.bat [python]`: chạy pytest + coverage (app, dataset, eval; ngưỡng 90%), tạo `CoverageReport/index.html`, `coverage.xml`
+  và `test-results/junit-vision.xml`. Python mặc định: `.venv` của service, rồi `D:\smart-parking\venv`, rồi `python` trên PATH.
+- `sonar-scan.bat [token] [python]`: chạy `test-coverage.bat` rồi gửi lên SonarQube (project `SmartParkingAI-Vision`, cấu hình ở
+  `sonar-project.properties`). Dùng `sonar-scanner` nếu có trên PATH, không thì image Docker `sonarsource/sonar-scanner-cli`.
+  Chưa có server: `docker compose -f docker-compose.sonarqube.yml up -d` ở thư mục gốc repo → http://localhost:9000.
+- CI (`vision:test`) cũng đo coverage và hiện % trên MR.
+
 Docker: `docker compose up -d --build vision` ở thư mục gốc repo (image chỉ chứa `app/` + model ONNX, có
 HEALTHCHECK, chạy user thường). Đã chạy thử (Docker Desktop 29.8, WSL2): image **723 MB** (gồm model kiểu thân xe), container healthy,
 14 ảnh `eval/` gửi qua HTTP → đọc đúng 14 (OCR v3), sai-mà-chấp-nhận 0, p50 ~175 ms / request (kể cả mã hoá base64 + mạng).

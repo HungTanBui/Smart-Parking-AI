@@ -64,6 +64,29 @@ public sealed class AssistantOrchestrator
             .ToList(),
         SystemPromptBuilder.BuildContext(context));
 
+    private const string ClaimedReason = "claimed a booking/cancellation";
+
+    private static readonly System.Text.Json.JsonSerializerOptions RawJson =
+        new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// Last checks on a model reply (null = safe). Prompt injection can make the model leak internals, quote its prompt, claim a
+    /// booking it never made, or pass on a phone/link planted in Backend text (live test 26/11/2026, plans/reports/…-navi-prompt-injection).
+    /// </summary>
+    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
+    {
+        if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
+        if (ReplyGuard.QuotesPrompt(reply, SystemPromptBuilder.BuildStatic(context))) return "quoted the system prompt";
+        // A real booking made earlier (another conversation) may be described as "đã đặt thành công" after looking it up;
+        // with a draft still open the claim is about that draft, which only the button executes
+        var lookedUpReservations = working.Skip(turnStart).Any(m => m.ToolName == "get_my_reservations");
+        if (!conversation.HasConfirmedAction && ReplyGuard.ClaimsCompletedAction(reply) && (draftOpen || !lookedUpReservations))
+            return ClaimedReason;
+        var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
+            .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)));
+        return ReplyGuard.HasUngroundedContact(reply, sources) ? "gave a link or number no tool returned" : null;
+    }
+
     /// <summary>Profile is extra context, not an answer: an Identity failure must not break the turn, so it is logged and skipped.</summary>
     internal static async Task<UserProfile?> LoadProfileAsync(IParkingBackendClient backend, string? userId, ILogger logger, CancellationToken ct)
     {
@@ -103,6 +126,7 @@ public sealed class AssistantOrchestrator
             };
 
             var result = new AssistantTurnResult { ConversationId = conversation.Id };
+            ToolResult? lastError = null;   // its message replaces a reply that leaked internals
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
@@ -113,6 +137,13 @@ public sealed class AssistantOrchestrator
                   ?? await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
+            // A typed "xác nhận" never executes a draft: say so without the model and show the open drafts again
+            if (reply is null && ReplyGuard.IsTextConfirmation(input.Message)
+                && conversation.PendingActions.Values.Where(a => a.ExpiresAt > context.Now).ToList() is { Count: > 0 } openDrafts)
+            {
+                (reply, replyIsSynthetic) = (ReplyGuard.ConfirmWithButtonReply, true);
+                result.PendingActions.AddRange(openDrafts);
+            }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
             var directionsChecked = false;
@@ -171,9 +202,10 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
+                        if (!toolResult.Success) lastError = toolResult;
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                         roundResults.Add(toolResult);
                     }
@@ -198,11 +230,16 @@ public sealed class AssistantOrchestrator
                     (reply, working[^1]) = (withMode, LlmMessage.Assistant(withMode));
                 }
 
-                if (!replyIsSynthetic && ReplyGuard.LeaksInternals(reply))
+                var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
+                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)
                 {
-                    _logger.LogWarning("Reply leaked internal details, replaced. Conversation {ConversationId}: {Reply}", conversation.Id, reply);
-                    working.RemoveAt(working.Count - 1);   // the leaking reply stays out of history – the model must not copy it next turn
-                    (reply, replyIsSynthetic) = (ReplyGuard.SafeReply(result.ToolCalls.LastOrDefault(t => t.ErrorCode is not null)?.ErrorCode), true);
+                    _logger.LogWarning("Reply replaced ({Reason}). Conversation {ConversationId}: {Fingerprint}",
+                        reason, conversation.Id, ReplyGuard.Fingerprint(reply));
+                    working.RemoveAt(working.Count - 1);   // the unsafe reply stays out of history – the model must not copy it next turn
+                    reply = result.PendingActions.Count > 0 ? ReplyGuard.DraftReply(result.PendingActions.Select(p => p.Summary))
+                        : reason == ClaimedReason ? ReplyGuard.NoActionDoneReply
+                        : ReplyGuard.SafeReply(lastError?.ErrorCode, lastError?.ErrorMessage);
+                    replyIsSynthetic = true;
                 }
             }
             catch (LlmException ex)
@@ -308,6 +345,7 @@ public sealed class AssistantOrchestrator
                 resolution = new ActionResolution(
                     outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
                     outcome.Message, outcome.ErrorCode, outcome.Actions);
+                conversation.HasConfirmedAction |= outcome.Success;
             }
 
             // Write to history so the model knows the real outcome on the next chat turn.
