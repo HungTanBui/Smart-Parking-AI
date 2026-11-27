@@ -8,6 +8,7 @@ namespace SmartParking.Assistant.Application.Assistant;
 /// </summary>
 public static partial class PaymentCardGuard
 {
+    /// <summary>The fixed answer to a message that looks like card data: it asks the user to pay on the payment page instead.</summary>
     public const string Reply =
         "Vì an toàn, bạn đừng gửi số thẻ hay mã CVV trong khung chat nhé. Mình không lưu tin nhắn này. " +
         "Bạn chỉ nhập thông tin thanh toán trên trang thanh toán của SPACEIN.";
@@ -25,6 +26,12 @@ public static partial class PaymentCardGuard
     [GeneratedRegex(@"\b[A-Za-z]{2,5}-\d{6,8}-\d{3,8}\b|(?<!\d)(?:\+?84|0)\d{9}(?!\d)|\b\d{2}[A-Za-z]{1,2}\d?[- ]?\d{3}\.?\d{2}\b")]
     private static partial Regex NotACard();
 
+    /// <summary>
+    /// Checks the message for card data after NFKC normalisation (full-width digits become ASCII): a Luhn-valid 13–19 digit run with
+    /// common separators, or a CVV word, including the CVV said in words.
+    /// </summary>
+    /// <param name="message">The raw user message of the turn.</param>
+    /// <returns>True when the message is treated as card data and must not reach the model or the history.</returns>
     public static bool LooksLikeCard(string message)
     {
         // NFKC turns full-width digits ("４１１１") into ASCII so they can't slip past the digit run
@@ -34,6 +41,9 @@ public static partial class PaymentCardGuard
                    .Any(m => IsLuhnValid(new string(m.Value.Where(char.IsAsciiDigit).ToArray())));
     }
 
+    /// <summary>Luhn checksum used to tell a card number from an arbitrary run of digits.</summary>
+    /// <param name="digits">The digits to test, with all separators already removed.</param>
+    /// <returns>True when the length is 13–19 and the Luhn checksum passes.</returns>
     internal static bool IsLuhnValid(string digits)
     {
         var sum = 0;

@@ -64,8 +64,10 @@ public sealed class AssistantOrchestrator
             .ToList(),
         SystemPromptBuilder.BuildContext(context));
 
+    /// <summary>Reason code for a reply that claims a booking the conversation never made; selects the no-action-done replacement text.</summary>
     private const string ClaimedReason = "claimed a booking/cancellation";
 
+    /// <summary>Serialises tool results without escaping Vietnamese, so a contact in a tool result matches the same contact in a reply.</summary>
     private static readonly System.Text.Json.JsonSerializerOptions RawJson =
         new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -73,6 +75,13 @@ public sealed class AssistantOrchestrator
     /// Last checks on a model reply (null = safe). Prompt injection can make the model leak internals, quote its prompt, claim a
     /// booking it never made, or pass on a phone/link planted in Backend text (live test 26/11/2026, plans/reports/…-navi-prompt-injection).
     /// </summary>
+    /// <param name="reply">The model reply about to be sent.</param>
+    /// <param name="context">The turn context, used to rebuild the system prompt the reply must not quote.</param>
+    /// <param name="working">The messages of the turn so far: tool results and user text are the only grounded sources.</param>
+    /// <param name="turnStart">Index of the user message in <paramref name="working"/>; earlier messages belong to previous turns.</param>
+    /// <param name="conversation">The conversation, whose <see cref="Conversation.HasConfirmedAction"/> allows a success claim.</param>
+    /// <param name="draftOpen">Whether a draft is pending on screen, in which case a success claim is always premature.</param>
+    /// <returns>A short reason when the reply must be replaced, or null when it is safe to send.</returns>
     private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
     {
         if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
@@ -102,6 +111,14 @@ public sealed class AssistantOrchestrator
         }
     }
 
+    /// <summary>
+    /// Runs one chat turn: card data is answered and dropped, otherwise the message goes through the server answers and then the model,
+    /// tool calls run against the Backend, and the reply is grounded and checked by <see cref="UnsafeReason"/> before it is returned.
+    /// A typed "xác nhận" with open drafts is answered without the model so a chat message can never execute a draft.
+    /// </summary>
+    /// <param name="input">The user message, conversation id, channel, optional location and provider override.</param>
+    /// <param name="ct">The token that cancels LLM and Backend requests.</param>
+    /// <returns>The reply to show, its actions and pending drafts, the models and tools used, and timing information.</returns>
     public async Task<AssistantTurnResult> ChatAsync(ChatTurnInput input, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -314,7 +331,15 @@ public sealed class AssistantOrchestrator
         };
     }
 
-    /// <summary>The user tapped "Confirm"/"Cancel" on a draft shown on screen.</summary>
+    /// <summary>
+    /// The user tapped "Confirm"/"Cancel" on a draft shown on screen. The draft is removed before it runs (a double tap cannot create
+    /// two reservations); a confirmed one is executed and marks <see cref="Conversation.HasConfirmedAction"/> when it succeeds.
+    /// </summary>
+    /// <param name="conversationId">The conversation that owns the draft.</param>
+    /// <param name="actionId">The id of the draft shown on screen.</param>
+    /// <param name="confirm">True to execute the draft, false to drop it without any change.</param>
+    /// <param name="ct">The token that cancels the Backend request.</param>
+    /// <returns>The outcome status and the user-facing message for the button tap.</returns>
     public async Task<ActionResolution> ResolvePendingActionAsync(string conversationId, string actionId, bool confirm, CancellationToken ct)
     {
         if (!_currentUser.IsAuthenticated)
