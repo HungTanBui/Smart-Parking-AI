@@ -13,6 +13,12 @@ public sealed class ToolRegistry
     private readonly Dictionary<string, AssistantTool> _tools;
     private readonly ILogger<ToolRegistry> _logger;
 
+    /// <summary>
+    /// Registers the tools by name and builds <see cref="InternalNames"/> from tool and parameter names that contain an underscore and
+    /// squash to at least eight characters, so only names a reply could not plausibly use as ordinary words are guarded.
+    /// </summary>
+    /// <param name="tools">The tools the assistant may call.</param>
+    /// <param name="logger">The logger used when a tool throws.</param>
     public ToolRegistry(IEnumerable<AssistantTool> tools, ILogger<ToolRegistry> logger)
     {
         _tools = tools.ToDictionary(t => t.Name);
