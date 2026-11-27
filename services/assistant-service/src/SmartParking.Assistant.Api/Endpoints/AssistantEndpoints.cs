@@ -119,7 +119,8 @@ public static class AssistantEndpoints
     }
 
     private static string? RegisterSpeech(ISpeechStore store, ITextToSpeech tts, string reply, HttpContext http) =>
-        tts.IsConfigured && !string.IsNullOrWhiteSpace(reply) ? store.Register(reply, Caller(http)) : null;
+        // No caller address → no owner to bind the clip to, and an unowned clip could be played by anyone who learns its id
+        tts.IsConfigured && !string.IsNullOrWhiteSpace(reply) && Caller(http) is { } caller ? store.Register(reply, caller) : null;
 
     // The audio element sends no token, so the speechId is bound to the client IP (forwarded by the Gateway)
     private static string? Caller(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();

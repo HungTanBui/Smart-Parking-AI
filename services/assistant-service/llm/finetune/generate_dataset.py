@@ -60,10 +60,6 @@ def strip_accents(s):
     return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
-def fold(s):
-    return strip_accents(str(s)).lower()
-
-
 def noisy(text, rng):
     """Real typing variants: no diacritics, lowercase, no punctuation."""
     r = rng.random()
@@ -97,10 +93,6 @@ def spell_plate(plate):
     letters = " ".join(SPELL_LETTER.get(c, c.lower()) for c in letter)
     rest = " ".join(SPELL_DIGIT[d] for d in tail if d.isdigit())
     return f"{first} {letters} {rest}"
-
-
-def money(v):
-    return f"{int(v):,}".replace(",", ".") + "đ"
 
 
 def pick(rng, *options):
@@ -315,15 +307,15 @@ class Generator:
         tomorrow = (now + dt.timedelta(days=1)).date()
         for h, label in [(7, "7 giờ sáng"), (8, "8 giờ sáng"), (9, "9h sáng"), (14, "2 giờ chiều"), (17, "5 giờ chiều"),
                          (18, "6 giờ tối"), (19, "7h tối"), (20, "8 giờ tối")]:
-            options.append((f"{label} mai", dt.datetime.combine(tomorrow, dt.time(h)), "mai"))
-            options.append((f"ngày mai lúc {label}", dt.datetime.combine(tomorrow, dt.time(h)), "mai"))
+            options.append((f"{label} mai", dt.datetime.combine(tomorrow, dt.time(h))))
+            options.append((f"ngày mai lúc {label}", dt.datetime.combine(tomorrow, dt.time(h))))
             today_t = dt.datetime.combine(now.date(), dt.time(h))
             if today_t > now.replace(tzinfo=None) + dt.timedelta(hours=1):
-                options.append((f"{label} " + ("tối nay" if h >= 18 else "nay"), today_t, "nay"))
+                options.append((f"{label} " + ("tối nay" if h >= 18 else "nay"), today_t))
         after = (now + dt.timedelta(days=2)).date()
-        options.append(("9 giờ sáng ngày kia", dt.datetime.combine(after, dt.time(9)), "kia"))
-        options.append((f"lúc 10 giờ ngày {after.day}/{after.month}", dt.datetime.combine(after, dt.time(10)), "kia"))
-        phrase, when, _ = rng.choice(options)
+        options.append(("9 giờ sáng ngày kia", dt.datetime.combine(after, dt.time(9))))
+        options.append((f"lúc 10 giờ ngày {after.day}/{after.month}", dt.datetime.combine(after, dt.time(10))))
+        phrase, when = rng.choice(options)
         return phrase, when.strftime("%Y-%m-%dT%H:%M")
 
     def duration_phrase(self):
@@ -554,8 +546,6 @@ class Generator:
         lot_id, alias = self.any_alias()
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         plate = spell_plate(vehicle["plate_number"]) if c.voice else vehicle["plate_number"]
         c.ask(noisy(pick(rng, f"đặt bãi {alias} {t_text} trong {d_text} cho xe {plate}",
@@ -678,8 +668,6 @@ class Generator:
             vehicle = rng.choice(self.vehicles[user])
             t_text, t_iso = self.time_phrase()
             d_text, minutes = self.duration_phrase()
-            if minutes < 30:
-                raise Skip()
             c.ask(noisy(f"đặt {ref} {t_text} trong {d_text} cho xe {vehicle['plate_number']}", rng))
             r = c.call(("prepare_reservation", {"lot_id": target["lot_id"], "plate_number": vehicle["plate_number"],
                                                 "start_time": t_iso, "duration_minutes": minutes}))
@@ -718,8 +706,6 @@ class Generator:
         c.say(pick(rng, "Bạn cho mình biết thêm: ", "Để đặt chỗ, mình cần thêm: ") + ", ".join(missing) + "?")
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         parts = [t_text, d_text] + ([f"xe {vehicle['plate_number']}"] if multi else [])
         rng.shuffle(parts)
         c.ask(noisy(pick(rng, "", "ok, ", "à, ") + ", ".join(parts), rng))
@@ -742,8 +728,6 @@ class Generator:
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         c.ask(noisy(pick(rng, f"đặt bãi {alias} {t_text} trong {d_text} cho {nickname} của tôi",
                          f"book {alias} {t_text}, {d_text}, đi {nickname}"), rng))
@@ -762,8 +746,6 @@ class Generator:
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"] and l["availableSpots"] > 0)
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         c.ask(noisy(f"đặt bãi {alias} {t_text} trong {d_text} cho xe {vehicle['plate_number']}", rng))
         lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
@@ -796,8 +778,6 @@ class Generator:
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         c.ask(noisy(pick(rng, f"đặt bãi {alias} {t_text} trong {d_text}", f"giữ chỗ ở {alias} {t_text}, {d_text} nha",
                          f"{t_text} mình cần một chỗ ở bãi {alias} khoảng {d_text}"), rng))
@@ -825,8 +805,6 @@ class Generator:
         lot_id, alias = self.any_alias(lambda l: "car" in l["vehicleTypes"])
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         c.ask(noisy(pick(rng, f"cần chỗ ở {alias} {t_text}, gửi {d_text}", f"book {alias} {t_text}, {d_text} giúp mình",
                          f"{t_text} mình gửi xe ở {alias} tầm {d_text}, đặt trước giùm"), rng))
@@ -847,8 +825,6 @@ class Generator:
             raise Skip()
         t_text, t_iso = self.time_phrase()
         d_text, minutes = self.duration_phrase()
-        if minutes < 30:
-            raise Skip()
         c = self.new_conv(user, None)
         c.ask(noisy(f"đặt bãi {alias} {t_text} trong {d_text} cho xe {vehicle['plate_number']}", rng))
         lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]

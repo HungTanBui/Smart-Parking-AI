@@ -15,6 +15,9 @@ public sealed class Conversation(string id, string? userId)
 
     public Dictionary<string, PendingAction> PendingActions { get; } = new();
 
+    /// <summary>A draft of this conversation was really executed (Confirm button): only then may a reply say a booking succeeded.</summary>
+    public bool HasConfirmedAction { get; set; }
+
     /// <summary>Serialises requests of the same conversation (two tabs must not overwrite each other's history).</summary>
     public SemaphoreSlim Gate { get; } = new(1, 1);
 

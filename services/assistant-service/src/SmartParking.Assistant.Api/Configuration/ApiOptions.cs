@@ -30,6 +30,7 @@ public sealed class RateLimitOptions
 {
     public const string SectionName = "RateLimiting";
 
-    public int AuthenticatedPermitPerMinute { get; set; } = 100;
+    public int AuthenticatedPermitPerMinute { get; set; } = 20;
+    public int AuthenticatedPermitPerDay { get; set; } = 300;
     public int AnonymousPermitPerMinute { get; set; } = 10;
 }

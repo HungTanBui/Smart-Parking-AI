@@ -23,7 +23,6 @@ internal sealed class MockLot
 
     /// <summary>Vehicle types the lot accepts (<see cref="VehicleCategories"/>). Default: 4–7 seat cars only.</summary>
     public IReadOnlyList<string> VehicleTypes { get; init; } = [VehicleCategories.Car];
-    public bool AcceptsCars => VehicleTypes.Contains(VehicleCategories.Car);
     public string? Area { get; init; }
     public string? Phone { get; init; }
     public double? Rating { get; init; }
@@ -35,8 +34,6 @@ internal sealed class MockLot
     public string? Rules { get; init; }
     public bool UsesNguyenHueTariff { get; init; }
 
-    /// <summary>Live state from the real Backend (hybrid mode): per-floor counts, or "couldn't fetch" so the count isn't shown.</summary>
-    public IReadOnlyList<FloorAvailability>? LiveFloors { get; set; }
     public bool SpotsUnknown { get; set; }
 }
 
@@ -287,9 +284,11 @@ internal static class MockParkingSeed
     }
 
     /// <summary>[B2] Splits a lot's spots across floors – derived from lot data so reruns give the same result.</summary>
+    /// <param name="lot">The mock parking lot whose capacity and availability are distributed across floors.</param>
+    /// <returns>The floor availability list, or an empty list when spot counts are unknown.</returns>
     public static IReadOnlyList<FloorAvailability> Floors(MockLot lot)
     {
-        if (lot.LiveFloors is not null || lot.SpotsUnknown) return lot.LiveFloors ?? [];
+        if (lot.SpotsUnknown) return [];
         string[] names = lot.TotalCapacity >= 200 ? ["Tầng hầm B1", "Tầng hầm B2", "Tầng trệt"]
             : lot.TotalCapacity >= 60 ? ["Tầng hầm B1", "Tầng trệt"]
             : ["Tầng trệt"];

@@ -17,6 +17,14 @@ public static class ApiExceptionHandler
                 return;
             }
 
+            if (error is BackendRejectedException rejected)
+            {
+                // Outside a tool (e.g. a server-built answer): pass the Backend's reason on; the chat shows 4xx messages as they are
+                ctx.Response.StatusCode = rejected.ErrorCode == "RATE_LIMITED" ? StatusCodes.Status429TooManyRequests : StatusCodes.Status400BadRequest;
+                await ctx.Response.WriteAsJsonAsync(ApiResponse<object>.Fail(rejected.Message, rejected.ErrorCode));
+                return;
+            }
+
             // The Backend refused the user's token: 401 so the frontend refreshes it and resends (the turn was not saved)
             if (error is BackendSessionExpiredException)
             {

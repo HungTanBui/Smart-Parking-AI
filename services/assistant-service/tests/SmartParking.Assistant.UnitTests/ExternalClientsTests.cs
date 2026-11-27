@@ -176,12 +176,70 @@ public class OpenAiCompatibleLlmClientTests
     }
 
     [Fact]
+    public async Task Health_check_propagates_caller_cancellation_but_reports_timeout_as_offline()
+    {
+        var timeout = Client(new FakeHttp(FakeHttp.Throws(new OperationCanceledException())));
+        Assert.Equal("offline", (await timeout.CheckAsync(CancellationToken.None)).State);
+
+        using var cts = new CancellationTokenSource();
+        var cancelled = Client(new FakeHttp(_ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        }));
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.CheckAsync(cts.Token));
+        Assert.True(cts.IsCancellationRequested);
+        Assert.True(error.CancellationToken.IsCancellationRequested);
+    }
+
+    [Fact]
     public void Shared_format_helpers_match_the_finetune_data()
     {
         Assert.Equal("chào", OpenAiCompatibleLlmClient.FormatUserTurn(null, "chào"));
         Assert.Equal("{}", OpenAiCompatibleLlmClient.SerializeToolResult(null));
         var tool = OpenAiCompatibleLlmClient.ToOpenAiTool(new LlmToolDeclaration("t", "d", new JsonObject { ["type"] = "object" }));
         Assert.Equal("function", tool["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Covers_metadata_exact_model_health_non_object_extra_body_caller_cancellation_and_edge_parsing()
+    {
+        var http = new FakeHttp(
+            FakeHttp.Json("""{"data":[{"id":"qwen"}]}"""),
+            FakeHttp.Json("""{"data":[{"id":"qwen2"}]}"""),
+            FakeHttp.Json("""{"other":1}"""),
+            FakeHttp.Json("""{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","function":{"name":"t","arguments":"[1,2]"}}]}}]}"""),
+            FakeHttp.Json("""{"error":{"code":500}}""", HttpStatusCode.Forbidden));
+        var client = Client(http, new LocalLlmOptions
+        {
+            BaseUrl = "http://llm.test/v1/",
+            Model = "qwen",
+            ApiKey = "",
+            ExtraBodyJson = "[1,2]"
+        });
+        Assert.Equal("Local", client.Name);
+        Assert.True(client.IsConfigured);
+        Assert.False(Client(new FakeHttp(), new LocalLlmOptions { BaseUrl = "http://llm.test/v1/", Model = "" }).IsConfigured);
+
+        Assert.Equal("ready", (await client.CheckAsync(CancellationToken.None)).State);
+        Assert.Equal("model_missing", (await client.CheckAsync(CancellationToken.None)).State);
+        Assert.Equal("model_missing", (await client.CheckAsync(CancellationToken.None)).State);
+
+        var toolCall = new LlmToolCall("tc1", "t", new JsonObject());
+        var parsed = await client.GenerateAsync(new LlmRequest("s", [LlmMessage.ToolResultFor(toolCall, null)], [], "ctx"), CancellationToken.None);
+        Assert.Equal("local:qwen", parsed.Model);
+        Assert.Equal("", parsed.Text);
+        Assert.Empty(Assert.Single(parsed.ToolCalls).Arguments);
+        Assert.Null(http.Seen[3].Request.Headers.Authorization);
+
+        var forbidden = await Assert.ThrowsAsync<LlmException>(() => client.GenerateAsync(new LlmRequest("s", [], []), CancellationToken.None));
+        Assert.Equal(LlmErrorKind.NotConfigured, forbidden.Kind);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            Client(new FakeHttp(FakeHttp.Throws(new TaskCanceledException()))).GenerateAsync(new LlmRequest("s", [], []), cts.Token));
     }
 }
 
@@ -279,6 +337,10 @@ public class SerpApiDirectionsClientTests
         { FakeHttp.Json("""{"error":"Invalid API key"}""", HttpStatusCode.Unauthorized), "Invalid API key" },
         { FakeHttp.Json("""{"search_metadata":{}}""", HttpStatusCode.InternalServerError), "HTTP 500" },
         { FakeHttp.Json("""{"error":"quota"}"""), "quota" },
+        { FakeHttp.Json("<html>Bad gateway</html>", HttpStatusCode.BadGateway), "HTTP 502" },
+        { FakeHttp.Json("""{"error":{"message":"quota"}}"""), "HTTP 200" },
+        { FakeHttp.Json("""{"error":42}"""), "HTTP 200" },
+        { FakeHttp.Json("""{"error":["quota"]}"""), "HTTP 200" },
         { FakeHttp.Json("[]"), "Invalid SerpApi response" },
         { FakeHttp.Json("{hỏng"), "Could not read" },
         { FakeHttp.Json("""{"directions":[]}"""), "No suitable route" },
@@ -294,5 +356,35 @@ public class SerpApiDirectionsClientTests
             Client(new FakeHttp(reply)).GetDirectionsAsync(Origin, Lot, TravelMode.Driving, CancellationToken.None));
         Assert.Contains(message, ex.Message);
         Assert.DoesNotContain("test-key", ex.Message);   // the key lives in the URL – never in an error
+    }
+
+    [Fact]
+    public async Task Propagates_caller_cancellation_misses_cache_on_key_changes_and_parses_sparse_routes()
+    {
+        var sparseJson = """{"directions":[{"via":123,"duration":"bad","distance":"bad","trips":[{"details":[{"title":null,"distance":10,"duration":5}]}]}]}""";
+        var http = new FakeHttp(FakeHttp.Json(sparseJson), FakeHttp.Json(sparseJson), FakeHttp.Json(sparseJson));
+        var client = new SerpApiDirectionsClient(
+            new HttpClient(http) { BaseAddress = new Uri("https://serp.test/") },
+            new MemoryCache(new MemoryCacheOptions()),
+            Options.Create(new SerpApiOptions { ApiKey = "k", Language = "en", Country = "us" }),
+            NullLogger<SerpApiDirectionsClient>.Instance);
+        Assert.True(client.IsConfigured);
+
+        var r1 = await client.GetDirectionsAsync(Origin, Lot, TravelMode.Driving, CancellationToken.None);
+        Assert.Equal("", Assert.Single(r1.Routes).Via);
+        Assert.Empty(r1.Routes[0].Steps);
+        Assert.Empty(r1.OtherModes);
+        Assert.Contains("hl=en", http.Seen[0].Request.RequestUri!.Query);
+        Assert.Contains("gl=us", http.Seen[0].Request.RequestUri!.Query);
+
+        // Cache miss on travel mode and on >100m origin change
+        await client.GetDirectionsAsync(Origin, Lot, TravelMode.Walking, CancellationToken.None);
+        await client.GetDirectionsAsync(new GeoPoint(10.850, 106.8098), Lot, TravelMode.Driving, CancellationToken.None);
+        Assert.Equal(3, http.Seen.Count);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            Client(new FakeHttp(FakeHttp.Throws(new TaskCanceledException()))).GetDirectionsAsync(Origin, Lot, TravelMode.Driving, cts.Token));
     }
 }

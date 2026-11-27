@@ -23,17 +23,26 @@ internal static class DirectionsGuard
         message is not null && TextSearch.Fold(message) is var folded
         && AsksTravel.Any(folded.Contains) && !AsksNavigation.Any(folded.Contains);
 
+    /// <summary>Checks whether a travel question still needs route data without looking up any lots.</summary>
+    /// <param name="context">The current message and user location.</param>
+    /// <param name="turn">Messages of the current turn, including any route tool calls.</param>
+    /// <returns>True when the user has a location, asks about travel, and no route tool has run.</returns>
+    internal static bool NeedsDirections(ToolContext context, IReadOnlyList<LlmMessage> turn) =>
+        context.Location is not null && context.UserMessage is { } message
+        && TextSearch.Fold(message) is var folded && AsksTravel.Any(folded.Contains)
+        && !turn.Any(m => m.ToolCalls.Any(c => RouteTools.Contains(c.Name)));
+
+    /// <summary>Finds the lot needing directions when a travel question has no route data.</summary>
+    /// <param name="context">The current message and user location.</param>
     /// <param name="turn">Messages of the current turn (from the user message on).</param>
+    /// <param name="lots">The lots available to resolve the user's mention.</param>
     /// <returns>The get_directions call the server should run; null if not needed or the lot is unclear.</returns>
     public static LlmToolCall? MissingDirections(ToolContext context, IReadOnlyList<LlmMessage> turn, IReadOnlyList<ParkingLotInfo> lots)
     {
-        if (context.Location is null || context.UserMessage is not { } message) return null;
-        var folded = TextSearch.Fold(message);
-        if (!AsksTravel.Any(folded.Contains)) return null;
-        if (turn.Any(m => m.ToolCalls.Any(c => RouteTools.Contains(c.Name)))) return null;
+        if (!NeedsDirections(context, turn)) return null;
 
         // Lot: the user named exactly one lot; otherwise the only lot looked up in this turn.
-        var named = LotNameMatcher.FindMentioned(message, lots);
+        var named = LotNameMatcher.FindMentioned(context.UserMessage, lots);
         var seen = ToolGrounding.SeenLotIds(turn);
         int? lotId = named.Count == 1 ? named[0].Id : seen.Count == 1 ? seen.First() : null;
         return lotId is { } id
