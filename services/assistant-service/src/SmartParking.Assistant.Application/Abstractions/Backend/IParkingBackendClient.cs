@@ -21,6 +21,21 @@ public interface IParkingBackendClient
     /// <summary>Every slot of the lot with its live status; empty when the lot has no slot layout yet (or is unknown).</summary>
     Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct);
 
+    /// <summary>
+    /// Price of a monthly pass. Default: the lot's listed monthly plans (mock data); the HTTP client asks Booking's quote API.
+    /// </summary>
+    /// <param name="planType">"Fixed" or "Random".</param>
+    async Task<BackendResult<MonthlyPassQuote>> GetMonthlyPassQuoteAsync(int lotId, string planType, DateOnly start, int months, CancellationToken ct)
+    {
+        if (await GetParkingLotAsync(lotId, ct) is not { } lot)
+            return BackendResult<MonthlyPassQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
+        var wanted = planType.Equals("Fixed", StringComparison.OrdinalIgnoreCase) ? "reserved_24_7" : "random";
+        if (lot.MonthlyPlans.FirstOrDefault(p => p.Type == wanted) is not { } plan)
+            return BackendResult<MonthlyPassQuote>.Fail("NO_MONTHLY_PLAN", $"{lot.Name} chưa bán gói vé tháng này.");
+        var fee = (long)plan.PricePerMonth;
+        return BackendResult<MonthlyPassQuote>.Ok(new MonthlyPassQuote(lot.Id, lot.Name, planType, start, start.AddMonths(months), months, fee, fee * months));
+    }
+
     // ── Personal data (userId from the JWT required) ────────────
     /// <summary>Identity profile (name, phone) – null when the Backend has none for this user (e.g. demo users).</summary>
     Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct);

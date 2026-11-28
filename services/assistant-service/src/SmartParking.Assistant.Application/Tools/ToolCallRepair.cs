@@ -72,6 +72,15 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         if (call.Name == "start_navigation" && Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))
             (call, note) = (call with { Name = "get_directions" }, "start_navigation → get_directions (user asks how far, not to navigate)");
 
+        // 1d. "Gửi 6 tháng" but the model books by the hour or prices hours → the monthly pass quote (Khôi 27/11; tool unknown to v6).
+        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.Find(context.UserMessage) is { } months)
+        {
+            var args = new JsonObject { ["months"] = months };
+            if (call.Arguments["lot_id"] is { } lot) args["lot_id"] = lot.DeepClone();
+            (call, note) = (call with { Name = "get_monthly_pass_quote", Arguments = args },
+                Join(note, $"{call.Name} → get_monthly_pass_quote(months={months}) (the user asks by the month)"));
+        }
+
         // 2. "Bãi #28 (lot name)" (the web "Ask the assistant" button) put the whole phrase into area_keyword (model v5) → look up by lot_id.
         if (call.Name == "get_parking_lots" && call.Arguments["lot_id"] is null
             && Regex.Match(new ToolArguments(call.Arguments).GetString("area_keyword") ?? "", @"#\s*(\d+)") is { Success: true } idMatch

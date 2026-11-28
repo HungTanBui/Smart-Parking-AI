@@ -194,6 +194,25 @@ public sealed class HybridParkingBackendClient(
         }
     }
 
+    public async Task<BackendResult<MonthlyPassQuote>> GetMonthlyPassQuoteAsync(int lotId, string planType, DateOnly start, int months, CancellationToken ct)
+    {
+        var cache = await LotsAsync(ct);
+        if (cache.Lots.FirstOrDefault(l => l.Id == lotId) is not { } lot || _ids.GuidOf(lotId) is not { } guid)
+            return BackendResult<MonthlyPassQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
+        try
+        {
+            var q = (await GetAsync<ApiEnvelope<BackendSubscriptionQuote>>(
+                $"api/v1/subscriptions/quote?lotId={guid}&planType={planType}&startDate={start:yyyy-MM-dd}&months={months}", null, ct))?.Data
+                ?? throw new InvalidOperationException("subscriptions/quote returned no data");
+            return BackendResult<MonthlyPassQuote>.Ok(new MonthlyPassQuote(lot.Id, lot.Name, q.PlanType, DateOnly.FromDateTime(q.StartDate),
+                DateOnly.FromDateTime(q.EndDate), q.Months, q.MonthlyFee, q.TotalAmount, q.RemainingRandomQuota));
+        }
+        catch (BackendRejectedException ex) { return BackendResult<MonthlyPassQuote>.Fail(ex.ErrorCode, ex.Message); }
+    }
+
+    private sealed record BackendSubscriptionQuote(string PlanType, DateTime StartDate, DateTime EndDate, int Months, long MonthlyFee,
+        long TotalAmount, int? RemainingRandomQuota);
+
     /// <summary>Every active lot with its tariff, cached for a few seconds: one chat turn asks for lots several times.</summary>
     private async Task<LotCache> LotsAsync(CancellationToken ct)
     {

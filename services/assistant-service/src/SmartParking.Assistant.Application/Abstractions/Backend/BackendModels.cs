@@ -127,6 +127,11 @@ public sealed record ReservationDraft(ParkingLotInfo Lot, string PlateNumber, Da
     public VehicleInfo? Vehicle { get; init; }
 }
 
+/// <summary>A monthly pass price (Booking subscriptions/quote): <see cref="TotalAmount"/> = <see cref="MonthlyFee"/> × <see cref="Months"/>.</summary>
+/// <param name="PlanType">"Fixed" (own slot) or "Random" (any free slot, with a monthly quota).</param>
+public sealed record MonthlyPassQuote(int LotId, string LotName, string PlanType, DateOnly StartDate, DateOnly EndDate, int Months,
+    long MonthlyFee, long TotalAmount, int? RandomQuota = null);
+
 public sealed record FeeQuote(int LotId, string LotName, int DurationMinutes, decimal Amount, IReadOnlyList<string> Breakdown);
 
 public sealed record CancellationQuote(ReservationInfo Reservation, int RefundPercent, decimal RefundAmount, string Note);

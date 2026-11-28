@@ -17,7 +17,7 @@ public static class ToolGrounding
     public const string PlateNotVerified = "PLATE_NOT_VERIFIED";
 
     public static readonly IReadOnlySet<string> LotTools =
-        new HashSet<string> { "prepare_reservation", "estimate_parking_fee", "start_navigation", "get_directions" };
+        new HashSet<string> { "prepare_reservation", "estimate_parking_fee", "start_navigation", "get_directions", "get_monthly_pass_quote" };
 
     /// <param name="plateVerified">The server matched the plate with the user's registered vehicles (<see cref="ToolCallRepair"/>).</param>
     public static ToolResult? Check(LlmToolCall call, IReadOnlyList<LlmMessage> history, IReadOnlySet<int>? groundedLotIds = null,
