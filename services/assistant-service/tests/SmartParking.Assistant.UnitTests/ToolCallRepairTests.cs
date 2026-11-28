@@ -293,6 +293,12 @@ public class ToolCallRepairTests
         Assert.Equal(180, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
     }
 
+    [Theory]   // Khôi 28/11: "từ 6h chiều đến 22h tối" was drafted 17:00–21:00 (the model's start kept, the user's 4 hours added)
+    [InlineData("đặt chỗ Hoàng Quân 2 từ 6h chiều đến 22h tối mai")]
+    [InlineData("dat cho Hoang Quan 2 tu 6h chieu den 22h toi mai")]
+    public async Task A_clock_range_sets_both_start_and_end(string message)
+        => await TimeRepair([message], "2026-10-17T17:00", 180, "2026-10-17T18:00", 240);
+
     private async Task TimeRepair(string[] messages, string given, int givenMinutes, string expected, int? expectedMinutes)
     {
         var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
