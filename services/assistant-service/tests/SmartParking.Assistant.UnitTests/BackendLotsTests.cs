@@ -180,14 +180,14 @@ public class BackendLotsTests
         Assert.Equal(0m, grace.Amount);
         Assert.Single(grace.Breakdown);
 
-        // Base 30.000 * 1.25 = 37.500 → rounded up to 1.000đ = 38.000đ
+        // The Backend's total is kept even with a live multiplier: peak pricing is already in it (plan 27/11, GĐ 2)
         var surge = new BackendDynamicPricing(true, 1.25m, "PeakHour");
         var extended = LotTariff.FromEstimate(lot,
             new BackendFeeEstimate(105_000, new BackendFeeBreakdown(false, 30_000, 0, 0, 1, 75_000, 30_000, 0, 0), pricing),
             25 * 60, surge);
-        Assert.Equal(38_000m, extended.Amount);
+        Assert.Equal(105_000m, extended.Amount);
         Assert.Contains(extended.Breakdown, b => b.Contains("Gửi quá 24 giờ"));
-        Assert.Contains(extended.Breakdown, b => b.Contains("38.000đ"));
+        Assert.Contains("Lúc này bãi đang đông (giờ cao điểm).", extended.Breakdown);
 
         // BaseFeeVnd == 0 with active surge does not rewrite amount
         var zeroBase = LotTariff.FromEstimate(lot,
@@ -195,6 +195,40 @@ public class BackendLotsTests
             60, surge);
         Assert.Equal(50_000m, zeroBase.Amount);
         Assert.DoesNotContain(zeroBase.Breakdown, b => b.Contains("đang tăng giá"));
+    }
+
+    [Fact]
+    public void Peak_surcharge_lines_add_up_to_the_backend_total()   // LIVE-27: total 116.000đ, lines summed to 110.000đ
+    {
+        var lot = BackendLotMapper.ToLotInfo(MakeBackendLot(), 1, null, [], DateTimeOffset.Now);
+        var pricing = new BackendFeePricing(true, 15, 90, 30_000, 10_000, 720, 75_000, 0, "22:00", "06:00", 1m);
+        var breakdown = new BackendFeeBreakdown(false, 30_000, 8, 80_000, 0, 0, 110_000, 0, 0, 6_000, 120);
+        BackendPeakLine[] lines = [new("Giờ cao điểm 17:00–19:00 (T2 23/11)", 120, 1.2m, 6_000)];
+
+        var inside = LotTariff.FromEstimate(lot, new BackendFeeEstimate(116_000, breakdown, pricing, lines), 9 * 60, null);
+        var bare = LotTariff.FromEstimate(lot, new BackendFeeEstimate(116_000, breakdown, pricing), 9 * 60, null);
+        var outside = LotTariff.FromEstimate(lot,
+            new BackendFeeEstimate(110_000, breakdown with { PeakSurchargeVnd = 0, PeakMinutes = 0 }, pricing, []), 9 * 60, null);
+
+        Assert.Equal(116_000m, inside.Amount);
+        Assert.Contains("Phụ phí giờ cao điểm 17:00–19:00 (T2 23/11) (120 phút, hệ số 1,2): +6.000đ", inside.Breakdown);
+        Assert.Contains("Phụ phí giờ cao điểm (120 phút): +6.000đ", bare.Breakdown);   // no lines sent → one total line
+        Assert.Equal(110_000m, outside.Amount);
+        Assert.DoesNotContain(outside.Breakdown, b => b.Contains("Phụ phí"));
+    }
+
+    [Fact]
+    public void A_reservation_quote_is_shown_with_its_peak_surcharge()
+    {
+        var lot = BackendLotMapper.ToLotInfo(MakeBackendLot(), 1, null, [], DateTimeOffset.Now);
+        var p = new BackendPricing(0, 15, 90, 30_000, 10_000, 720, 75_000, 50_000, "22:00", "06:00", 1_500_000);
+
+        var fee = LotTariff.FromReservationQuote(lot,
+            new BackendReservationQuote(46_000, 40_000, 6_000, 0, 120, 0, [new("Giờ cao điểm 17:00–19:00 (T2 23/11)", 120, 1.2m, 6_000)]), p, 180);
+
+        Assert.Equal(46_000m, fee.Amount);
+        Assert.Equal(["Tiền gửi theo bảng giá: 40.000đ", "Phụ phí giờ cao điểm 17:00–19:00 (T2 23/11) (120 phút, hệ số 1,2): +6.000đ",
+            "Đây là số tiền đặt chỗ hệ thống sẽ thu (đã gồm phụ phí giờ cao điểm nếu có)."], fee.Breakdown);
     }
 
     [Theory]
@@ -277,7 +311,7 @@ public class BackendLotsTests
 
         var quote = await client.EstimateFeeAsync(NguyenHueLot.Id, now, 120, false, CancellationToken.None);
         Assert.True(quote.Success);
-        Assert.Contains(quote.Value!.Breakdown, b => b.Contains("tăng giá 1,5 lần (giờ cao điểm), số trên chưa nhân"));
+        Assert.Contains(quote.Value!.Breakdown, b => b.Contains("chưa tính phụ phí giờ cao điểm"));
     }
 
     [Fact]
