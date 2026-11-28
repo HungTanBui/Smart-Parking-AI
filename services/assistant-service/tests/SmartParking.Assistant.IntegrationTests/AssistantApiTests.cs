@@ -25,6 +25,7 @@ public class AssistantApiTests(AssistantApiTests.Factory factory) : IClassFixtur
                 ["Tts:Enabled"] = "false",
                 ["SerpApi:ApiKey"] = "",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["RateLimiting:AnonymousPermitPerMinute"] = "1000"
             }));
         }

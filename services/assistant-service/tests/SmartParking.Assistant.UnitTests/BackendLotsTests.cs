@@ -310,8 +310,7 @@ public class BackendLotsTests
         Assert.Equal("INVALID_DURATION", (await client.EstimateFeeAsync(NguyenHueLot.Id, now, 7 * 24 * 60 + 1, false, CancellationToken.None)).ErrorCode);
 
         var quote = await client.EstimateFeeAsync(NguyenHueLot.Id, now, 120, false, CancellationToken.None);
-        Assert.True(quote.Success);
-        Assert.Contains(quote.Value!.Breakdown, b => b.Contains("chưa tính phụ phí giờ cao điểm"));
+        Assert.Equal("PRICE_UNAVAILABLE", quote.ErrorCode);   // never Navi's own number (real data only, Khôi 28/11)
     }
 
     [Fact]
@@ -424,6 +423,7 @@ public class BackendLotsTests
                     ? """{"data":[]}"""
                     : """{"data":[{"licensePlate":"59X-123.45","vehicleType":"Motorbike","engineType":"gas/oil","isActive":true}]}"""),
                 "api/v1/reservations/availability" => Json("""[{"slotCode":"M1"}]"""),
+                "api/v1/reservations/quote" => Json("""{"success":true,"data":{"totalAmount":40000,"baseAmount":40000}}"""),
                 "api/v1/reservations/pending" => mode == "500"
                     ? Json("", HttpStatusCode.InternalServerError)
                     : mode == "empty_400"

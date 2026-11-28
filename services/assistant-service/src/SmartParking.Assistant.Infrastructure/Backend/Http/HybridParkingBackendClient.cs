@@ -184,11 +184,11 @@ public sealed class HybridParkingBackendClient(
                 ?? throw new InvalidOperationException("fee-estimate returned no data");
             return BackendResult<FeeQuote>.Ok(LotTariff.FromEstimate(lot, estimate, durationMinutes, surge));
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
-            logger.LogWarning(ex, "Fee estimate of {Lot} failed; quoting Navi's own estimate from the tariff", lot.Code);
-            var quote = LotTariff.Calculate(lot, tariff, start, durationMinutes);
-            return BackendResult<FeeQuote>.Ok(quote with { Breakdown = [.. quote.Breakdown, NoPeakNote] });
+            // Real data only (Khôi 28/11): no number of Navi's own when the Backend cannot quote
+            logger.LogWarning(ex, "Fee estimate of {Lot} failed", lot.Code);
+            return BackendResult<FeeQuote>.Fail(PriceUnavailable, PriceUnavailableMessage);
         }
     }
 
@@ -560,7 +560,8 @@ public sealed class HybridParkingBackendClient(
 
         if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))
             return BackendResult<ReservationDraft>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
-        var fee = await ReservationQuoteAsync(lot, lotGuid, tariff, request, end, bearer, ct);
+        if (await ReservationQuoteAsync(lot, lotGuid, tariff, request, end, bearer, ct) is not { } fee)
+            return BackendResult<ReservationDraft>.Fail(PriceUnavailable, PriceUnavailableMessage);
         return BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee) { Vehicle = vehicle });
     }
 
@@ -568,7 +569,7 @@ public sealed class HybridParkingBackendClient(
     /// Booking's own quote, peak-hour surcharge included, so the draft shows what the user will be charged. If that API fails,
     /// Navi's tariff calculation, which says the surcharge is not in it rather than showing a short total as exact.
     /// </summary>
-    private async Task<FeeQuote> ReservationQuoteAsync(ParkingLotInfo lot, Guid lotGuid, BackendPricing tariff, ReservationRequest request,
+    private async Task<FeeQuote?> ReservationQuoteAsync(ParkingLotInfo lot, Guid lotGuid, BackendPricing tariff, ReservationRequest request,
         DateTimeOffset end, string? bearer, CancellationToken ct)
     {
         try
@@ -580,13 +581,13 @@ public sealed class HybridParkingBackendClient(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
-            logger.LogWarning(ex, "Reservation quote of {Lot} failed; showing Navi's tariff estimate", lot.Code);
-            var fee = LotTariff.ReservationFee(lot, tariff, request.StartTime, request.DurationMinutes);
-            return fee with { Breakdown = [.. fee.Breakdown, NoPeakNote] };
+            logger.LogWarning(ex, "Reservation quote of {Lot} failed", lot.Code);
+            return null;
         }
     }
 
-    internal const string NoPeakNote = "Mình chưa lấy được giá từ hệ thống nên số này chưa tính phụ phí giờ cao điểm (nếu có); số chính xác hiện khi thanh toán.";
+    internal const string PriceUnavailable = "PRICE_UNAVAILABLE";
+    internal const string PriceUnavailableMessage = "Mình chưa lấy được giá từ hệ thống lúc này nên chưa báo số tiền được. Bạn thử lại sau ít phút nhé.";
 
     public async Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {

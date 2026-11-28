@@ -83,7 +83,6 @@ internal static class BackendLotMapper
     {
         var amenities = lot.Amenities ?? [];
         var hours = lot.Is24Hours || lot.OpenTime is null || lot.CloseTime is null ? "24/7" : $"{lot.OpenTime}–{lot.CloseTime}";
-        var isNguyenHue = lot.Code == NguyenHueLot.Code;
         return new ParkingLotInfo(
             id, lot.Code, lot.Name, lot.Address, lot.Latitude, lot.Longitude,
             lot.Slots?.Total ?? 0, lot.Slots?.Available ?? 0,
@@ -94,17 +93,17 @@ internal static class BackendLotMapper
             IsOpenNow: lot.IsActive && lot.Status == "Open" && IsWithinHours(lot, now),
             HasEvCharging: amenities.Contains("EvCharging") || chargingSlots is { Total: > 0 },
             HasCoveredRoof: lot.IsCovered,
-            HasElevator: isNguyenHue)
+            HasElevator: amenities.Contains("Elevator"))   // what the lot lists, never assumed for a known lot
         {
             SpotsUnknown = lot.Slots is not { Total: > 0 },   // a lot created without its slot layout yet has nothing to count
             PriceNote = pricing is null ? "chưa có bảng giá" : PriceNote(pricing, dynamic),
             // No tariff: say so, or the lot view reads HourlyRate 0 as "free overnight" (live test 22/10/2026, lot B)
             OvernightNote = pricing is null ? "chưa có bảng giá" : OvernightNote(pricing),
             // Lot staff write the description and every driver asking about the lot reads it through the model
-            Rules = isNguyenHue ? NguyenHueLot.HouseRules : UntrustedText.Clean(lot.Description, 400) is { Length: > 0 } rules ? rules : null,
+            Rules = UntrustedText.Clean(lot.Description, 400) is { Length: > 0 } rules ? rules : null,
             VehicleTypes = (lot.SupportedVehicleTypes ?? []).Select(VehicleCategories.FromVehicleType).Distinct().DefaultIfEmpty(VehicleCategories.Car).ToList(),
             Area = Area(lot.Address),
-            Phone = lot.ContactPhone ?? (isNguyenHue ? NguyenHueLot.Phone : null),
+            Phone = lot.ContactPhone,   // only what the lot published: no built-in contact (real data only, Khôi 28/11)
             Floors = floors,
             FreeChargingSlots = chargingSlots is { Total: > 0 } c ? c.Free : null
         };
