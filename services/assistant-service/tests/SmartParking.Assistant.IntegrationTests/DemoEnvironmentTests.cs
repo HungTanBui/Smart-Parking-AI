@@ -24,7 +24,8 @@ public class DemoEnvironmentTests
                 ["SerpApi:ApiKey"] = "",
                 ["LocalLlm:BaseUrl"] = "http://127.0.0.1:9/v1/",   // nothing listens here → status reports offline at once
                 ["MockData:Seed"] = "42",
-                ["Backend:AllowMockForTests"] = "true"
+                ["Backend:AllowMockForTests"] = "true",
+                ["Backend:Mode"] = "Mock"
             }));
         }
     }
