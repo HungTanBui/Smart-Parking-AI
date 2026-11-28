@@ -21,6 +21,16 @@ public interface IParkingBackendClient
     /// <summary>Every slot of the lot with its live status; empty when the lot has no slot layout yet (or is unknown).</summary>
     Task<IReadOnlyList<LotSlot>> GetLotSlotsAsync(int lotId, CancellationToken ct);
 
+    /// <summary>
+    /// The signed-in user's own data at a fixed Gateway path (plan 27/11 GĐ 8: history, passes, loyalty, notifications) as the
+    /// envelope's <c>data</c>. Paths are constants in the tools, never from the model. Default (mock): null = not available.
+    /// </summary>
+    Task<System.Text.Json.JsonElement?> GetMineAsync(string path, CancellationToken ct) => Task.FromResult<System.Text.Json.JsonElement?>(null);
+
+    /// <summary>A confirmed draft's write at a fixed Gateway path, with the user's token. Default (mock): not available.</summary>
+    Task<BackendResult<System.Text.Json.JsonElement>> PostMineAsync(string path, object? body, CancellationToken ct) =>
+        Task.FromResult(BackendResult<System.Text.Json.JsonElement>.Fail("NOT_AVAILABLE", "Chế độ demo chưa hỗ trợ thao tác này."));
+
     /// <summary>Registers a monthly pass (pending payment). Default: not offered (mock data has no subscriptions).</summary>
     Task<BackendResult<MonthlyPassInfo>> CreateMonthlyPassAsync(string userId, MonthlyPassRequest request, CancellationToken ct) =>
         Task.FromResult(BackendResult<MonthlyPassInfo>.Fail("NOT_AVAILABLE", "Chế độ demo chưa hỗ trợ đăng ký vé tháng."));
