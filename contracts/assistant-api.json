@@ -248,7 +248,7 @@
           "type": {
             "type": "string",
             "nullable": true,
-            "description": "navigate | start_navigation | route_map | contact_support | select_slot (frontend selects the slot on the lot's 2D/3D map) | open_payment (after a reservation is created and unpaid: the frontend opens its own payment page; never carries a url)"
+            "description": "navigate | start_navigation | route_map | contact_support | select_slot (frontend selects the slot on the lot's 2D/3D map) | open_payment (after a reservation is created and unpaid: the frontend opens its own payment page; never carries a url) | quick_reply (a chip answering \"Ý bạn là …?\": tapping it sends detail as the next user message)"
           },
           "label": {
             "type": "string",
@@ -266,7 +266,7 @@
           "detail": {
             "type": "string",
             "nullable": true,
-            "description": "contact_support: the support contact. open_payment: the booking code to pay (e.g. RES-20261104-000001; the mock backend sends its numeric reservation id)."
+            "description": "contact_support: the support contact. open_payment: the booking code to pay (e.g. RES-20261104-000001; the mock backend sends its numeric reservation id). quick_reply: the message to send when tapped."
           },
           "lotCode": {
             "type": "string",

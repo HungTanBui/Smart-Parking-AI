@@ -29,6 +29,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     public const string VehicleChoiceNeeded = "VEHICLE_CHOICE_NEEDED";
     public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
     public const string VehiclesUnavailable = "VEHICLES_UNAVAILABLE";
+    public const string PlateDidYouMean = "PLATE_DID_YOU_MEAN";
+
+    private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     /// <summary>Repairs tool arguments using the user's words and verified backend data.</summary>
     /// <param name="call">The model's proposed tool call.</param>
@@ -118,6 +121,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             var typed = PlateNumber.FindIn(context.UserMessage).LastOrDefault();
             if (typed is not null && Registered(typed) is null)
             {
+                // One character off a registered car ("51A-123.46" for 51A-123.45): ask, never swap it in silently (plan 27/11, GĐ 3).
+                if (vehicles.Where(v => TextSearch.EditDistance(PlateKey(v.PlateNumber), PlateKey(typed)) == 1).ToList() is [var near])
+                    return new(call, NoLots, ToolResult.Error(PlateDidYouMean,
+                        $"biển số {typed} chưa có trong danh sách xe của bạn. Ý bạn là **{near.PlateNumber}**?",
+                        $"Hỏi lại người dùng có phải xe {near.PlateNumber} không; chỉ gọi lại prepare_reservation khi họ xác nhận."),
+                        $"plate '{typed}' is one character off {near.PlateNumber} → ask back");
                 // Not registered: the tool says so and lists the cars they do have – never "which car?" as if they had said nothing.
                 if (!PlateNumber.AreEqual(typed, plate))
                     (call, note) = (WithPlate(call, typed), Join(note, $"plate_number '{plate}' → {typed} (typed by the user, not registered)"));

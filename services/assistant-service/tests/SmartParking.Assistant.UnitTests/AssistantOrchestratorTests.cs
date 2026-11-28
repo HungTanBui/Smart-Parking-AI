@@ -485,4 +485,25 @@ public class AssistantOrchestratorTests
         await Assert.ThrowsAsync<TaskCanceledException>(() =>
             AssistantOrchestrator.LoadProfileAsync(cancelled, "u1", NullLogger.Instance, cts.Token));
     }
+
+    [Fact]
+    public async Task A_misspelt_lot_is_asked_back_and_a_yes_sends_the_corrected_sentence()   // plan 27/11, GĐ 3
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+
+        var asked = await orch.ChatAsync(new ChatTurnInput("Bãi Tao Đần còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.StartsWith("Ý bạn là **Bãi đỗ Công viên Tao Đàn", asked.Reply);
+        Assert.Empty(llm.Requests);   // no model call for the question
+        Assert.Equal(["Bãi Tao Đàn còn chỗ không", "Không phải"], asked.Actions.Where(a => a.Type == "quick_reply").Select(a => a.Detail));
+
+        llm.Enqueue(QueueLlm.Text("Còn 12 chỗ."));
+        await orch.ChatAsync(new ChatTurnInput("đúng", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Equal("Bãi Tao Đàn còn chỗ không", llm.Requests.Single().Messages.Last(m => m.IsUserText).Text);
+
+        var again = await orch.ChatAsync(new ChatTurnInput("bai tao dan", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        var no = await orch.ChatAsync(new ChatTurnInput("không phải", again.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Equal(DidYouMean.AskAgainReply, no.Reply);
+    }
+
 }
