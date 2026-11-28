@@ -142,6 +142,27 @@ public sealed class AssistantOrchestrator
         await conversation.Gate.WaitAsync(ct);
         try
         {
+            // "Ý bạn là …?" (plan 27/11): answered without the model; a yes sends the corrected sentence on instead of the typed one
+            var offered = conversation.OfferedCorrections;
+            var single = conversation.PendingCorrection;
+            (conversation.PendingCorrection, conversation.OfferedCorrections) = (null, []);
+            if (offered.Count > 0)
+                switch (DidYouMean.Answer(input.Message))
+                {
+                    case true when single is not null: input = input with { Message = single }; break;
+                    case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
+                }
+            // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
+            if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
+            {
+                conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
+                if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
+                var asked = Synthetic(conversation, question.Reply, stopwatch);
+                asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
+                asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
+                return asked;
+            }
+
             var context = new ToolContext
             {
                 ConversationId = conversation.Id,
@@ -308,6 +329,20 @@ public sealed class AssistantOrchestrator
         finally
         {
             conversation.Gate.Release();
+        }
+    }
+
+    private static AssistantTurnResult Synthetic(Conversation conversation, string reply, Stopwatch stopwatch) =>
+        new() { ConversationId = conversation.Id, Reply = reply, ReplyIsSynthetic = true, ElapsedMs = stopwatch.ElapsedMilliseconds };
+
+    /// <summary>The "Ý bạn là …?" question for a misspelt name; a Backend failure skips it rather than failing the turn.</summary>
+    private async Task<DidYouMean.Question?> DidYouMeanAsync(string message, CancellationToken ct)
+    {
+        try { return DidYouMean.Find(message, await _backend.GetParkingLotsAsync(ct)); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            _logger.LogWarning(ex, "Could not load lots for the did-you-mean check");
+            return null;
         }
     }
 

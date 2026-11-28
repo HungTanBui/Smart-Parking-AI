@@ -609,6 +609,17 @@ public class ToolCallRepairTests
 
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);
 
+    [Fact]
+    public async Task A_plate_one_character_off_a_registered_car_is_asked_back()   // plan 27/11, GĐ 3
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 51K-123.46";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.46"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
+        Assert.Contains("Ý bạn là **51K-123.45**?", outcome.Reject!.ErrorMessage);
+    }
+
     private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null, string userId = "user001") => new()
     {
         ConversationId = "test",
