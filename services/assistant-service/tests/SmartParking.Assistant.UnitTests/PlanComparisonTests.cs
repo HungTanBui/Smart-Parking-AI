@@ -20,6 +20,7 @@ public class PlanComparisonTests
     [InlineData("(45000*22)-1000000", "-10.000")]
     [InlineData("45.000 × 22 + 30.000 × 8", "1.230.000")]
     [InlineData("1000000 / 4", "250.000")]
+    [InlineData("45,000*22", "990.000")]   // review 28/11: was 990
     public void Calculates_arithmetic(string expression, string expected) =>
         Assert.Equal(expected, CalculateTool.Evaluate(expression)!.Value.ToString("#,0.##", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")));
 
@@ -56,7 +57,7 @@ public class PlanComparisonTests
 
     [Theory]
     [InlineData("tôi gửi 2 tuần ở bãi #1 hết bao nhiêu", "weeks", 2)]
-    [InlineData("mỗi ngày đi làm gửi ở bãi #1 thì sao", "days", 30)]
+    [InlineData("mỗi ngày đi làm gửi ở bãi #1 thì sao", "days", 30)]   // "mỗi ngày" makes it regular
     public async Task A_regular_stay_is_compared_not_priced_once(string message, string unit, int count)
     {
         var outcome = await new ToolCallRepair(Backend).RepairAsync(
@@ -67,11 +68,25 @@ public class PlanComparisonTests
         Assert.Equal(count, new ToolArguments(outcome.Call.Arguments).GetInt(unit));
     }
 
-    [Fact]
-    public void One_stay_is_not_a_regular_stay() => Assert.Null(ToolCallRepair.RegularStay("gửi 3 tiếng chiều nay"));
+    [Theory]
+    [InlineData("gửi 3 tiếng chiều nay")]
+    [InlineData("đi làm về ghé gửi 2 tiếng giá bao nhiêu")]   // review 28/11
+    public void One_stay_is_not_a_regular_stay(string message) => Assert.Null(ToolCallRepair.RegularStay(message));
 
-    private static ToolContext Context(string message = "so sánh giúp") => new()
+    [Fact]
+    public async Task A_weekend_only_span_does_not_crash()   // review 28/11
     {
-        ConversationId = "c1", UserId = "user001", UserMessage = message, Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        var lot = (await Backend.GetParkingLotsAsync(CancellationToken.None)).First(l => l.MonthlyPlans.Any(p => p.Type == "random"));
+        var friday = new DateTimeOffset(2026, 11, 27, 10, 0, 0, TimeSpan.FromHours(7));
+        var args = new JsonObject { ["lot_id"] = lot.Id, ["days"] = 2, ["daily_start"] = "08:00", ["daily_end"] = "10:00" };
+
+        var result = await new CompareParkingPlansTool(Backend).InvokeAsync(new ToolArguments(args), Context("so sánh giúp", friday), CancellationToken.None);
+
+        Assert.True(result.Success, result.ErrorMessage);
+    }
+
+    private static ToolContext Context(string message = "so sánh giúp", DateTimeOffset? now = null) => new()
+    {
+        ConversationId = "c1", UserId = "user001", UserMessage = message, Now = now ?? DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
     };
 }

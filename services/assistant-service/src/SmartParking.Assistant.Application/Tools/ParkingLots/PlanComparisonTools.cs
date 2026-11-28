@@ -54,7 +54,8 @@ public sealed class CompareParkingPlansTool(IParkingBackendClient backend) : Ass
         long daily = 0;
         foreach (var (count, day, label) in new[]
                  {
-                     (weekdays, dates.First(d => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)), "ngày thường"),
+                     // FirstOrDefault: a span of only Saturday and Sunday has no weekday at all (review 28/11)
+                     (weekdays, dates.FirstOrDefault(d => d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)), "ngày thường"),
                      (weekends, dates.FirstOrDefault(d => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday), "ngày cuối tuần")
                  })
         {
@@ -121,7 +122,8 @@ public sealed partial class CalculateTool : AssistantTool
     {
         if (string.IsNullOrWhiteSpace(expression) || expression.Length > 200 || !AllowedRegex().IsMatch(expression)) return null;
         // Vietnamese "45.000" is forty-five thousand: dots between digit groups are thousand separators
-        var text = Regex.Replace(expression.Replace('×', '*').Replace('x', '*').Replace('÷', '/'), @"(?<=\d)\.(?=\d{3}\b)", "").Replace(',', '.');
+        // "45.000" and "45,000" are both forty-five thousand; any other comma is a decimal point (review 28/11: "45,000*22" gave 990)
+        var text = Regex.Replace(expression.Replace('×', '*').Replace('x', '*').Replace('÷', '/'), @"(?<=\d)[.,](?=\d{3}\b)", "").Replace(',', '.');
         var pos = 0;
         try
         {
