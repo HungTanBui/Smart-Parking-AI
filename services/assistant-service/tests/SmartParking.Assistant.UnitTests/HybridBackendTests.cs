@@ -978,9 +978,10 @@ public class HybridBackendTests
     }
 
     [Fact]
-    public async Task A_stay_starting_now_at_a_raised_lot_is_quoted_with_the_multiplier_and_never_on_the_overnight_fee()
+    public async Task A_stay_starting_now_at_a_raised_lot_keeps_the_backend_total()
     {
-        // Arrange: 2 hours crossing 22:00 = 40.000đ time fee + 50.000đ night; × 1,5 → 60.000đ + 50.000đ
+        // Arrange: 2 hours crossing 22:00 = 40.000đ time fee + 50.000đ night. Peak pricing is in the Backend's total since 20/11,
+        // so the live multiplier is not applied again (plan 27/11, GĐ 2: LIVE-27 counted it twice)
         var backend = FeeService(FeeEstimate(90_000, 40_000, 1, 10_000, nights: 1, overnightFee: 50_000), DynamicPricing(true, 1.5m, "HighOccupancy"));
 
         // Act
@@ -988,8 +989,8 @@ public class HybridBackendTests
         var lot = await LotClient(backend).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);
 
         // Assert
-        Assert.Equal(110_000, quote.Value!.Amount);
-        Assert.Contains("Bãi đang tăng giá 1,5 lần (bãi gần đầy): tiền gửi theo giờ 40.000đ × 1,5 = 60.000đ", quote.Value.Breakdown);
+        Assert.Equal(90_000, quote.Value!.Amount);
+        Assert.Contains("Lúc này bãi đang đông (bãi gần đầy).", quote.Value.Breakdown);
         Assert.Contains("Giá tạm tính, chốt khi thanh toán theo giờ vào/ra thực tế.", quote.Value.Breakdown);
         Assert.Contains("hiện bãi đang tăng giá 1,5 lần (bãi gần đầy)", lot!.PriceNote);
         Assert.Contains("giá tạm tính, chốt khi thanh toán", lot.PriceNote);
