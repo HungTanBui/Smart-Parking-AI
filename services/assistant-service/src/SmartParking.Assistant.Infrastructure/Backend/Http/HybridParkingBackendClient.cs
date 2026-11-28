@@ -210,6 +210,34 @@ public sealed class HybridParkingBackendClient(
         catch (BackendRejectedException ex) { return BackendResult<MonthlyPassQuote>.Fail(ex.ErrorCode, ex.Message); }
     }
 
+    public async Task<BackendResult<MonthlyPassInfo>> CreateMonthlyPassAsync(string userId, MonthlyPassRequest request, CancellationToken ct)
+    {
+        var lots = await GetParkingLotsAsync(ct);
+        if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } guid)
+            return BackendResult<MonthlyPassInfo>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
+        var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
+        if (vehicle is null)
+            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn.");
+        var body = new
+        {
+            ParkingLotId = guid,
+            request.PlanType,
+            SlotId = (Guid?)null,   // the Backend assigns a fixed slot itself
+            PlateNumber = vehicle.PlateNumber,
+            VehicleType = vehicle switch { { IsElectric: true } => "ev", { VehicleType: VehicleCategories.Motorbike } => "moto", _ => "car4" },
+            StartDate = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            request.Months
+        };
+        var result = await SendForResultAsync<BackendSubscription>("api/v1/subscriptions", HttpMethod.Post, body, ct);
+        if (!result.Success) return BackendResult<MonthlyPassInfo>.Fail(result.ErrorCode!, result.ErrorMessage!);
+        var s = result.Value!;
+        return BackendResult<MonthlyPassInfo>.Ok(new MonthlyPassInfo(s.SubscriptionCode, s.ParkingLotName ?? lot.Name, s.PlanType,
+            DateOnly.FromDateTime(s.StartDate), DateOnly.FromDateTime(s.EndDate), s.TotalAmount, new DateTimeOffset(DateTime.SpecifyKind(s.HoldExpiresAt, DateTimeKind.Utc))));
+    }
+
+    private sealed record BackendSubscription(string SubscriptionCode, string? ParkingLotName, string PlanType, DateTime StartDate, DateTime EndDate,
+        long TotalAmount, DateTime HoldExpiresAt);
+
     private sealed record BackendSubscriptionQuote(string PlanType, DateTime StartDate, DateTime EndDate, int Months, long MonthlyFee,
         long TotalAmount, int? RemainingRandomQuota);
 

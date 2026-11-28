@@ -68,6 +68,31 @@ public class MonthlyPassTests
         Assert.Equal(1, new ToolArguments(outcome.Call.Arguments).GetInt("lot_id"));
     }
 
+    [Fact]
+    public async Task A_monthly_pass_is_only_a_draft_until_confirmed()
+    {
+        var lot = (await Backend.GetParkingLotsAsync(CancellationToken.None)).First(l => l.MonthlyPlans.Any(p => p.Type == "random"));
+        var args = new JsonObject { ["lot_id"] = lot.Id, ["months"] = 6, ["plan_type"] = "Random", ["plate_number"] = "51K-123.45" };
+
+        var result = await new PrepareMonthlyPassTool(Backend).InvokeAsync(new ToolArguments(args), Context("đăng ký 6 tháng"), CancellationToken.None);
+
+        var pending = Assert.IsType<PendingAction>(result.PendingAction);
+        Assert.Equal(PendingActionKind.CreateMonthlyPass, pending.Kind);
+        Assert.Equal(new MonthlyPassRequest(lot.Id, "Random", "51K-123.45", pending.MonthlyPass!.StartDate, 6), pending.MonthlyPass);
+        Assert.Contains("6 × ", pending.Summary);
+    }
+
+    [Fact]
+    public async Task A_monthly_pass_for_an_unknown_plate_asks_which_car()
+    {
+        var lot = (await Backend.GetParkingLotsAsync(CancellationToken.None)).First(l => l.MonthlyPlans.Any(p => p.Type == "random"));
+        var args = new JsonObject { ["lot_id"] = lot.Id, ["months"] = 6, ["plan_type"] = "Random", ["plate_number"] = "99Z-999.99" };
+
+        var result = await new PrepareMonthlyPassTool(Backend).InvokeAsync(new ToolArguments(args), Context("đăng ký 6 tháng"), CancellationToken.None);
+
+        Assert.Equal("VEHICLE_CHOICE_NEEDED", result.ErrorCode);
+    }
+
     private static string JsonSerializerText(ToolResult result) => System.Text.Json.JsonSerializer.Serialize(result.Data, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     private static ToolContext Context(string message) => new()

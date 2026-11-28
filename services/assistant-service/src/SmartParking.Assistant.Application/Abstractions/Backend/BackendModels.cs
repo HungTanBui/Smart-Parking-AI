@@ -132,6 +132,13 @@ public sealed record ReservationDraft(ParkingLotInfo Lot, string PlateNumber, Da
 public sealed record MonthlyPassQuote(int LotId, string LotName, string PlanType, DateOnly StartDate, DateOnly EndDate, int Months,
     long MonthlyFee, long TotalAmount, int? RandomQuota = null);
 
+/// <summary>A monthly pass to register (drafted by Navi, created only after the user taps Confirm).</summary>
+public sealed record MonthlyPassRequest(int LotId, string PlanType, string PlateNumber, DateOnly StartDate, int Months);
+
+/// <summary>A registered monthly pass, still waiting for payment until <see cref="HoldExpiresAt"/>.</summary>
+public sealed record MonthlyPassInfo(string Code, string LotName, string PlanType, DateOnly StartDate, DateOnly EndDate, long TotalAmount,
+    DateTimeOffset? HoldExpiresAt);
+
 public sealed record FeeQuote(int LotId, string LotName, int DurationMinutes, decimal Amount, IReadOnlyList<string> Breakdown);
 
 public sealed record CancellationQuote(ReservationInfo Reservation, int RefundPercent, decimal RefundAmount, string Note);

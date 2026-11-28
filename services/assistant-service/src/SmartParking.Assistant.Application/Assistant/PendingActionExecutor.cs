@@ -14,6 +14,7 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
         {
             PendingActionKind.CreateReservation => await CreateReservationAsync(action, ct),
             PendingActionKind.CancelReservation => await CancelReservationAsync(action, ct),
+            PendingActionKind.CreateMonthlyPass => await CreateMonthlyPassAsync(action, ct),
             _ => new PendingActionOutcome(false, "Thao tác không được hỗ trợ.", "UNSUPPORTED_ACTION", [])
         };
 
@@ -42,6 +43,21 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
         if (lot is not null) actions.Add(AssistantAction.Navigate(lot));
         if (!r.IsPaid) actions.Add(AssistantAction.OpenPayment(r));
         return new PendingActionOutcome(true, message, null, actions);
+    }
+
+    private async Task<PendingActionOutcome> CreateMonthlyPassAsync(PendingAction action, CancellationToken ct)
+    {
+        var result = await backend.CreateMonthlyPassAsync(action.UserId, action.MonthlyPass!, ct);
+        if (!result.Success)
+            return new PendingActionOutcome(false, $"Chưa đăng ký được vé tháng: {result.ErrorMessage}", result.ErrorCode, []);
+
+        var p = result.Value!;
+        var message = $"Đã đăng ký vé tháng {p.Code} tại {p.LotName} ({(p.PlanType == "Fixed" ? "chỗ cố định" : "chỗ ngẫu nhiên")}), " +
+                      $"từ {p.StartDate:dd/MM/yyyy} đến {p.EndDate:dd/MM/yyyy}. " +
+                      (p.HoldExpiresAt is { } hold
+                          ? $"Vui lòng thanh toán {Money.Format(p.TotalAmount)} trước {VietnamTime.Format(hold)} ở mục Vé tháng, quá hạn đăng ký sẽ tự huỷ."
+                          : "");
+        return new PendingActionOutcome(true, message, null, []);
     }
 
     private async Task<PendingActionOutcome> CancelReservationAsync(PendingAction action, CancellationToken ct)

@@ -108,6 +108,7 @@ public sealed record PendingActionDto(string Id, string Type, string Summary, Da
         {
             PendingActionKind.CreateReservation => "create_reservation",
             PendingActionKind.CancelReservation => "cancel_reservation",
+            PendingActionKind.CreateMonthlyPass => "create_monthly_pass",
             _ => action.Kind.ToString()
         },
         action.Summary,
