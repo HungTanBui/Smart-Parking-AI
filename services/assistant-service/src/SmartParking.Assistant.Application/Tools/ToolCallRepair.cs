@@ -73,7 +73,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             (call, note) = (call with { Name = "get_directions" }, "start_navigation → get_directions (user asks how far, not to navigate)");
 
         // 1d. "Gửi 6 tháng" but the model books by the hour or prices hours → the monthly pass quote (Khôi 27/11; tool unknown to v6).
-        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.Find(context.UserMessage) is { } months)
+        // Only a stated length: "mình có vé tháng ở bãi A, đặt bãi B 2 tiếng" stays a booking (review 28/11)
+        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.FindLength(context.UserMessage) is { } months)
         {
             var args = new JsonObject { ["months"] = months };
             if (call.Arguments["lot_id"] is { } lot) args["lot_id"] = lot.DeepClone();
@@ -257,8 +258,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     internal static bool AsksWhereCarIs(string? message) =>
         message is not null && TextSearch.Fold(message) is var folded && WhereCarPhrases.Any(folded.Contains);
 
-    // "2 tuần", "10 ngày", "mỗi ngày", "hằng ngày", "đi làm": parking day after day, not one stay
-    private static readonly Regex RegularStayRegex = new(@"\b(?:(?<w>\d{1,2})\s+tuan|(?<d>\d{1,3})\s+ngay\s+(?:di lam|lien|lien tuc)|moi ngay|hang ngay|hang ngay|ngay nao cung|di lam)\b", RegexOptions.Compiled);
+    // "2 tuần", "10 ngày liền", "mỗi ngày", "hằng ngày": parking day after day, not one stay. A bare "đi làm" is not
+    // ("đi làm về ghé gửi 2 tiếng" is one stay, review 28/11).
+    private static readonly Regex RegularStayRegex = new(@"\b(?:(?<w>\d{1,2})\s+tuan|(?<d>\d{1,3})\s+ngay\s+(?:di lam|lien|lien tuc)|moi ngay|hang ngay|ngay nao cung)\b", RegexOptions.Compiled);
 
     internal static (string Unit, int Count)? RegularStay(string? message) =>
         RegularStayRegex.Match(TextSearch.Fold(message)) is not { Success: true } m ? null

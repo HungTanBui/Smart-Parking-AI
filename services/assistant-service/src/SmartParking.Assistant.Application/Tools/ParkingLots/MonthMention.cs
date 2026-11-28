@@ -14,8 +14,17 @@ internal static partial class MonthMention
     [GeneratedRegex(@"(?<!\bngay\s+\d{1,2}\s+)\b(?<n>\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s+thang\b(?!\s*\d)")]
     private static partial Regex MonthsRegex();
 
-    [GeneratedRegex(@"\b(?:(?<half>nua nam)|(?<y>\d|mot|hai)\s+nam\b|(?<pass>ve thang|goi thang|thue bao thang))")]
+    // "1 năm", "nửa năm"; not "5/2 năm nay" or "tháng 2 năm sau", which are dates (review 28/11)
+    [GeneratedRegex(@"\b(?:(?<half>nua nam)|(?<![/\d]\s?)(?<!thang\s)(?<y>\d|mot|hai)\s+nam\b(?!\s*(?:nay|sau|toi|truoc|\d))|(?<pass>ve thang|goi thang|thue bao thang))")]
     private static partial Regex YearOrPassRegex();
+
+    /// <summary>A length of months the user stated ("6 tháng", "nửa năm", "1 năm"); "vé tháng" alone is not one (review 28/11).</summary>
+    public static int? FindLength(string? userMessage)
+    {
+        var folded = TextSearch.Fold(userMessage);
+        if (MonthsRegex().IsMatch(folded)) return Find(userMessage);
+        return YearOrPassRegex().Match(folded) is { Success: true } m && !m.Groups["pass"].Success ? Find(userMessage) : null;
+    }
 
     /// <summary>Number of months, or null when the message names none.</summary>
     public static int? Find(string? userMessage)

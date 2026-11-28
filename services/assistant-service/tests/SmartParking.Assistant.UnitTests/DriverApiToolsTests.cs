@@ -83,7 +83,7 @@ public class DriverApiToolsTests
         Assert.All(paths, p => Assert.DoesNotContain(forbidden, f => p.Contains(f)));
     }
 
-    private const string Passes = """{"success":true,"data":[{"id":"11111111-2222-3333-4444-555555555555","subscriptionCode":"SUB-1","parkingLotName":"Bãi A","monthlyFee":1500000,"endDate":"2026-12-01T00:00:00Z","cancellationRefundPercent":50}]}""";
+    private const string Passes = """{"success":true,"data":[{"id":"11111111-2222-3333-4444-555555555555","subscriptionCode":"SUB-1","parkingLotName":"Bãi A","monthlyFee":1500000,"endDate":"2026-12-01T00:00:00Z","cancellationRefundPercent":50,"status":"Active"}]}""";
 
     [Fact]
     public async Task Renewing_a_pass_is_a_draft_for_the_users_own_pass()
@@ -108,6 +108,21 @@ public class DriverApiToolsTests
 
         Assert.Equal("PASS_CHOICE_NEEDED", result.ErrorCode);
         Assert.Contains("SUB-1", result.ErrorMessage);
+    }
+
+    [Fact]
+    public void Codes_in_a_notification_never_reach_the_model() =>   // review 28/11
+        Assert.Equal("Mã OTP của bạn là ••••", GetMyNotificationsTool.Body("Mã OTP của bạn là 482913"));
+
+    [Fact]
+    public async Task A_paged_pass_list_is_read_and_a_cancelled_pass_is_not_offered()   // review 28/11
+    {
+        const string paged = """{"success":true,"data":{"items":[{"id":"11111111-2222-3333-4444-555555555555","subscriptionCode":"SUB-1","status":"Cancelled"},{"id":"22222222-2222-3333-4444-555555555555","subscriptionCode":"SUB-2","parkingLotName":"Bãi B","monthlyFee":1000000,"status":"Active"}]}}""";
+        var backend = new HybridParkingBackendClient(new Factory(new Http(paged)), new Token("jwt-1"), NullLogger<HybridParkingBackendClient>.Instance);
+
+        var result = await new PrepareRenewMonthlyPassTool(backend).InvokeAsync(new ToolArguments(new JsonObject { ["months"] = 1 }), Context(), CancellationToken.None);
+
+        Assert.Equal("22222222-2222-3333-4444-555555555555", Assert.IsType<PendingAction>(result.PendingAction).TargetId);
     }
 
     private static ToolContext Context() => new()

@@ -28,6 +28,8 @@ public abstract class MyDataTool(IParkingBackendClient backend) : AssistantTool
     }
 
     /// <summary>Items of a list response: a bare array or a page object with items.</summary>
+    internal static IEnumerable<JsonElement> ItemsOf(JsonElement data, int take) => Items(data, take);
+
     protected static IEnumerable<JsonElement> Items(JsonElement data, int take) =>
         (data.ValueKind == JsonValueKind.Array ? data
             : data.ValueKind == JsonValueKind.Object && data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array ? items
@@ -52,7 +54,7 @@ internal static class JsonArrays
 public sealed class GetMyParkingHistoryTool(IParkingBackendClient backend) : MyDataTool(backend)
 {
     public override string Name => "get_my_parking_history";
-    public override string Description => "Lịch sử các lượt gửi xe đã xong của người dùng: bãi/ô, giờ vào–ra, thời gian, phí đã trả. Dùng khi hỏi \"tuần trước mình gửi ở đâu\", \"tháng này tốn bao nhiêu tiền gửi xe\".";
+    public override string Description => "Lịch sử các lượt gửi xe đã xong của người dùng: bãi/ô, giờ vào–ra, thời gian, phí đã trả. Chỉ có 10 lượt gần nhất (không lọc theo tháng). Dùng khi hỏi \"tuần trước mình gửi ở đâu\", \"mấy lần gửi gần đây tốn bao nhiêu\".";
     public override JsonObject? Parameters { get; } = ObjectOf();
     protected override string Path => "api/v1/sessions/history?page=1&pageSize=10";
 
@@ -69,7 +71,7 @@ public sealed class GetMyParkingHistoryTool(IParkingBackendClient backend) : MyD
             fee = Money.Format(Num(s, "totalFee")),
             status = Str(s, "status")
         }).ToList();
-        return new { sessions, total_fee_listed = Money.Format(Items(data, 10).Sum(s => Num(s, "totalFee"))) };
+        return new { sessions, total_fee_of_these_10 = Money.Format(Items(data, 10).Sum(s => Num(s, "totalFee"))) };
     }
 }
 
@@ -135,8 +137,14 @@ public sealed class GetMyVouchersTool(IParkingBackendClient backend) : MyDataToo
     };
 }
 
-public sealed class GetMyNotificationsTool(IParkingBackendClient backend) : MyDataTool(backend)
+public sealed partial class GetMyNotificationsTool(IParkingBackendClient backend) : MyDataTool(backend)
 {
+    [System.Text.RegularExpressions.GeneratedRegex(@"\d{4,}")]
+    private static partial System.Text.RegularExpressions.Regex CodeRegex();
+
+    internal static string? Body(string? body) =>
+        body is null ? null : CodeRegex().Replace(body.Length > 160 ? body[..160] + "…" : body, "••••");
+
     public override string Name => "get_my_notifications";
     public override string Description => "Các thông báo gần nhất của người dùng (tiêu đề, nội dung, đã đọc chưa). Dùng khi hỏi \"có thông báo gì mới\".";
     public override JsonObject? Parameters { get; } = ObjectOf();
@@ -147,7 +155,8 @@ public sealed class GetMyNotificationsTool(IParkingBackendClient backend) : MyDa
         notifications = Items(data, 5).Select(n => new
         {
             title = Str(n, "title"),
-            body = Str(n, "body"),
+            // Bodies may carry codes (OTP, booking PIN): the model sees the start only, never a digit run
+            body = Body(Str(n, "body")),
             read = Str(n, "isRead") == "True" || Str(n, "isRead") == "true",
             at = Day(n, "createdAt")
         }).ToList()
@@ -166,7 +175,8 @@ public abstract class MonthlyPassDraftTool(IParkingBackendClient backend) : Assi
     {
         if (await backend.GetMineAsync("api/v1/subscriptions/me", ct) is not { } data)
             return (default, ToolResult.Error(MyDataTool.NotAvailable, "mình chưa lấy được danh sách vé tháng của bạn lúc này."));
-        var passes = (data.ValueKind == JsonValueKind.Array ? data.EnumerateArray().ToList() : []);
+        // Same reading as get_my_monthly_passes (array or page); only a live pass can be renewed or cancelled (review 28/11)
+        var passes = MyDataTool.ItemsOf(data, 20).Where(p => Get(p, "status") is "Active" or "Pending" or "PendingPayment").ToList();
         var found = code is null && passes.Count == 1 ? passes[0]
             : passes.FirstOrDefault(p => p.TryGetProperty("subscriptionCode", out var c) && string.Equals(c.GetString(), code, StringComparison.OrdinalIgnoreCase));
         return found.ValueKind == JsonValueKind.Object

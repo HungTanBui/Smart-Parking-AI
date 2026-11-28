@@ -35,6 +35,8 @@ public class DidYouMeanTests
     [InlineData("bãi gần Chợ Bến Thành")]
     [InlineData("giá bãi đỗ ở quận 1")]
     [InlineData("bai do nao gan nhat")]          // everyday phrase without diacritics: not asked
+    [InlineData("Bãi đó còn chỗ không?")]        // "bãi đó" = that lot, not a misspelt "bãi đỗ" (review 28/11)
+    [InlineData("giá bãi đó bao nhiêu")]
     [InlineData("chào bạn, hôm nay trời đẹp")]
     [InlineData("đặt chỗ lúc 3 giờ chiều mai 2 tiếng")]
     public void Lets_exact_text_through(string message) => Assert.Null(DidYouMean.Find(message, Lots));
