@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
 
 namespace SmartParking.Assistant.Application.Tools;
 
@@ -39,8 +41,42 @@ public static class ToolGrounding
                 "Không tự đoán biển số và không nhắc lại biển số vừa đoán. Gọi get_my_vehicles để lấy biển số; " +
                 "nếu người dùng có nhiều xe mà chưa nói rõ xe nào thì hỏi lại họ.");
 
+        // Never a reservation with a made-up time (plan 27/11): the user must have said when they arrive and for how long / until
+        // when, in this or an earlier message; "3 giờ" without sáng/chiều is asked back, never guessed.
+        if (call.Name == "prepare_reservation")
+        {
+            var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
+            if (!userTexts.Any(StartStated))
+                return ToolResult.Error(StartTimeNotStated, "bạn muốn vào bãi lúc mấy giờ, ngày nào?",
+                    "Không tự chọn giờ vào. Hỏi người dùng giờ vào (và thời lượng nếu chưa nói), rồi mới gọi prepare_reservation.");
+            if (!userTexts.Any(DurationStated))
+                return ToolResult.Error(DurationNotStated, "bạn định gửi xe bao lâu, hoặc ra lúc mấy giờ?",
+                    "Không tự chọn thời lượng. Hỏi người dùng gửi bao lâu / ra lúc mấy giờ, rồi mới gọi prepare_reservation.");
+            // The start the conversation settled on, not only this message: "3 giờ" … "ok đặt đi" must still be asked back.
+            if (ClockMention.FromConversation(userTexts) is { Ambiguous: true } unclear)
+                return ToolResult.Error(AmbiguousClock, $"bạn vào lúc {unclear.Minutes / 60} giờ sáng hay {unclear.Minutes / 60} giờ chiều/tối?",
+                    "Không đoán sáng hay chiều. Hỏi lại người dùng, rồi mới gọi prepare_reservation.");
+        }
+
         return null;
     }
+
+    public const string StartTimeNotStated = "START_TIME_NOT_STATED";
+    public const string DurationNotStated = "DURATION_NOT_STATED";
+    public const string AmbiguousClock = "AMBIGUOUS_CLOCK";
+
+    // "ngay bây giờ", "hiện tại": a start, though not a clock time
+    private static readonly Regex NowRegex = new(@"\b(?:bay gio|ngay lap tuc|hien tai|luc nay)\b", RegexOptions.Compiled);
+
+    // "cả ngày", "qua đêm": a stated length the tool can price, though not in minutes
+    private static readonly Regex WholeStayRegex = new(@"\b(?:ca ngay|qua dem|nguyen ngay)\b", RegexOptions.Compiled);
+
+    private static bool StartStated(string? text) =>
+        ClockMention.Find(text) is not null || NowRegex.IsMatch(TextSearch.Fold(text));
+
+    // "ra lúc 11h", "đến 11h trưa" answers "ra lúc mấy giờ?" as well as "2 tiếng" does.
+    private static bool DurationStated(string? text) =>
+        DurationMention.Find(text) is not null || ClockMention.FindEnd(text) is not null || WholeStayRegex.IsMatch(TextSearch.Fold(text));
 
     public static int? LotId(JsonObject args) => new ToolArguments(args).GetInt("lot_id");
 

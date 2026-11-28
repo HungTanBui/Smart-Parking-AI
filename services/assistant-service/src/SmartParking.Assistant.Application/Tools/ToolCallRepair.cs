@@ -77,9 +77,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             return new(call with { Arguments = new JsonObject { ["lot_id"] = byId.Id } }, NoLots,
                 Note: $"area_keyword '{call.Arguments["area_keyword"]}' → lot_id {byId.Id}");
 
-        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value.
-        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
-            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } given && given != said)
+        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value. A reservation the model sent
+        //    without one gets it too: live run 28/11, "từ 8h đến 11h sáng mai" → no duration_minutes → "gửi trong bao lâu?".
+        if ((call.Arguments["duration_minutes"] is not null || call.Name == "prepare_reservation")
+            && DurationMention.Find(context.UserMessage) is { } said
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is var given && given != said)
         {
             var args = call.Arguments.DeepClone().AsObject();
             args["duration_minutes"] = said;
@@ -99,6 +101,38 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
                 args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
                 call = call with { Arguments = args };
                 note = Join(note, $"start_time {start:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (from the user's message)");
+            }
+        }
+
+        // 3e. Time of day differs from the one the user said ("3 giờ chiều" → 10:00) → the user's, on the date already chosen.
+        //     The conversation's start, not only this message: "ra lúc 5h" is an end, "chiều" answers "3 giờ sáng hay chiều?".
+        var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
+        if (userTexts.LastOrDefault() != context.UserMessage) userTexts.Add(context.UserMessage);
+        var clock = ClockMention.FromConversation(userTexts);
+        if (call.Arguments["start_time"] is not null && clock is { Ambiguous: false }
+            && new ToolArguments(call.Arguments).GetDateTime("start_time")?.ToVietnam() is { } modelStart
+            && modelStart.TimeOfDay != TimeSpan.FromMinutes(clock.Minutes))
+        {
+            var wanted = new DateTimeOffset(modelStart.Date.AddMinutes(clock.Minutes), modelStart.Offset);
+            if (DayMention.Find(context.UserMessage, context.Now) is null && wanted < context.Now) wanted = wanted.AddDays(1);
+            var args = call.Arguments.DeepClone().AsObject();
+            args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
+            call = call with { Arguments = args };
+            note = Join(note, $"start_time {modelStart:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (clock from the user's words)");
+        }
+
+        // 3f. "ra lúc 11h" / "đến 11h" with a known start → the duration is end − start, not the model's arithmetic.
+        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is null
+            && clock is { Ambiguous: false } && ClockMention.FindEnd(context.UserMessage) is { Ambiguous: false } end
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } givenMinutes)
+        {
+            var minutes = end.Minutes > clock.Minutes ? end.Minutes - clock.Minutes : end.Minutes - clock.Minutes + 24 * 60;
+            if (minutes != givenMinutes)
+            {
+                var args = call.Arguments.DeepClone().AsObject();
+                args["duration_minutes"] = minutes;
+                call = call with { Arguments = args };
+                note = Join(note, $"duration_minutes {givenMinutes} → {minutes} (end time from the user's message)");
             }
         }
 
