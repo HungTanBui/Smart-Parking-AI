@@ -77,9 +77,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             return new(call with { Arguments = new JsonObject { ["lot_id"] = byId.Id } }, NoLots,
                 Note: $"area_keyword '{call.Arguments["area_keyword"]}' → lot_id {byId.Id}");
 
-        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value.
-        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
-            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } given && given != said)
+        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value. A reservation the model sent
+        //    without one gets it too: live run 28/11, "từ 8h đến 11h sáng mai" → no duration_minutes → "gửi trong bao lâu?".
+        if ((call.Arguments["duration_minutes"] is not null || call.Name == "prepare_reservation")
+            && DurationMention.Find(context.UserMessage) is { } said
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is var given && given != said)
         {
             var args = call.Arguments.DeepClone().AsObject();
             args["duration_minutes"] = said;

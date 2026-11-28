@@ -67,6 +67,7 @@ public class BookingTimeTests
     [InlineData("đặt bãi B 3 giờ mai 2 tiếng", ToolGrounding.AmbiguousClock)]
     [InlineData("đặt bãi B 3 giờ chiều mai 2 tiếng", null)]
     [InlineData("đặt bãi B từ 8h đến 11h sáng mai", null)]
+    [InlineData("đặt bãi Tao Đàn từ 8h đến 11h sáng mai cho xe 51K-123.45", null)]   // live run 28/11
     [InlineData("đặt bãi B ngay bây giờ, 1 tiếng", null)]
     public void Reservation_needs_the_users_own_times(string message, string? error)
     {

@@ -283,6 +283,16 @@ public class ToolCallRepairTests
     public async Task An_end_time_or_a_bare_part_of_day_never_moves_the_start(string[] messages, int givenMinutes, int expectedMinutes)
         => await TimeRepair(messages, "2026-10-17T10:00", givenMinutes, messages[0].Contains("2 giờ") ? "2026-10-17T14:00" : "2026-10-17T15:00", expectedMinutes);
 
+    [Fact]
+    public async Task A_reservation_without_duration_gets_the_one_the_user_said()   // live run 28/11
+    {
+        const string message = "đặt bãi #1 từ 8h đến 11h sáng mai cho xe 51K-123.45";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.45","start_time":"2026-10-17T08:00"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(180, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+    }
+
     private async Task TimeRepair(string[] messages, string given, int givenMinutes, string expected, int? expectedMinutes)
     {
         var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
@@ -391,7 +401,7 @@ public class ToolCallRepairTests
     public async Task Accepts_an_owned_plate_the_conversation_never_showed()
     {
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng";
-        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90"}""");
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90","duration_minutes":120}""");
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
@@ -468,7 +478,7 @@ public class ToolCallRepairTests
     public async Task A_full_unregistered_plate_the_user_typed_is_left_for_the_tool_to_explain()
     {
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 88A-111.11";
-        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11"}""");
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11","duration_minutes":120}""");
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
 
