@@ -455,7 +455,8 @@ class Generator:
     MONTH_PHRASES = [("6 tháng", 6), ("6 thang", 6), ("nửa năm", 6), ("3 tháng", 3), ("1 năm", 12), ("2 tháng", 2), ("vé tháng", 1)]
 
     def _monthly_lot(self):
-        return self.any_alias(lambda l: l.get("priceMonthly") or l.get("monthlyPlans"))
+        # Seed lots 1–12 sell monthly passes (MockParkingSeed); /dev/mock-lots does not list the plans themselves
+        return self.any_alias(lambda l: l["id"] <= 12 and l["hourlyRate"] > 0)
 
     def monthly_quote(self):
         rng = self.rng
