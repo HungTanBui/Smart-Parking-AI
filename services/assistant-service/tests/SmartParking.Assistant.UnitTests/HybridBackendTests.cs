@@ -57,9 +57,36 @@ public class HybridBackendTests
             var uri = request.RequestUri!;
             var (status, body) = routes.TryGetValue(uri.PathAndQuery.TrimStart('/'), out var exact)
                 ? exact
-                : routes.GetValueOrDefault(uri.AbsolutePath.TrimStart('/'), (HttpStatusCode.NotFound, ""));
+                : routes.TryGetValue(uri.AbsolutePath.TrimStart('/'), out var byPath) ? byPath
+                : TariffQuote(uri, routes) ?? (HttpStatusCode.NotFound, "");
             return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         }
+    }
+
+    /// <summary>
+    /// The Session/Booking quote APIs of a fake Backend that has a tariff: priced with the same tariff rules, so tests that are about
+    /// tariff arithmetic keep it while Navi itself only shows the Backend's number (real data only, Khôi 28/11).
+    /// </summary>
+    private static (HttpStatusCode, string)? TariffQuote(Uri uri, Dictionary<string, (HttpStatusCode Status, string Body)> routes)
+    {
+        var path = uri.AbsolutePath.TrimStart('/');
+        if (path is not ("api/v1/sessions/fee-estimate" or "api/v1/reservations/quote")
+            || routes.Keys.FirstOrDefault(k => k.EndsWith("/pricing")) is not { } pricingKey) return null;
+        var q = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var start = DateTimeOffset.Parse(q["entryTime"] ?? q["startTime"]!);
+        var minutes = (int)(DateTimeOffset.Parse(q["exitTime"] ?? q["endTime"]!) - start).TotalMinutes;
+        var pricing = System.Text.Json.JsonSerializer.Deserialize<BackendPricing>(
+            System.Text.Json.JsonDocument.Parse(routes[pricingKey].Body).RootElement.GetProperty("data").GetRawText(),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        var lot = BackendLotMapper.ToLotInfo(new BackendLot(Guid.Empty, "x", "x", "x", null, 0, 0, "Open", true, true, null, null, null, false, null, null, null),
+            1, null, [], DateTimeOffset.Now);
+        if (path.EndsWith("quote"))
+        {
+            var r = (long)LotTariff.ReservationFee(lot, pricing, start, minutes).Amount;
+            return (HttpStatusCode.OK, "{\"success\":true,\"data\":{\"totalAmount\":" + r + ",\"baseAmount\":" + r + "}}");
+        }
+        var fee = (long)LotTariff.Calculate(lot, pricing, start, minutes).Amount;
+        return (HttpStatusCode.OK, FeeEstimate(fee, fee, 0, 0, grace: fee == 0));
     }
 
     private sealed class Factory(HttpMessageHandler handler) : IHttpClientFactory
@@ -280,8 +307,8 @@ public class HybridBackendTests
         Assert.Equal((74, 401), (nguyenHue.AvailableSpots, nguyenHue.TotalCapacity));
         Assert.Equal(new FloorAvailability("Tầng G (Tầng trệt)", 12, 101), nguyenHue.Floors[0]);
         Assert.Contains("30.000đ cho 90 phút đầu", nguyenHue.PriceNote);
-        Assert.Equal(NguyenHueLot.HouseRules, nguyenHue.Rules);
-        Assert.Equal(NguyenHueLot.Phone, nguyenHue.Phone);
+        Assert.Equal("Bãi đỗ ô tô nhiều tầng", nguyenHue.Rules);   // the lot's own description, no built-in rules (real data only)
+        Assert.Null(nguyenHue.Phone);                                // the lot published no phone: none is made up
         Assert.Equal("TP. Hồ Chí Minh – Quận 1", nguyenHue.Area);
         Assert.True(nguyenHue.IsOpenNow);
 
@@ -691,7 +718,7 @@ public class HybridBackendTests
     [Theory]
     [InlineData("Bảng giá bãi Nguyễn Huệ thế nào?", null, "Bảng giá Bãi xe Nguyễn Huệ: gửi không quá 15 phút miễn phí; 30.000đ cho 90 phút đầu, sau đó 10.000đ mỗi giờ (chưa đủ giờ tính tròn 1 giờ)")]
     [InlineData("giá bãi Nguyễn Huệ", null, "Bảng giá Bãi xe Nguyễn Huệ:")]
-    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **50.000đ**: 30.000đ cho 90 phút đầu + 2 giờ tiếp theo")]
+    [InlineData("Gửi 3 tiếng ở bãi Nguyễn Huệ bao nhiêu tiền?", null, "Gửi xe 3 tiếng ở Bãi xe Nguyễn Huệ khoảng **50.000đ**")]
     [InlineData("gui 13 tieng o bai Nguyen Hue", null, "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
     [InlineData("gửi 13 tiếng ở bãi Nguyễn Huệ đắt không", null, "Gửi xe 13 tiếng ở Bãi xe Nguyễn Huệ khoảng **150.000đ**")]
     [InlineData("gửi 1 tiếng rưỡi thì hết bao nhiêu?", "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe Nguyễn Huệ.",
@@ -807,7 +834,7 @@ public class HybridBackendTests
     {
         // Arrange
         var settings = new Dictionary<string, string?> { ["MockData:Seed"] = "42" };
-        if (mode is not null) settings["Backend:Mode"] = mode;
+        if (mode is not null) (settings["Backend:Mode"], settings["Backend:AllowMockForTests"]) = (mode, "true");
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IUserAccessToken>(new FakeToken(null))
@@ -1012,7 +1039,7 @@ public class HybridBackendTests
     }
 
     [Fact]
-    public async Task A_fee_api_failure_falls_back_to_navis_own_estimate_and_says_so()
+    public async Task A_fee_api_failure_says_the_price_is_unavailable_instead_of_guessing()   // real data only, Khôi 28/11
     {
         // Arrange: no dynamic pricing either – nothing is said about a multiplier that was not read
         var backend = FeeService(feeEstimate: null, dynamicPricing: null);
@@ -1023,8 +1050,8 @@ public class HybridBackendTests
         var lot = await LotClient(backend).GetParkingLotAsync(NguyenHueLot.Id, CancellationToken.None);
 
         // Assert
-        Assert.Equal(40_000, quote.Value!.Amount);
-        Assert.Contains(quote.Value.Breakdown, b => b.StartsWith("Hệ thống tính phí chưa phản hồi nên đây là ước tính của Navi"));
+        Assert.False(quote.Success);
+        Assert.Equal("PRICE_UNAVAILABLE", quote.ErrorCode);
         Assert.DoesNotContain("đang tăng", lot!.PriceNote);
         Assert.Contains("tăng tối đa 1,5 lần", lot.PriceNote);
     }

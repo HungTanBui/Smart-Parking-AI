@@ -113,7 +113,7 @@ public class BackendDirectionsTests
     {
         // Arrange
         var settings = new Dictionary<string, string?> { ["MockData:EstimateDirections"] = estimate.ToString() };
-        if (mode is not null) settings["Backend:Mode"] = mode;
+        if (mode is not null) (settings["Backend:Mode"], settings["Backend:AllowMockForTests"]) = (mode, "true");
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IUserAccessToken>(new FakeToken())

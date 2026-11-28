@@ -57,7 +57,10 @@ public sealed class BackendOptions
     public string BaseUrl { get; set; } = "http://localhost:5169/";
     public int TimeoutSeconds { get; set; } = 5;
 
-    public bool IsMock => Mode.Equals("Mock", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Real data only (Khôi 28/11): "Mock" is honoured only when a test sets this; the running service always reads the Backend.</summary>
+    public bool AllowMockForTests { get; set; }
+
+    public bool IsMock => AllowMockForTests && Mode.Equals("Mock", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>Mock data of MockParkingBackendClient.</summary>
