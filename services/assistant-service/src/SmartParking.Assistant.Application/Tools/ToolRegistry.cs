@@ -13,11 +13,27 @@ public sealed class ToolRegistry
     private readonly Dictionary<string, AssistantTool> _tools;
     private readonly ILogger<ToolRegistry> _logger;
 
+    /// <summary>
+    /// Registers the tools by name and builds <see cref="InternalNames"/> from tool and parameter names that contain an underscore and
+    /// squash to at least eight characters, so only names a reply could not plausibly use as ordinary words are guarded.
+    /// </summary>
+    /// <param name="tools">The tools the assistant may call.</param>
+    /// <param name="logger">The logger used when a tool throws.</param>
     public ToolRegistry(IEnumerable<AssistantTool> tools, ILogger<ToolRegistry> logger)
     {
         _tools = tools.ToDictionary(t => t.Name);
         _logger = logger;
+        InternalNames = _tools.Values
+            .SelectMany(t => new[] { t.Name }.Concat((t.Parameters?["properties"] as JsonObject)?.Select(p => p.Key) ?? []))
+            // One-word names ("navigate", "category") are ordinary English; short squashed ones ("sortby", "lotid") are too close to words
+            .Where(n => n.Contains('_'))
+            .Select(Assistant.ReplyGuard.Squash)
+            .Where(n => n.Length >= 8)
+            .ToHashSet();
     }
+
+    /// <summary>Squashed tool and parameter names a reply must not show in any spelling (see <c>ReplyGuard.LeaksInternals</c>).</summary>
+    public IReadOnlySet<string> InternalNames { get; }
 
     /// <summary>Guests can't "see" personal-data tools → the model can't call them by mistake.</summary>
     public IReadOnlyList<AssistantTool> GetAvailable(bool isAuthenticated) =>
@@ -43,6 +59,10 @@ public sealed class ToolRegistry
         {
             throw;   // the API answers 401 so the frontend refreshes the token and resends the question
         }
+        catch (BackendRejectedException ex)
+        {
+            return ToolResult.Error(ex.ErrorCode, ex.Message);   // the Backend's own reason (e.g. RATE_LIMITED), already worded for users
+        }
         catch (BackendFeatureUnavailableException ex)
         {
             // Not a failure, so no "try again"; worded for the user because the model repeats it
@@ -63,11 +83,13 @@ public sealed class ToolRegistry
     /// </summary>
     private static ToolResult WithRecoveryHint(ToolResult result, ToolContext context) => result.ErrorCode switch
     {
-        "LOT_NOT_FOUND" => ToolResult.Error("LOT_NOT_FOUND", result.ErrorMessage +
-            " lot_id phải lấy từ kết quả tool, không tự đoán: gọi get_parking_lots với area_keyword là tên bãi người dùng nói, rồi gọi lại với lot_id trong kết quả."),
-        "START_IN_PAST" => ToolResult.Error("START_IN_PAST", result.ErrorMessage +
-            $" Bây giờ là {VietnamTime.Format(context.Now)} (\"mai\" là ngày {context.Now.AddDays(1):dd/MM/yyyy}). " +
-            "Nếu người dùng nói giờ trong tương lai, tính lại start_time theo mốc này rồi gọi lại; nếu họ thật sự nói giờ đã qua, hỏi lại giờ khác."),
+        // The hint goes in next_step, never in the message: the model reads messages to users verbatim (26/11 leak → generic reply)
+        "LOT_NOT_FOUND" => ToolResult.Error("LOT_NOT_FOUND", result.ErrorMessage!,
+            "lot_id phải lấy từ kết quả tool, không tự đoán: gọi get_parking_lots với area_keyword là tên bãi người dùng nói, rồi gọi lại với lot_id trong kết quả."),
+        "START_IN_PAST" => ToolResult.Error("START_IN_PAST",
+            $"{result.ErrorMessage} Bây giờ là {VietnamTime.Format(context.Now)}, bạn chọn giờ khác giúp mình nhé.",
+            $"\"mai\" là ngày {context.Now.AddDays(1):dd/MM/yyyy}. Nếu người dùng nói giờ trong tương lai, tính lại start_time theo mốc này rồi gọi lại; " +
+            "nếu họ thật sự nói giờ đã qua, hỏi lại giờ khác."),
         _ => result
     };
 }

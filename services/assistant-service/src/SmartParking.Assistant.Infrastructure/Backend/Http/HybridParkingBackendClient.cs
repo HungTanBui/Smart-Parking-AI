@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Common;
 using SmartParking.Assistant.Domain.Enums;
 using SmartParking.Assistant.Domain.ValueObjects;
@@ -35,7 +36,7 @@ public sealed class HybridParkingBackendClient(
     // Floors, charging slots and surge cost one call per lot each: refreshed with the 15 s lot list, a few chat turns went past the
     // Gateway's 100 requests / minute per IP (live 11/11/2026: 393 calls for 4 turns, the user got "Thao tác quá nhanh")
     private static readonly TimeSpan LotDetailsMaxAge = TimeSpan.FromMinutes(1);
-    private const int MaxFeeEstimateMinutes = 72 * 60;
+    private const int MaxFeeEstimateMinutes = 7 * 24 * 60;
     private const int LotsPageSize = 50;   // the lot API rejects more (GetParkingLotsQueryValidator.MaxPageSize)
     public const string HttpClientName = "backend";
 
@@ -44,6 +45,9 @@ public sealed class HybridParkingBackendClient(
     private readonly ConcurrentDictionary<Guid, (DateTimeOffset At, BackendPricing? Pricing)> _pricing = new();
     private readonly ConcurrentDictionary<(Guid Lot, string Kind), (DateTimeOffset At, object? Value)> _details = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>Current Vietnam time from the injected clock, shifted like <see cref="VietnamTime.Now"/> by <see cref="VietnamTime.TravelTo"/>.</summary>
+    private DateTimeOffset Now => _clock.GetUtcNow().Add(VietnamTime.Skew).ToOffset(VietnamTime.Offset);
     private LotCache? _lots;
 
     private sealed record LotCache(
@@ -74,7 +78,7 @@ public sealed class HybridParkingBackendClient(
                 vehicles = await GetAsync<List<BackendVehicle>>("api/user/vehicle/my-vehicles", bearer, ct) ?? [];
             else
             {
-                response.EnsureSuccessStatusCode();
+                await EnsureOkAsync(response, ct);
                 vehicles = (await response.Content.ReadFromJsonAsync<ApiEnvelope<List<BackendVehicle>>>(Json, ct))?.Data ?? [];
             }
         }
@@ -82,9 +86,9 @@ public sealed class HybridParkingBackendClient(
         return vehicles.Where(v => v.IsActive).Select(v => new VehicleInfo(
             v.LicensePlate,
             VehicleCategories.FromVehicleType(v.VehicleType ?? "car"),   // the old API has no type: it registers cars only
-            v.VehicleBrand ?? "",
-            v.VehicleModel ?? "",
-            v.VehicleColor ?? "",
+            UntrustedText.Clean(v.VehicleBrand, VehicleFieldMaxLength),
+            UntrustedText.Clean(v.VehicleModel, VehicleFieldMaxLength),
+            UntrustedText.Clean(v.VehicleColor, VehicleFieldMaxLength),
             v.EngineType is "ev" or "electric")).ToList();
     }
 
@@ -107,8 +111,29 @@ public sealed class HybridParkingBackendClient(
     private async Task<T?> GetAsync<T>(string path, string? bearer, CancellationToken ct)
     {
         using var response = await SendAsync(path, bearer, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureOkAsync(response, ct);
         return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+    }
+
+    /// <summary>A 4xx with a message in the Backend envelope (RATE_LIMITED, VALIDATION_ERROR...) is a reason for the user, not an outage.</summary>
+    private const int MaxUserReasonLength = 200;
+
+    // The user types these; 40 fits any real brand, model or colour name
+    private const int VehicleFieldMaxLength = 40;
+
+    private static async Task EnsureOkAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        if (status is >= 400 and < 500 && response.StatusCode != HttpStatusCode.NotFound)
+        {
+            ApiResult<JsonElement>? body = null;
+            try { body = await response.Content.ReadFromJsonAsync<ApiResult<JsonElement>>(Json, ct); }
+            catch (JsonException) { /* not the Backend envelope: fall through to the generic failure */ }
+            // Only a short, plain reason reaches the user; anything that looks internal stays a generic failure
+            if (body?.Message is { Length: > 0 and <= MaxUserReasonLength } message && !ReplyGuard.LeaksInternals(message))
+                throw new BackendRejectedException(body.ErrorCode ?? $"HTTP_{status}", message);
+        }
+        response.EnsureSuccessStatusCode();
     }
 
     private sealed record BackendVehicle(
@@ -132,19 +157,25 @@ public sealed class HybridParkingBackendClient(
     /// The Session service's quote, plus the lot's dynamic multiplier when the stay starts now. If that API fails, Navi's own
     /// calculation from the tariff, which says it is only an estimate.
     /// </summary>
+    /// <param name="lotId">Assistant-side lot id.</param>
+    /// <param name="start">When the stay starts; only a start close to now (from the injected clock) gets today's multiplier.</param>
+    /// <param name="durationMinutes">Length of the stay in minutes (1 minute to 7 days).</param>
+    /// <param name="isGuest">Whether the driver is not signed in.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The fee quote, or a failure code (unknown lot, invalid duration, no tariff).</returns>
     public async Task<BackendResult<FeeQuote>> EstimateFeeAsync(int lotId, DateTimeOffset start, int durationMinutes, bool isGuest, CancellationToken ct)
     {
         var cache = await LotsAsync(ct);
         if (cache.Lots.FirstOrDefault(l => l.Id == lotId) is not { } lot || _ids.GuidOf(lotId) is not { } guid)
             return BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
         if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
-            return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ.");
+            return BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 7 ngày.");
         if (!cache.Pricing.TryGetValue(lotId, out var tariff))   // the API would quote its default tariff, which the lot never set
             return BackendResult<FeeQuote>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
 
         // shortcut: the multiplier is locked when the car enters, so only a stay starting now gets today's; a later stay gets the cap
         // wording. Upgrade when the Backend can tell the multiplier of a future time.
-        var now = VietnamTime.Now;   // the service clock (follows VietnamTime.TravelTo in data generation)
+        var now = Now;   // the service clock (follows VietnamTime.TravelTo in data generation)
         var surge = start >= now.AddMinutes(-5) && start <= now.AddMinutes(15) ? cache.Dynamic.GetValueOrDefault(lotId) : null;
         try
         {
@@ -213,7 +244,7 @@ public sealed class HybridParkingBackendClient(
         BackendPricing? pricing = null;
         if (response.StatusCode != HttpStatusCode.NotFound)
         {
-            response.EnsureSuccessStatusCode();
+            await EnsureOkAsync(response, ct);
             pricing = (await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendPricing>>(Json, ct))?.Data;
         }
         _pricing[lotId] = (_clock.GetUtcNow(), pricing);
@@ -340,19 +371,26 @@ public sealed class HybridParkingBackendClient(
         {
             using var response = await SendAsync($"api/v1/sessions/active-lookup?plate={Uri.EscapeDataString(vehicle.PlateNumber)}", bearer, ct);
             if (response.StatusCode == HttpStatusCode.NotFound) continue;   // that car is not in a lot
-            response.EnsureSuccessStatusCode();
+            await EnsureOkAsync(response, ct);
             if ((await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendSession>>(Json, ct))?.Data is { } s)
                 sessions.Add(await ToSessionInfoAsync(s, sessions.Count + 1, ct));
         }
         return sessions;
     }
 
+    /// <summary>
+    /// Maps a backend parking session to the assistant's session view, estimating the running fee from the injected clock when the backend has not priced it yet.
+    /// </summary>
+    /// <param name="s">The active session returned by the backend.</param>
+    /// <param name="id">The assistant-side sequential id given to this session.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The session with lot name, floor, slot and estimated fee (0 when the fee cannot be estimated).</returns>
     private async Task<ParkingSessionInfo> ToSessionInfoAsync(BackendSession s, int id, CancellationToken ct)
     {
         await LotsAsync(ct);   // fills the lot id map
         var lotId = _ids.IdOf(s.ParkingLotId) ?? 0;
         var lot = await GetParkingLotAsync(lotId, ct);
-        var checkIn = s.EntryTimeUtc is { } utc ? Vn(utc) : VietnamTime.Now;
+        var checkIn = s.EntryTimeUtc is { } utc ? Vn(utc) : Now;
         var floor = "";
         try
         {
@@ -366,7 +404,7 @@ public sealed class HybridParkingBackendClient(
         var fee = s.TotalFeeVnd;
         if (fee <= 0)
         {
-            var minutes = Math.Max(1, (int)Math.Ceiling((DateTimeOffset.UtcNow - checkIn).TotalMinutes));
+            var minutes = Math.Max(1, (int)Math.Ceiling((Now - checkIn).TotalMinutes));
             var quote = await EstimateFeeAsync(lotId, checkIn, minutes, isGuest: false, ct);
             fee = quote.Success ? (long)quote.Value!.Amount : 0;
         }
@@ -407,7 +445,7 @@ public sealed class HybridParkingBackendClient(
     private sealed record BackendPayment(decimal Amount, string? Status, DateTime? PayDate, DateTime CreatedAt);
     private sealed record BackendUnreadCount(int Count);
     // ── Reservations: the Parking service's reservation API (US-4.1 pending hold, task 23 slot availability) ──
-    private const int MinBookingMinutes = 30, MaxBookingMinutes = 24 * 60;   // SRS 3.4.2
+    private const int MinBookingMinutes = 30, MaxBookingMinutes = 7 * 24 * 60;   // mirrors the Backend validator (7 days, Owner 23/11)
     private readonly ConcurrentDictionary<Guid, int> _reservationIds = new();
     private readonly ConcurrentDictionary<int, Guid> _reservationGuids = new();
     private int _nextReservationId;
@@ -419,13 +457,20 @@ public sealed class HybridParkingBackendClient(
         return body?.Data is { } r ? [await ToReservationInfoAsync(r, ct)] : [];
     }
 
+    /// <summary>
+    /// Checks a reservation request against the booking rules (duration limits, start time against the injected clock, sign-in) before a draft is shown to the user.
+    /// </summary>
+    /// <param name="userId">The signed-in user asking for the reservation.</param>
+    /// <param name="request">The lot, plate, start time and duration requested.</param>
+    /// <param name="ct">Cancellation token for the backend calls.</param>
+    /// <returns>The reservation draft on success, or a failure with an error code and a Vietnamese message.</returns>
     public async Task<BackendResult<ReservationDraft>> ValidateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {
         if (request.DurationMinutes < MinBookingMinutes)
             return BackendResult<ReservationDraft>.Fail("DURATION_TOO_SHORT", "Thời lượng đặt chỗ tối thiểu là 30 phút.");
         if (request.DurationMinutes > MaxBookingMinutes)
-            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 24 giờ.");
-        if (request.StartTime < DateTimeOffset.UtcNow.AddMinutes(-10))   // the Backend's own tolerance
+            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 7 ngày.");
+        if (request.StartTime < _clock.GetUtcNow().AddMinutes(-10))   // the Backend's own tolerance
             return BackendResult<ReservationDraft>.Fail("START_IN_PAST", "Thời gian bắt đầu đã qua.");
         if (token.Current is not { } bearer)
             return BackendResult<ReservationDraft>.Fail("LOGIN_REQUIRED", "Bạn cần đăng nhập để đặt chỗ.");
@@ -434,14 +479,26 @@ public sealed class HybridParkingBackendClient(
         if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } lotGuid)
             return BackendResult<ReservationDraft>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
 
-        var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
+        var vehicles = await GetUserVehiclesAsync(userId, ct);
+        var vehicle = vehicles.FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
-            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} không có trong danh sách xe đã đăng ký của bạn.");
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", vehicles.Count == 0
+                ? "Bạn chưa đăng ký xe nào nên mình chưa đặt chỗ được. Bạn thêm xe ở mục \"Xe của tôi\" trước nhé."
+                : $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
+                  $"{string.Join(", ", vehicles.Select(v => v.PlateNumber))}). Bạn trả lời bằng một biển số trong số đó, hoặc thêm xe ở mục \"Xe của tôi\".");
+        if (!lot.VehicleTypes.Contains(vehicle.VehicleType))
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_TYPE_NOT_ACCEPTED",
+                $"{lot.Name} chỉ nhận {string.Join(", ", lot.VehicleTypes.Select(VehicleCategories.Label))}, " +
+                $"chưa nhận {VehicleCategories.Label(vehicle.VehicleType)} như xe {vehicle.PlateNumber} của bạn.");
 
         var end = request.StartTime.AddMinutes(request.DurationMinutes);
-        var free = await GetAsync<ApiEnvelope<List<JsonElement>>>(
+        // Booking returns a bare array since BE df43cca (16/11); older builds wrapped it in {data:[…]}.
+        var free = await GetAsync<JsonElement>(
             $"api/v1/reservations/availability?lotId={lotGuid}&startTime={Utc(request.StartTime)}&endTime={Utc(end)}", bearer, ct);
-        if (free?.Data is not { Count: > 0 })
+        var slots = free.ValueKind == JsonValueKind.Object && free.TryGetProperty("data", out var data) ? data : free;
+        if (slots.ValueKind != JsonValueKind.Array)   // an unknown shape is a contract break, not a full lot
+            throw new InvalidOperationException($"Unexpected availability response: {free.ValueKind}");
+        if (slots.GetArrayLength() == 0)
             return BackendResult<ReservationDraft>.Fail("LOT_FULL", $"{lot.Name} không còn ô trống trong khung giờ này.");
 
         if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))
@@ -462,8 +519,13 @@ public sealed class HybridParkingBackendClient(
             ParkingLotId = _ids.GuidOf(d.Lot.Id),
             SlotId = (Guid?)null,   // the Backend picks the first free slot
             d.PlateNumber,
-            // The Backend's reservation types are car4 (default) and ev; the Vehicle service registers cars only
-            VehicleType = d.Vehicle is { IsElectric: true } ? "ev" : "car4",
+            // Booking's codes (ReservationDtos: car4, car7, moto, ev). shortcut: van/truck go as car4 until Booking has codes for them.
+            VehicleType = d.Vehicle switch
+            {
+                { IsElectric: true } => "ev",
+                { VehicleType: VehicleCategories.Motorbike } => "moto",
+                _ => "car4"
+            },
             StartTime = d.StartTime.UtcDateTime,
             EndTime = d.EndTime.UtcDateTime
         };

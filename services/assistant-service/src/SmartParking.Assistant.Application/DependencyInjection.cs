@@ -1,3 +1,4 @@
+using SmartParking.Assistant.Application.Knowledge;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -13,6 +14,7 @@ public static class DependencyInjection
         services.Configure<GoogleMapsOptions>(config.GetSection(GoogleMapsOptions.SectionName));
         services.Configure<TtsOptions>(config.GetSection(TtsOptions.SectionName));
 
+        services.AddSingleton<IPolicyRetriever, PolicyRetriever>();
         services.AddSingleton<AssistantTool, SearchNearbyParkingLotsTool>();
         services.AddSingleton<AssistantTool, GetParkingLotsTool>();
         services.AddSingleton<AssistantTool, EstimateParkingFeeTool>();

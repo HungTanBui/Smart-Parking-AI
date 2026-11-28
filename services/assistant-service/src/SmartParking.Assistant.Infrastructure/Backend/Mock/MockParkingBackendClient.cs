@@ -11,8 +11,8 @@ namespace SmartParking.Assistant.Infrastructure.Backend.Mock;
 public sealed class MockParkingBackendClient : IParkingBackendClient
 {
     private const int MinDurationMinutes = 30;
-    private const int MaxDurationMinutes = 24 * 60;
-    private const int MaxFeeEstimateMinutes = 3 * 24 * 60;
+    private const int MaxDurationMinutes = 7 * 24 * 60;
+    private const int MaxFeeEstimateMinutes = 7 * 24 * 60;
     private const int HoldMinutes = 15;
     private const int MaxAdvanceBookingDays = 30;
     private const double EarthRadiusKm = 6371.0;
@@ -128,7 +128,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
             if (lot is null)
                 return Task.FromResult(BackendResult<FeeQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}."));
             if (durationMinutes is <= 0 or > MaxFeeEstimateMinutes)
-                return Task.FromResult(BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 72 giờ."));
+                return Task.FromResult(BackendResult<FeeQuote>.Fail("INVALID_DURATION", "Thời lượng ước tính phải từ 1 phút đến 7 ngày."));
 
             var quote = lot.UsesNguyenHueTariff
                 ? NguyenHueLot.Calculate(lot, start, durationMinutes)
@@ -138,18 +138,6 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
     }
 
     // ── Personal data ───────────────────────────────────────────
-
-    /// <summary>Hybrid mode: the real Backend's spot counts for a lot it owns; null = couldn't fetch them (count is hidden, not invented).</summary>
-    internal void ApplyLiveSpots(int lotId, int? available, IReadOnlyList<FloorAvailability>? floors)
-    {
-        lock (_sync)
-        {
-            var lot = _lots.First(l => l.Id == lotId);
-            lot.SpotsUnknown = available is null;
-            if (available is { } a) lot.AvailableSpots = a;
-            lot.LiveFloors = floors;
-        }
-    }
 
     public Task<UserProfile?> GetProfileAsync(string userId, CancellationToken ct) => Task.FromResult<UserProfile?>(null);
 
@@ -309,7 +297,7 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         if (request.DurationMinutes < MinDurationMinutes)
             return BackendResult<ReservationDraft>.Fail("DURATION_TOO_SHORT", "Thời lượng đặt chỗ tối thiểu là 30 phút.");
         if (request.DurationMinutes > MaxDurationMinutes)
-            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 24 giờ.");
+            return BackendResult<ReservationDraft>.Fail("DURATION_TOO_LONG", "Thời lượng đặt chỗ tối đa là 7 ngày.");
 
         var start = request.StartTime.ToVietnam();
         if (start < now.AddMinutes(-5))

@@ -19,6 +19,18 @@ public class SpotSuggestionTests
         new(code, floor, floor == 0 ? "Tầng G" : $"Tầng {floor}", $"Khu {code[2]}", int.Parse(code[3..]), type, free, nearElevator);
 
     [Fact]
+    public void Suggestion_skips_empty_price_note_segments()
+    {
+        var lot = LotA with { PriceNote = "; 20.000đ/giờ; ; miễn phí 15 phút; " };
+
+        var answer = SpotSuggestion.Choose(lot, [PetrolCar], [Slot("G-A01", 0)]);
+
+        Assert.Equal("G-A01", answer.Action?.SlotCode);
+        Assert.Contains("**Giá gửi xe:**\n- 20.000đ/giờ\n- Miễn phí 15 phút\n", answer.Reply);
+        Assert.DoesNotContain("\n- \n", answer.Reply);
+    }
+
+    [Fact]
     public void An_office_lot_picks_a_free_standard_slot_near_the_elevator_on_the_lowest_floor()
     {
         // Arrange: lot C sits under the SPACEIN Tower offices
@@ -397,6 +409,82 @@ public class SpotSuggestionTests
         // Assert
         Assert.Equal("G-A01", answer.Action?.SlotCode);
         Assert.DoesNotContain("cổng vào", answer.Reply);
+    }
+
+    [Fact]
+    public async Task Answer_handles_ambiguous_ask_back_near_place_followup_and_propagates_session_and_cancel()
+    {
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", UserId = "u1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        // Two lots share the same name: the matcher must not pick one
+        var lotA2 = LotA with { Id = 100_004, Code = "lot-a2" };
+        var evBackend = StubBackend.Over(
+            new SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient(
+                Microsoft.Extensions.Options.Options.Create(new SmartParking.Assistant.Infrastructure.Configuration.MockDataOptions { Seed = 42 }),
+                NullLogger<SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient>.Instance),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, lotA2, LotC])),
+            (nameof(IParkingBackendClient.GetLotSlotsAsync), _ => Task.FromResult<IReadOnlyList<LotSlot>>(
+                [Slot("G-D10", 0), Slot("1-E01", 1, LotSlotType.EvCharging)])),
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => Task.FromResult<IReadOnlyList<VehicleInfo>>([PetrolCar])));
+
+        // Ambiguous ask-back lists only the matching lots
+        var askBack = SmartParking.Assistant.Application.Tools.ParkingLots.LotNameMatcher.AskWhichLot("đỗ xe", [LotA, lotA2, LotC]);
+        var ambiguous = await SpotSuggestion.AnswerAsync("Bãi xe nhiều tầng A", askBack, context, evBackend, NullLogger.Instance, CancellationToken.None);
+        Assert.Null(ambiguous!.Action);
+        Assert.Contains("Bãi xe nhiều tầng A", ambiguous.Reply);
+        Assert.DoesNotContain("Bãi xe ngầm C", ambiguous.Reply);
+
+        // NearPlace returns null even when slot is asked without a single lot
+        Assert.Null(await SpotSuggestion.AnswerAsync("gợi ý chỗ đỗ tối ưu gần chợ Bến Thành", null, context, evBackend, NullLogger.Instance, CancellationToken.None));
+
+        // Follow-up asking for charging after a PickedPrefix reply picks an EV slot
+        var followup = await SpotSuggestion.AnswerAsync("có trụ sạc ev không?",
+            "Mình đã chọn cho bạn ô **G-D10** ở Khu D, Tầng G – Bãi xe ngầm C.", context, evBackend, NullLogger.Instance, CancellationToken.None);
+        Assert.Equal("1-E01", followup!.Action?.SlotCode);
+
+        // BackendSessionExpiredException and caller cancellation propagate
+        var expiredBackend = StubBackend.Over(evBackend,
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => Task.FromException<IReadOnlyList<VehicleInfo>>(new BackendSessionExpiredException())));
+        await Assert.ThrowsAsync<BackendSessionExpiredException>(() =>
+            SpotSuggestion.AnswerAsync("chỗ đỗ tối ưu ở Bãi xe ngầm C", null, context, expiredBackend, NullLogger.Instance, CancellationToken.None));
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            SpotSuggestion.AnswerAsync("chỗ đỗ tối ưu ở Bãi xe ngầm C", null, context,
+                StubBackend.Over(evBackend, (nameof(IParkingBackendClient.GetLotSlotsAsync), _ => throw new OperationCanceledException(cts.Token))),
+                NullLogger.Instance, cts.Token));
+    }
+
+    [Fact]
+    public void Choose_covers_occupied_chargers_mixed_vehicles_no_price_and_non_one_way_gate()
+    {
+        var occupiedCharger = SpotSuggestion.Choose(LotA, [], [Slot("1-E01", 1, LotSlotType.EvCharging, free: false)],
+            wantsCharging: true, pickSlot: false);
+        Assert.Null(occupiedCharger.Action);
+        Assert.Contains("hiện đều đang có xe", occupiedCharger.Reply);
+
+        var fullForCharging = SpotSuggestion.Choose(LotA, [], [Slot("1-E01", 1, LotSlotType.EvCharging, free: false)],
+            wantsCharging: true, pickSlot: true);
+        Assert.Null(fullForCharging.Action);
+        Assert.Contains("hiện đều đang có xe", fullForCharging.Reply);
+        Assert.Contains("không còn ô trống phù hợp", fullForCharging.Reply);
+
+        // Mixed vehicles: motorbike unaccepted, EV accepted → EV slot picked
+        var mixed = SpotSuggestion.Choose(LotA, [Motorbike, ElectricCar], [Slot("G-A01", 0), Slot("1-E01", 1, LotSlotType.EvCharging)]);
+        Assert.Equal("1-E01", mixed.Action?.SlotCode);
+
+        // Guests asking for charging don't get the sign-in vehicle hint; PriceNote "chưa có bảng giá" omits price block; no one-way lanes uses Manhattan gate wording
+        var noPriceLot = LotA with { PriceNote = "chưa có bảng giá" };
+        var simpleGate = new LotProfile(LotCategory.Parking, [(0f, 0f)], [], null);
+        var pick = SpotSuggestion.Choose(noPriceLot, [], [At("G-A02", 10, 0), At("G-A01", 10, 0)],
+            signedIn: false, wantsCharging: true, profile: simpleGate);
+        Assert.Equal("G-A01", pick.Action?.SlotCode);
+        Assert.DoesNotContain("**Giá gửi xe:**", pick.Reply);
+        Assert.DoesNotContain("Bạn đăng nhập", pick.Reply);
+        Assert.Contains("Gần cổng vào nhất trong các ô trống ở tầng này", pick.Reply);
     }
 }
 

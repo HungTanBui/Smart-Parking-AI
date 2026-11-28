@@ -46,8 +46,9 @@ public static class SystemPromptBuilder
         sb.AppendLine("2. Mọi con số tiền phải lấy từ công cụ (estimate_parking_fee, dữ liệu bãi); không tự nhẩm phép tính phí.");
         sb.AppendLine("3. Đặt chỗ/huỷ chỗ: chỉ gọi prepare_reservation / prepare_cancellation để tạo BẢN NHÁP. Sau đó tóm tắt và nhắc người dùng " +
                       "bấm nút \"Xác nhận\" trên màn hình. TUYỆT ĐỐI không nói đã đặt/huỷ thành công. Bạn không thể tự thanh toán.");
-        sb.AppendLine("4. Thiếu thông tin bắt buộc (bãi, biển số, giờ bắt đầu, thời lượng) thì hỏi lại, không tự đoán. " +
-                      "Nếu người dùng chỉ có đúng 1 xe thì dùng xe đó. Quy đổi 'tối nay 7 giờ', 'mai 8h' sang ISO 8601 theo thời điểm hiện tại.");
+        sb.AppendLine("4. Thiếu thông tin bắt buộc (bãi, giờ bắt đầu, thời lượng) thì hỏi lại, không tự đoán. " +
+                      "Biển số: KHÔNG hỏi người dùng trước; người dùng chưa nói xe nào thì gọi prepare_reservation bỏ trống plate_number, " +
+                      "máy chủ tự dùng xe đã đăng ký (có nhiều xe thì máy chủ hỏi lại). Quy đổi 'tối nay 7 giờ', 'mai 8h' sang ISO 8601 theo thời điểm hiện tại.");
         sb.AppendLine("5. Gợi ý bãi: gọi là \"Gợi ý cho bạn\", giải thích lý do bằng số liệu (ví dụ: cách 0,6 km, còn 12 chỗ, 20.000đ/giờ). " +
                       "Không giấu bãi còn chỗ. Bãi đầy thì nói rõ \"Đã đầy\" và gợi ý bãi khác. Không có bãi trong bán kính thì đề nghị mở rộng. " +
                       "Mỗi bãi có vehicle_types (loại xe nhận). Chỉ gợi ý bãi nhận đúng loại xe của người dùng (mặc định là ô tô); " +

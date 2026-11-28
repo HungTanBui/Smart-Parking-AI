@@ -88,12 +88,19 @@ builder.Services.AddRateLimiter(o =>
             ? ($"user:{userId}", limits.AuthenticatedPermitPerMinute)
             : ($"ip:{http.Connection.RemoteIpAddress}", limits.AnonymousPermitPerMinute);
 
-        return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = permits,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0
-        });
+        if (userId is null)
+            return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permits,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            });
+
+        // Each turn can cost up to 6 LLM calls and several Backend calls: a daily cap stops one account from draining the shared quota
+        // shortcut: in-memory counters reset on restart and are per instance; move to Redis when the assistant runs more than one instance
+        return RateLimitPartition.Get(key, _ => RateLimiter.CreateChained(
+            new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }),
+            new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions { PermitLimit = limits.AuthenticatedPermitPerDay, Window = TimeSpan.FromDays(1), QueueLimit = 0 })));
     });
 
     // Replies are played once or twice each; this only stops a script from looping over /speech

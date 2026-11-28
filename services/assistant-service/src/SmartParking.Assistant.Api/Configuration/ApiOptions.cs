@@ -30,6 +30,12 @@ public sealed class RateLimitOptions
 {
     public const string SectionName = "RateLimiting";
 
-    public int AuthenticatedPermitPerMinute { get; set; } = 100;
+    public int AuthenticatedPermitPerMinute { get; set; } = 20;
+
+    /// <summary>
+    /// Daily chat-turn cap per authenticated user: a turn can cost several LLM and Backend calls, so this stops one account from
+    /// draining the shared quota. The counter is in memory, resets on restart and is per instance.
+    /// </summary>
+    public int AuthenticatedPermitPerDay { get; set; } = 300;
     public int AnonymousPermitPerMinute { get; set; } = 10;
 }

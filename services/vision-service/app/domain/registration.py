@@ -753,8 +753,21 @@ def model_code_from_region(boxes: list[TextBox]) -> FieldReading:
 
 
 def plate_from_region(boxes: list[TextBox]) -> FieldReading:
-    """Ô chữ của lần đọc lại vùng biển số → một trường."""
-    return _plate_from_parts([_Part(b.text, b.box, b.confidence) for b in _ordered(boxes) if b.text.strip()])
+    """Ô chữ của lần đọc lại vùng biển số → một trường. Bản cắt hay dính đuôi nhãn ("No) 51G-246.80", hoặc
+    "NO51G-246.80" khi chỉ cho phép chữ + số), nên khi cả ô không ra biển thì thử phần đuôi bắt đầu từ mã tỉnh
+    (2 chữ số liền nhau)."""
+    whole = [_Part(b.text, b.box, b.confidence) for b in _ordered(boxes) if b.text.strip()]
+    reading = _plate_from_parts(whole)
+    if reading.value or len(whole) != 1:
+        return reading
+    part = whole[0]
+    text = part.text.strip()
+    for i in range(1, len(text) - 1):
+        if text[i].isdigit() and text[i + 1].isdigit() and not text[i - 1].isdigit():
+            tail = _plate_from_parts([_Part(text[i:], part.box, part.confidence)])
+            if tail.value:
+                return tail
+    return reading
 
 
 # ───────────────────────────── Trích 4 trường ─────────────────────────────

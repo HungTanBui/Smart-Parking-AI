@@ -3,7 +3,7 @@
 llm
 tests
 **/*.user
-# The image only needs src/ (Dockerfile COPY src/) – leave out the Python parts to keep the build context small
+# The image only needs src/ and knowledge/ (Dockerfile COPY) – leave out the Python parts to keep the build context small
 stt
 tts
 tools

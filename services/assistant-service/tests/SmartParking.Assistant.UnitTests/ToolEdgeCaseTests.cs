@@ -148,8 +148,14 @@ public class ToolEdgeCaseTests
 
         Assert.Equal(ToolRegistry.NotAvailable, (await registry.InvokeAsync(Call("missing_feature"), Context(), CancellationToken.None)).ErrorCode);
         Assert.Equal("BACKEND_ERROR", (await registry.InvokeAsync(Call("crash"), Context(), CancellationToken.None)).ErrorCode);
-        Assert.Contains("get_parking_lots", (await registry.InvokeAsync(Call("lot_guess"), Context(), CancellationToken.None)).ErrorMessage);
-        Assert.Contains("\"mai\" là ngày", (await registry.InvokeAsync(Call("past"), Context(), CancellationToken.None)).ErrorMessage);
+        // Recovery hints go to the model (next_step); the message stays a sentence for the user (26/11: a hint leaked, reply went generic)
+        var lotGuess = await registry.InvokeAsync(Call("lot_guess"), Context(), CancellationToken.None);
+        Assert.Contains("get_parking_lots", lotGuess.NextStep);
+        Assert.False(ReplyGuard.LeaksInternals(lotGuess.ErrorMessage!));
+        var past = await registry.InvokeAsync(Call("past"), Context(), CancellationToken.None);
+        Assert.Contains("\"mai\" là ngày", past.NextStep);
+        Assert.Contains("Bây giờ là", past.ErrorMessage);
+        Assert.False(ReplyGuard.LeaksInternals(past.ErrorMessage!));
         await Assert.ThrowsAsync<BackendSessionExpiredException>(() => registry.InvokeAsync(Call("expired"), Context(), CancellationToken.None));
 
         using var cts = new CancellationTokenSource();
