@@ -83,6 +83,33 @@ public class DriverApiToolsTests
         Assert.All(paths, p => Assert.DoesNotContain(forbidden, f => p.Contains(f)));
     }
 
+    private const string Passes = """{"success":true,"data":[{"id":"11111111-2222-3333-4444-555555555555","subscriptionCode":"SUB-1","parkingLotName":"Bãi A","monthlyFee":1500000,"endDate":"2026-12-01T00:00:00Z","cancellationRefundPercent":50}]}""";
+
+    [Fact]
+    public async Task Renewing_a_pass_is_a_draft_for_the_users_own_pass()
+    {
+        var backend = new HybridParkingBackendClient(new Factory(new Http(Passes)), new Token("jwt-1"), NullLogger<HybridParkingBackendClient>.Instance);
+
+        var result = await new PrepareRenewMonthlyPassTool(backend).InvokeAsync(
+            new ToolArguments(new JsonObject { ["months"] = 3 }), Context(), CancellationToken.None);
+
+        var pending = Assert.IsType<PendingAction>(result.PendingAction);
+        Assert.Equal((PendingActionKind.RenewMonthlyPass, "11111111-2222-3333-4444-555555555555", 3), (pending.Kind, pending.TargetId, pending.Months));
+        Assert.Contains("3 × 1.500.000đ = 4.500.000đ", pending.Summary);
+    }
+
+    [Fact]
+    public async Task Cancelling_an_unknown_pass_code_asks_which_one()
+    {
+        var backend = new HybridParkingBackendClient(new Factory(new Http(Passes)), new Token("jwt-1"), NullLogger<HybridParkingBackendClient>.Instance);
+
+        var result = await new PrepareCancelMonthlyPassTool(backend).InvokeAsync(
+            new ToolArguments(new JsonObject { ["pass_code"] = "SUB-999" }), Context(), CancellationToken.None);
+
+        Assert.Equal("PASS_CHOICE_NEEDED", result.ErrorCode);
+        Assert.Contains("SUB-1", result.ErrorMessage);
+    }
+
     private static ToolContext Context() => new()
     {
         ConversationId = "c1", UserId = "user001", UserMessage = "x", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)

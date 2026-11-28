@@ -153,3 +153,69 @@ public sealed class GetMyNotificationsTool(IParkingBackendClient backend) : MyDa
         }).ToList()
     };
 }
+
+/// <summary>
+/// DRAFTS to renew or cancel one of the user's monthly passes (plan GĐ 8, Khôi: writes are always drafts). The pass is looked up in
+/// the user's own list by its code, so a model-made id can never target someone else's pass; only Confirm runs the write.
+/// </summary>
+public abstract class MonthlyPassDraftTool(IParkingBackendClient backend) : AssistantTool
+{
+    public override bool RequiresAuthentication => true;
+
+    protected async Task<(JsonElement Pass, ToolResult? Error)> FindAsync(string? code, CancellationToken ct)
+    {
+        if (await backend.GetMineAsync("api/v1/subscriptions/me", ct) is not { } data)
+            return (default, ToolResult.Error(MyDataTool.NotAvailable, "mình chưa lấy được danh sách vé tháng của bạn lúc này."));
+        var passes = (data.ValueKind == JsonValueKind.Array ? data.EnumerateArray().ToList() : []);
+        var found = code is null && passes.Count == 1 ? passes[0]
+            : passes.FirstOrDefault(p => p.TryGetProperty("subscriptionCode", out var c) && string.Equals(c.GetString(), code, StringComparison.OrdinalIgnoreCase));
+        return found.ValueKind == JsonValueKind.Object
+            ? (found, null)
+            : (default, ToolResult.Error("PASS_CHOICE_NEEDED", passes.Count == 0 ? "bạn chưa có vé tháng nào."
+                : $"bạn muốn chọn vé tháng nào: {string.Join(", ", passes.Select(p => p.TryGetProperty("subscriptionCode", out var c) ? c.GetString() : null).OfType<string>())}?",
+                "Hỏi người dùng chọn một mã vé tháng rồi gọi lại với pass_code."));
+    }
+
+    protected static string Get(JsonElement p, string name) => p.TryGetProperty(name, out var v) ? v.ToString() : "";
+}
+
+public sealed class PrepareRenewMonthlyPassTool(IParkingBackendClient backend) : MonthlyPassDraftTool(backend)
+{
+    public override string Name => "prepare_renew_monthly_pass";
+    public override string Description => "Soạn BẢN NHÁP gia hạn vé tháng của người dùng thêm N tháng (1–12). Người dùng bấm 'Xác nhận' thì mới tạo đơn gia hạn.";
+    public override JsonObject? Parameters { get; } = ObjectOf(
+        Optional("pass_code", Text("Mã vé tháng (SUB-…); bỏ trống nếu người dùng chỉ có một vé.")),
+        Required("months", Integer("Số tháng gia hạn, 1–12.")));
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        if (args.GetInt("months") is not { } months || months is < 1 or > 12)
+            return ToolResult.Error("MISSING_MONTHS", "bạn muốn gia hạn mấy tháng (1–12)?", "Hỏi số tháng.");
+        var (pass, error) = await FindAsync(args.GetString("pass_code"), ct);
+        if (error is not null) return error;
+        var fee = long.TryParse(Get(pass, "monthlyFee").Split('.')[0], out var f) ? f : 0;
+        var summary = $"Gia hạn vé tháng {Get(pass, "subscriptionCode")} tại {Get(pass, "parkingLotName")} thêm {months} tháng" +
+                      (fee > 0 ? $", khoảng {months} × {Money.Format(fee)} = {Money.Format(fee * months)} (số chính xác khi thanh toán)." : ".");
+        var pending = new PendingAction(PendingAction.NewId(), PendingActionKind.RenewMonthlyPass, context.RequireUserId(), summary,
+            context.Now.Add(context.PendingActionTtl), TargetId: Get(pass, "id"), Months: months);
+        return ToolResult.AwaitingConfirmation(pending, new { draft_summary = summary, instruction = "CHƯA gia hạn. Nhắc người dùng bấm 'Xác nhận'." });
+    }
+}
+
+public sealed class PrepareCancelMonthlyPassTool(IParkingBackendClient backend) : MonthlyPassDraftTool(backend)
+{
+    public override string Name => "prepare_cancel_monthly_pass";
+    public override string Description => "Soạn BẢN NHÁP huỷ vé tháng của người dùng. Người dùng bấm 'Xác nhận' thì mới huỷ; hoàn tiền theo chính sách của hệ thống.";
+    public override JsonObject? Parameters { get; } = ObjectOf(Optional("pass_code", Text("Mã vé tháng (SUB-…); bỏ trống nếu chỉ có một vé.")));
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        var (pass, error) = await FindAsync(args.GetString("pass_code"), ct);
+        if (error is not null) return error;
+        var refund = Get(pass, "cancellationRefundPercent") is { Length: > 0 } pct ? $" Hệ thống hoàn {pct}% theo chính sách." : "";
+        var summary = $"Huỷ vé tháng {Get(pass, "subscriptionCode")} tại {Get(pass, "parkingLotName")} (hết hạn {Get(pass, "endDate")[..Math.Min(10, Get(pass, "endDate").Length)]}).{refund}";
+        var pending = new PendingAction(PendingAction.NewId(), PendingActionKind.CancelMonthlyPass, context.RequireUserId(), summary,
+            context.Now.Add(context.PendingActionTtl), TargetId: Get(pass, "id"));
+        return ToolResult.AwaitingConfirmation(pending, new { draft_summary = summary, instruction = "CHƯA huỷ. Nhắc người dùng bấm 'Xác nhận'." });
+    }
+}

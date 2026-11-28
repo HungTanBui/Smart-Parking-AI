@@ -27,6 +27,8 @@ public static class DependencyInjection
         services.AddSingleton<AssistantTool, GetMyLoyaltyTool>();
         services.AddSingleton<AssistantTool, GetMyVouchersTool>();
         services.AddSingleton<AssistantTool, GetMyNotificationsTool>();
+        services.AddSingleton<AssistantTool, PrepareRenewMonthlyPassTool>();
+        services.AddSingleton<AssistantTool, PrepareCancelMonthlyPassTool>();
         services.AddScoped<AssistantTool, GetDirectionsTool>();
         services.AddSingleton<AssistantTool, StartNavigationTool>();
         services.AddSingleton<AssistantTool, GetParkingPoliciesTool>();
