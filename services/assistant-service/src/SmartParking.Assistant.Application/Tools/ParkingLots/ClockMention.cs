@@ -33,6 +33,9 @@ internal static partial class ClockMention
     [GeneratedRegex($@"^\s*(?:buoi\s+)?(?<p>{Part})\b(?:\s+(?:nhe|a|nha|ban|ak))*\s*[.!]?\s*$")]
     private static partial Regex BarePartRegex();
 
+    [GeneratedRegex(@"\b(?:bay gio|ngay lap tuc|hien tai|luc nay)\b")]
+    internal static partial Regex NowRegex();
+
     /// <summary>The single start time in the message; null when none, or when two different ones are named.</summary>
     public static Clock? Find(string? userMessage) => Scan(userMessage).Start;
 
@@ -49,6 +52,8 @@ internal static partial class ClockMention
         foreach (var message in userMessages.Reverse())
         {
             if (Scan(message, laterPart) is { Start: { } start }) return start;
+            // "thôi đặt ngay bây giờ" replaces any clock said before it.
+            if (NowRegex().IsMatch(TextSearch.Fold(message))) return null;
             if (BarePartRegex().Match(TextSearch.Fold(message)) is { Success: true } bare) laterPart ??= bare.Groups["p"].Value;
         }
         return null;
@@ -108,7 +113,8 @@ internal static partial class ClockMention
             if (!g.Success) continue;
             if (g.Value != "toi") return g.Value;
             // Without diacritics, "toi nay" is still the evening; a bare "toi" may be "tới".
-            if (IsEvening(original, folded, g.Index) || (g == m.Groups["ap"] && m.Groups["nay"].Success)) return "toi";
+            if (IsEvening(original, folded, g.Index) || (g == m.Groups["ap"] && m.Groups["nay"].Success)
+                || (g == m.Groups["bp"] && folded.AsSpan(g.Index + 3).TrimStart().StartsWith("nay"))) return "toi";
         }
         return null;
     }

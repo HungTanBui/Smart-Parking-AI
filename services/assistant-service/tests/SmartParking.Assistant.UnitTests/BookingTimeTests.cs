@@ -49,6 +49,14 @@ public class BookingTimeTests
     public void Reads_the_end_clock(string message, int minutes) => Assert.Equal(minutes, ClockMention.FindEnd(message)?.Minutes);
 
     [Fact]
+    public void Now_replaces_an_earlier_clock() =>
+        Assert.Null(ClockMention.FromConversation(["8h tối nay bãi A còn chỗ không", "thôi đặt ngay bây giờ, gửi 2 tiếng"]));
+
+    [Fact]
+    public void Unaccented_toi_nay_before_the_number_is_the_evening() =>
+        Assert.Equal(new ClockMention.Clock(20 * 60, false), ClockMention.Find("toi nay 8h"));
+
+    [Fact]
     public void A_bare_part_of_day_reply_settles_an_ambiguous_clock() =>
         Assert.Equal(new ClockMention.Clock(15 * 60, false), ClockMention.FromConversation(["đặt chỗ 3 giờ mai, 2 tiếng", "chiều"]));
 
