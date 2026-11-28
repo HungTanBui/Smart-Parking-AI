@@ -275,14 +275,25 @@ public class ToolCallRepairTests
     [InlineData("lúc 9h sáng, 2 tiếng", "2026-10-16T07:00", "2026-10-17T09:00")]   // 09:00 today has passed, no day named → tomorrow
     [InlineData("3 giờ mai", "2026-10-17T10:00", "2026-10-17T10:00")]              // ambiguous → left for grounding to ask
     public async Task Takes_the_time_of_day_the_user_said(string message, string given, string expected)
+        => await TimeRepair([message], given, 120, expected, null);
+
+    [Theory]
+    [InlineData(new[] { "đặt chỗ Hoàng Quân 2 lúc 2 giờ chiều mai", "ra lúc 5 giờ chiều" }, 60, 180)]   // review 28/11: end ≠ start
+    [InlineData(new[] { "đặt chỗ Hoàng Quân 2 3 giờ mai, 2 tiếng", "chiều" }, 120, 120)]             // bare reply settles 15:00
+    public async Task An_end_time_or_a_bare_part_of_day_never_moves_the_start(string[] messages, int givenMinutes, int expectedMinutes)
+        => await TimeRepair(messages, "2026-10-17T10:00", givenMinutes, messages[0].Contains("2 giờ") ? "2026-10-17T14:00" : "2026-10-17T15:00", expectedMinutes);
+
+    private async Task TimeRepair(string[] messages, string given, int givenMinutes, string expected, int? expectedMinutes)
     {
         var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
-        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 120, ["start_time"] = given };
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = givenMinutes, ["start_time"] = given };
 
         var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
-            [LlmMessage.User(message)], Context(message, now: now), CancellationToken.None);
+            messages.Select(LlmMessage.User).ToList(), Context(messages[^1], now: now), CancellationToken.None);
 
         Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+        if (expectedMinutes is not null)
+            Assert.Equal(expectedMinutes, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
     }
 
     [Theory]

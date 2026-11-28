@@ -103,7 +103,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         }
 
         // 3e. Time of day differs from the one the user said ("3 giờ chiều" → 10:00) → the user's, on the date already chosen.
-        if (call.Arguments["start_time"] is not null && ClockMention.Find(context.UserMessage) is { Ambiguous: false } clock
+        //     The conversation's start, not only this message: "ra lúc 5h" is an end, "chiều" answers "3 giờ sáng hay chiều?".
+        var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
+        if (userTexts.LastOrDefault() != context.UserMessage) userTexts.Add(context.UserMessage);
+        var clock = ClockMention.FromConversation(userTexts);
+        if (call.Arguments["start_time"] is not null && clock is { Ambiguous: false }
             && new ToolArguments(call.Arguments).GetDateTime("start_time")?.ToVietnam() is { } modelStart
             && modelStart.TimeOfDay != TimeSpan.FromMinutes(clock.Minutes))
         {
@@ -112,7 +116,22 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             var args = call.Arguments.DeepClone().AsObject();
             args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
             call = call with { Arguments = args };
-            note = Join(note, $"start_time {modelStart:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (clock from the user's message)");
+            note = Join(note, $"start_time {modelStart:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (clock from the user's words)");
+        }
+
+        // 3f. "ra lúc 11h" / "đến 11h" with a known start → the duration is end − start, not the model's arithmetic.
+        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is null
+            && clock is { Ambiguous: false } && ClockMention.FindEnd(context.UserMessage) is { Ambiguous: false } end
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } givenMinutes)
+        {
+            var minutes = end.Minutes > clock.Minutes ? end.Minutes - clock.Minutes : end.Minutes - clock.Minutes + 24 * 60;
+            if (minutes != givenMinutes)
+            {
+                var args = call.Arguments.DeepClone().AsObject();
+                args["duration_minutes"] = minutes;
+                call = call with { Arguments = args };
+                note = Join(note, $"duration_minutes {givenMinutes} → {minutes} (end time from the user's message)");
+            }
         }
 
         // 3c. Reservation → the plate is checked against the user's registered vehicles, never against loose text: a fragment such as

@@ -49,10 +49,11 @@ public static class ToolGrounding
             if (!userTexts.Any(StartStated))
                 return ToolResult.Error(StartTimeNotStated, "bạn muốn vào bãi lúc mấy giờ, ngày nào?",
                     "Không tự chọn giờ vào. Hỏi người dùng giờ vào (và thời lượng nếu chưa nói), rồi mới gọi prepare_reservation.");
-            if (!userTexts.Any(t => DurationMention.Find(t) is not null))
+            if (!userTexts.Any(DurationStated))
                 return ToolResult.Error(DurationNotStated, "bạn định gửi xe bao lâu, hoặc ra lúc mấy giờ?",
                     "Không tự chọn thời lượng. Hỏi người dùng gửi bao lâu / ra lúc mấy giờ, rồi mới gọi prepare_reservation.");
-            if (ClockMention.Find(userTexts.LastOrDefault()) is { Ambiguous: true } unclear)
+            // The start the conversation settled on, not only this message: "3 giờ" … "ok đặt đi" must still be asked back.
+            if (ClockMention.FromConversation(userTexts) is { Ambiguous: true } unclear)
                 return ToolResult.Error(AmbiguousClock, $"bạn vào lúc {unclear.Minutes / 60} giờ sáng hay {unclear.Minutes / 60} giờ chiều/tối?",
                     "Không đoán sáng hay chiều. Hỏi lại người dùng, rồi mới gọi prepare_reservation.");
         }
@@ -67,9 +68,15 @@ public static class ToolGrounding
     // "ngay bây giờ", "hiện tại": a start, though not a clock time
     private static readonly Regex NowRegex = new(@"\b(?:bay gio|ngay lap tuc|hien tai|luc nay)\b", RegexOptions.Compiled);
 
+    // "cả ngày", "qua đêm": a stated length the tool can price, though not in minutes
+    private static readonly Regex WholeStayRegex = new(@"\b(?:ca ngay|qua dem|nguyen ngay)\b", RegexOptions.Compiled);
+
     private static bool StartStated(string? text) =>
-        ClockMention.Find(text) is not null || DurationMention.FindStart(text, DateTimeOffset.UtcNow) is not null
-        || NowRegex.IsMatch(TextSearch.Fold(text));
+        ClockMention.Find(text) is not null || NowRegex.IsMatch(TextSearch.Fold(text));
+
+    // "ra lúc 11h", "đến 11h trưa" answers "ra lúc mấy giờ?" as well as "2 tiếng" does.
+    private static bool DurationStated(string? text) =>
+        DurationMention.Find(text) is not null || ClockMention.FindEnd(text) is not null || WholeStayRegex.IsMatch(TextSearch.Fold(text));
 
     public static int? LotId(JsonObject args) => new ToolArguments(args).GetInt("lot_id");
 
