@@ -73,7 +73,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             (call, note) = (call with { Name = "get_directions" }, "start_navigation → get_directions (user asks how far, not to navigate)");
 
         // 1d. "Gửi 6 tháng" but the model books by the hour or prices hours → the monthly pass quote (Khôi 27/11; tool unknown to v6).
-        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.Find(context.UserMessage) is { } months)
+        // Only a stated length: "mình có vé tháng ở bãi A, đặt bãi B 2 tiếng" stays a booking (review 28/11)
+        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.FindLength(context.UserMessage) is { } months)
         {
             var args = new JsonObject { ["months"] = months };
             if (call.Arguments["lot_id"] is { } lot) args["lot_id"] = lot.DeepClone();
