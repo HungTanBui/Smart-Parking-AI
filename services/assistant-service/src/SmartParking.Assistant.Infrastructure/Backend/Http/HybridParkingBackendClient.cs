@@ -473,6 +473,10 @@ public sealed class HybridParkingBackendClient(
         (await GetAsync<ApiEnvelope<BackendUnreadCount>>("api/v1/notifications/unread-count", RequireToken(), ct))?.Data?.Count
         ?? throw new InvalidOperationException("unread-count returned no data");
 
+    public async Task<JsonElement?> GetMineAsync(string path, CancellationToken ct) =>
+        (await GetAsync<JsonElement>(path, RequireToken(), ct)) is { ValueKind: JsonValueKind.Object } body && body.TryGetProperty("data", out var data)
+            ? data : null;
+
     // A user id without a JWT (demo user) has no Backend account to read: the reply asks to sign in, it is not a session expiry
     private string RequireToken() => token.Current ?? throw new UnauthorizedAccessException("No user token to read personal data with");
 

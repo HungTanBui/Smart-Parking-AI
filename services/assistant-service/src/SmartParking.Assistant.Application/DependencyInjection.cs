@@ -22,6 +22,11 @@ public static class DependencyInjection
         services.AddSingleton<AssistantTool, PrepareMonthlyPassTool>();
         services.AddSingleton<AssistantTool, CompareParkingPlansTool>();
         services.AddSingleton<AssistantTool, CalculateTool>();
+        services.AddSingleton<AssistantTool, GetMyParkingHistoryTool>();
+        services.AddSingleton<AssistantTool, GetMyMonthlyPassesTool>();
+        services.AddSingleton<AssistantTool, GetMyLoyaltyTool>();
+        services.AddSingleton<AssistantTool, GetMyVouchersTool>();
+        services.AddSingleton<AssistantTool, GetMyNotificationsTool>();
         services.AddScoped<AssistantTool, GetDirectionsTool>();
         services.AddSingleton<AssistantTool, StartNavigationTool>();
         services.AddSingleton<AssistantTool, GetParkingPoliciesTool>();

@@ -1,0 +1,155 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using static SmartParking.Assistant.Application.Tools.JsonSchema;
+
+namespace SmartParking.Assistant.Application.Tools.Account;
+
+/// <summary>
+/// Read-only tools over the driver's own Backend data (plan 27/11 GĐ 8, Khôi chose drivers/guests only). Each tool reads one fixed
+/// Gateway path with the user's own token; only the fields a driver needs reach the model. Money/wallet movements, PIN, password and
+/// identity endpoints are deliberately not exposed.
+/// </summary>
+public abstract class MyDataTool(IParkingBackendClient backend) : AssistantTool
+{
+    public const string NotAvailable = "NOT_AVAILABLE";
+
+    public override bool RequiresAuthentication => true;
+
+    protected abstract string Path { get; }
+
+    protected abstract object Shape(JsonElement data);
+
+    public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
+    {
+        context.RequireUserId();
+        return await backend.GetMineAsync(Path, ct) is { } data
+            ? ToolResult.Ok(Shape(data))
+            : ToolResult.Error(NotAvailable, "mình chưa lấy được thông tin này lúc này. Bạn xem trong mục tài khoản giúp mình nhé.");
+    }
+
+    /// <summary>Items of a list response: a bare array or a page object with items.</summary>
+    protected static IEnumerable<JsonElement> Items(JsonElement data, int take) =>
+        (data.ValueKind == JsonValueKind.Array ? data
+            : data.ValueKind == JsonValueKind.Object && data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array ? items
+            : default).EnumerateArraySafe().Take(take);
+
+    protected static string? Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined
+            ? v.ValueKind == JsonValueKind.String ? v.GetString() : v.ToString() : null;
+
+    protected static long Num(JsonElement e, string name) => long.TryParse(Str(e, name)?.Split('.')[0], out var n) ? n : 0;
+
+    protected static string? Day(JsonElement e, string name) =>
+        DateTimeOffset.TryParse(Str(e, name), out var t) ? VietnamTime.Format(t) : Str(e, name);
+}
+
+internal static class JsonArrays
+{
+    public static IEnumerable<JsonElement> EnumerateArraySafe(this JsonElement e) =>
+        e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : [];
+}
+
+public sealed class GetMyParkingHistoryTool(IParkingBackendClient backend) : MyDataTool(backend)
+{
+    public override string Name => "get_my_parking_history";
+    public override string Description => "Lịch sử các lượt gửi xe đã xong của người dùng: bãi/ô, giờ vào–ra, thời gian, phí đã trả. Dùng khi hỏi \"tuần trước mình gửi ở đâu\", \"tháng này tốn bao nhiêu tiền gửi xe\".";
+    public override JsonObject? Parameters { get; } = ObjectOf();
+    protected override string Path => "api/v1/sessions/history?page=1&pageSize=10";
+
+    protected override object Shape(JsonElement data)
+    {
+        var sessions = Items(data, 10).Select(s => new
+        {
+            code = Str(s, "sessionCode"),
+            plate = Str(s, "entryLicensePlate"),
+            slot = Str(s, "slotCode"),
+            check_in = $"{Str(s, "checkInDate")} {Str(s, "checkInTime")}".Trim(),
+            check_out = $"{Str(s, "checkOutDate")} {Str(s, "checkOutTime")}".Trim(),
+            duration = Str(s, "totalDuration"),
+            fee = Money.Format(Num(s, "totalFee")),
+            status = Str(s, "status")
+        }).ToList();
+        return new { sessions, total_fee_listed = Money.Format(Items(data, 10).Sum(s => Num(s, "totalFee"))) };
+    }
+}
+
+public sealed class GetMyMonthlyPassesTool(IParkingBackendClient backend) : MyDataTool(backend)
+{
+    public override string Name => "get_my_monthly_passes";
+    public override string Description => "Vé tháng của người dùng: bãi, gói, xe, ngày bắt đầu/hết hạn, trạng thái. Dùng khi hỏi \"vé tháng của mình còn hạn không\", \"khi nào hết hạn\".";
+    public override JsonObject? Parameters { get; } = ObjectOf();
+    protected override string Path => "api/v1/subscriptions/me";
+
+    protected override object Shape(JsonElement data) => new
+    {
+        passes = Items(data, 10).Select(p => new
+        {
+            code = Str(p, "subscriptionCode"),
+            lot = Str(p, "parkingLotName"),
+            plan = Str(p, "planType") == "Fixed" ? "chỗ cố định" : "chỗ ngẫu nhiên",
+            slot = Str(p, "slotCode"),
+            plate = Str(p, "plateNumber"),
+            from = Day(p, "startDate"),
+            until = Day(p, "endDate"),
+            monthly_fee = Money.Format(Num(p, "monthlyFee")),
+            status = Str(p, "status")
+        }).ToList()
+    };
+}
+
+public sealed class GetMyLoyaltyTool(IParkingBackendClient backend) : MyDataTool(backend)
+{
+    public override string Name => "get_my_loyalty";
+    public override string Description => "Điểm thưởng SPACEIN của người dùng: điểm hiện có, hạng, điểm cần để lên hạng, điểm tối thiểu để đổi. Dùng khi hỏi \"mình có bao nhiêu điểm\", \"hạng gì\".";
+    public override JsonObject? Parameters { get; } = ObjectOf();
+    protected override string Path => "api/v1/wallet/loyalty";
+
+    protected override object Shape(JsonElement d) => new
+    {
+        points = Num(d, "availablePoints"),
+        tier = Str(d, "tier"),
+        next_tier = Str(d, "nextTier"),
+        next_tier_target_points = Num(d, "nextTierTargetPoints"),
+        minimum_redeem_points = Num(d, "minimumRedeemPoints")
+    };
+}
+
+public sealed class GetMyVouchersTool(IParkingBackendClient backend) : MyDataTool(backend)
+{
+    public override string Name => "get_my_vouchers";
+    public override string Description => "Voucher giảm giá người dùng đang có: mã, giảm bao nhiêu, đơn tối thiểu, hạn dùng, trạng thái.";
+    public override JsonObject? Parameters { get; } = ObjectOf();
+    protected override string Path => "api/v1/wallet/loyalty/vouchers";
+
+    protected override object Shape(JsonElement data) => new
+    {
+        vouchers = Items(data, 10).Select(v => new
+        {
+            code = Str(v, "code"),
+            title = Str(v, "title"),
+            discount = Money.Format(Num(v, "discountAmount")),
+            min_order = Money.Format(Num(v, "minOrderAmount")),
+            expires = Day(v, "expiresAt"),
+            status = Str(v, "status")
+        }).ToList()
+    };
+}
+
+public sealed class GetMyNotificationsTool(IParkingBackendClient backend) : MyDataTool(backend)
+{
+    public override string Name => "get_my_notifications";
+    public override string Description => "Các thông báo gần nhất của người dùng (tiêu đề, nội dung, đã đọc chưa). Dùng khi hỏi \"có thông báo gì mới\".";
+    public override JsonObject? Parameters { get; } = ObjectOf();
+    protected override string Path => "api/v1/notifications?page=1&pageSize=5";
+
+    protected override object Shape(JsonElement data) => new
+    {
+        notifications = Items(data, 5).Select(n => new
+        {
+            title = Str(n, "title"),
+            body = Str(n, "body"),
+            read = Str(n, "isRead") == "True" || Str(n, "isRead") == "true",
+            at = Day(n, "createdAt")
+        }).ToList()
+    };
+}
