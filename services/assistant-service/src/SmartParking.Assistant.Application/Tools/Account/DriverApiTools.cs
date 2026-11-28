@@ -54,24 +54,29 @@ internal static class JsonArrays
 public sealed class GetMyParkingHistoryTool(IParkingBackendClient backend) : MyDataTool(backend)
 {
     public override string Name => "get_my_parking_history";
-    public override string Description => "Lịch sử các lượt gửi xe đã xong của người dùng: bãi/ô, giờ vào–ra, thời gian, phí đã trả. Chỉ có 10 lượt gần nhất (không lọc theo tháng). Dùng khi hỏi \"tuần trước mình gửi ở đâu\", \"mấy lần gửi gần đây tốn bao nhiêu\".";
+    public override string Description => "Lịch sử đặt chỗ gần nhất của người dùng (10 lượt): bãi, ô, xe, giờ bắt đầu–kết thúc, số tiền, trạng thái. Dùng khi hỏi \"tuần trước mình đặt ở đâu\", \"mấy lần đặt gần đây tốn bao nhiêu\".";
     public override JsonObject? Parameters { get; } = ObjectOf();
-    protected override string Path => "api/v1/sessions/history?page=1&pageSize=10";
+    // The driver's own reservations: sessions/history is for lot staff only (Roles = LotOperators, live run 28/11)
+    protected override string Path => "api/v1/reservations/mine?page=1&pageSize=10";
 
     protected override object Shape(JsonElement data)
     {
-        var sessions = Items(data, 10).Select(s => new
+        var items = Items(data, 10).ToList();
+        return new
         {
-            code = Str(s, "sessionCode"),
-            plate = Str(s, "entryLicensePlate"),
-            slot = Str(s, "slotCode"),
-            check_in = $"{Str(s, "checkInDate")} {Str(s, "checkInTime")}".Trim(),
-            check_out = $"{Str(s, "checkOutDate")} {Str(s, "checkOutTime")}".Trim(),
-            duration = Str(s, "totalDuration"),
-            fee = Money.Format(Num(s, "totalFee")),
-            status = Str(s, "status")
-        }).ToList();
-        return new { sessions, total_fee_of_these_10 = Money.Format(Items(data, 10).Sum(s => Num(s, "totalFee"))) };
+            reservations = items.Select(r => new
+            {
+                code = Str(r, "reservationCode"),
+                lot = Str(r, "parkingLotName"),
+                slot = Str(r, "slotCode"),
+                plate = Str(r, "plateNumber"),
+                from = Day(r, "startTime"),
+                until = Day(r, "endTime"),
+                amount = Money.Format(Num(r, "totalAmount")),
+                status = Str(r, "status")
+            }).ToList(),
+            total_of_these_10 = Money.Format(items.Sum(r => Num(r, "totalAmount")))
+        };
     }
 }
 
