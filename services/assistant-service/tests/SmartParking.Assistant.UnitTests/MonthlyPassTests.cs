@@ -31,7 +31,20 @@ public class MonthlyPassTests
     [InlineData("đặt chỗ ngày 6 tháng 12")]   // a date
     [InlineData("tháng 12 có giảm giá không")]   // a calendar month
     [InlineData("gửi 2 tiếng")]
+    [InlineData("đặt chỗ ngày 5/2 năm nay")]   // review 28/11: was 24 months
+    [InlineData("tháng 2 năm sau")]
     public void No_months(string message) => Assert.Null(MonthMention.Find(message));
+
+    [Fact]
+    public async Task Owning_a_monthly_pass_elsewhere_keeps_an_hourly_booking()   // review 28/11
+    {
+        const string message = "mình có vé tháng ở bãi A rồi, đặt bãi #1 2 tiếng chiều nay";
+        var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 1, ["duration_minutes"] = 120 });
+
+        var outcome = await new ToolCallRepair(Backend).RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+    }
 
     [Theory]
     [InlineData(6, "Random", null)]

@@ -21,6 +21,9 @@ public sealed class Conversation(string id, string? userId)
     /// <summary>The corrected sentence of an open "Ý bạn là …?" question: a typed "đúng" sends it on.</summary>
     public string? PendingCorrection { get; set; }
 
+    /// <summary>The sentences the open "Ý bạn là …?" offered: sending one of them (chip or yes) is never asked again.</summary>
+    public IReadOnlyList<string> OfferedCorrections { get; set; } = [];
+
     /// <summary>Serialises requests of the same conversation (two tabs must not overwrite each other's history).</summary>
     public SemaphoreSlim Gate { get; } = new(1, 1);
 

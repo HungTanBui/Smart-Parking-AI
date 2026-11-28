@@ -506,4 +506,19 @@ public class AssistantOrchestratorTests
         Assert.Equal(DidYouMean.AskAgainReply, no.Reply);
     }
 
+
+    [Fact]
+    public async Task A_confirmed_address_is_not_asked_again()   // review 28/11: an exact address used to loop
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        var asked = await orch.ChatAsync(new ChatTurnInput("bãi ở 72 Lê Thánh Tôn còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.StartsWith("Ý bạn là", asked.Reply);
+
+        llm.Enqueue(QueueLlm.Text("Còn 12 chỗ."));
+        var chip = asked.Actions.First(a => a.Type == "quick_reply").Detail!;
+        var answered = await orch.ChatAsync(new ChatTurnInput(chip, asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal("Còn 12 chỗ.", answered.Reply);
+    }
+
 }

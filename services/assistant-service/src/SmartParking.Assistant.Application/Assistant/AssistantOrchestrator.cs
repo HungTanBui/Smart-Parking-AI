@@ -143,17 +143,19 @@ public sealed class AssistantOrchestrator
         try
         {
             // "Ý bạn là …?" (plan 27/11): answered without the model; a yes sends the corrected sentence on instead of the typed one
-            if (conversation.PendingCorrection is { } corrected)
-            {
-                conversation.PendingCorrection = null;
+            var offered = conversation.OfferedCorrections;
+            var single = conversation.PendingCorrection;
+            (conversation.PendingCorrection, conversation.OfferedCorrections) = (null, []);
+            if (offered.Count > 0)
                 switch (DidYouMean.Answer(input.Message))
                 {
-                    case true: input = input with { Message = corrected }; break;
+                    case true when single is not null: input = input with { Message = single }; break;
                     case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
                 }
-            }
-            if (await DidYouMeanAsync(input.Message, ct) is { } question)
+            // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
+            if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
             {
+                conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
                 if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
                 var asked = Synthetic(conversation, question.Reply, stopwatch);
                 asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));

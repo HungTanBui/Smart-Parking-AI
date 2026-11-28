@@ -33,6 +33,9 @@ public static partial class DidYouMean
     [GeneratedRegex(@"\b(?:bai|nha xe|giu xe|gui xe|do xe|parking|ham xe)\b")]
     private static partial Regex LotCue();
 
+    // Real phrases that fold like an intent phrase: never a misspelling of it
+    private static readonly string[] CorrectLookalikes = ["bãi đó"];
+
     [GeneratedRegex(@"[\p{L}\p{N}/]+")]
     private static partial Regex WordRegex();
 
@@ -46,6 +49,7 @@ public static partial class DidYouMean
         message = message.Normalize();   // NFC: one char per letter, so indexes in the lower-cased copy fit the message
         var words = WordRegex().Matches(message.ToLowerInvariant()).Select(m => (m.Value, m.Index, m.Length)).ToList();
         if (words.Count == 0) return null;
+        // Typing without diacritics at all is asked back for names (Khôi 27/11) but not for everyday phrases like "bai do"
         var hasDiacritics = TextSearch.Fold(message) != message.ToLowerInvariant().Replace('đ', 'd');
         var windows = new Dictionary<(int, int), (string Text, string Folded)>();
         // Lot and area names are common words ("Khiêm", "Thành Đạt"): only a sentence about a lot is checked against them.
@@ -80,7 +84,8 @@ public static partial class DidYouMean
                 var distance = folded == targetFolded ? 0 : k == 1 ? null : WordTypos(folded, targetFolded);
                 if (distance is null) continue;
                 // Typing without diacritics at all is asked back for names (Khôi 27/11) but not for everyday phrases like "bai do".
-                if (target.Kind == Kind.Intent && distance == 0 && !hasDiacritics) continue;
+                // "bãi đó" (that lot) folds to "bãi đỗ" but is correct speech; "Bài Đỗ" is not a word and is asked (Khôi 28/11, review 28/11)
+                if (target.Kind == Kind.Intent && distance == 0 && (!hasDiacritics || CorrectLookalikes.Any(text.EndsWith))) continue;
                 hits.Add((target, start, end, distance.Value));
             }
         }
