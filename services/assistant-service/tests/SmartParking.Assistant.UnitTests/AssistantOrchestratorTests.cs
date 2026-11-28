@@ -346,7 +346,7 @@ public class AssistantOrchestratorTests
             QueueLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow:yyyy-MM-dd'T'HH:mm}}","duration_minutes":60}""")),
             QueueLlm.Text("Đã soạn bản nháp."));
 
-        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi", null, AssistantChannel.Text, null), CancellationToken.None);
+        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi 2 giờ chiều mai, 1 tiếng", null, AssistantChannel.Text, null), CancellationToken.None);
         var actionId = Assert.Single(chat.PendingActions).Id;
 
         user.UserId = null;
