@@ -413,7 +413,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         Assert.StartsWith("Vì an toàn, bạn đừng gửi số thẻ", data.GetProperty("reply").GetString());
 
         factory.Llm.Enqueue(ScriptedLlm.Text("Mình đây."));
-        await Chat(client, new { message = "chào bạn", conversationId = data.GetProperty("conversationId").GetString() });
+        await Chat(client, new { message = "bạn có thể giúp gì?", conversationId = data.GetProperty("conversationId").GetString() });
         Assert.DoesNotContain(factory.Llm.Requests.Single().Messages, m => m.Text?.Contains("4111") == true);
     }
 
@@ -506,11 +506,38 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
     // ───────────────────────── server-side speech ─────────────────────────
 
+    [Theory]
+    [InlineData("  HI!  ", null)]
+    [InlineData("hello", null)]
+    [InlineData("Xin chào!", "user001")]
+    [InlineData("chào bạn", "user001")]
+    public async Task A_standalone_greeting_answers_without_calling_the_model(string message, string? userId)
+    {
+        factory.Llm.Enqueue();
+
+        var data = (await Chat(Client(userId), new { message })).GetProperty("data");
+
+        Assert.StartsWith("Chào bạn!", data.GetProperty("reply").GetString());
+        Assert.False(data.GetProperty("isAiGenerated").GetBoolean());
+        Assert.False(data.GetProperty("degraded").GetBoolean());
+        Assert.Empty(factory.Llm.Requests);
+    }
+
+    [Fact]
+    public async Task A_message_with_a_greeting_and_a_question_still_uses_the_model()
+    {
+        factory.Llm.Enqueue(ScriptedLlm.Text("Mình là trợ lý của SPACEIN."));
+
+        var data = (await Chat(Client(null), new { message = "Hi, bạn có thể giúp gì?" })).GetProperty("data");
+
+        Assert.Equal("Mình là trợ lý của SPACEIN.", data.GetProperty("reply").GetString());
+        Assert.Single(factory.Llm.Requests);
+    }
+
     [Fact]
     public async Task Speech_streams_once_then_serves_the_cached_clip()
     {
         var client = Client();
-        factory.Llm.Enqueue(ScriptedLlm.Text("Chào bạn, mình là trợ lý bãi đỗ xe."));
         var speechId = (await Chat(client, new { message = "chào bạn" })).GetProperty("data").GetProperty("speechId").GetString();
 
         var first = await client.GetAsync($"/api/assistant/speech/{speechId}");

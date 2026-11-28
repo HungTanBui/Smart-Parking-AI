@@ -87,6 +87,18 @@ public sealed class AssistantOrchestrator
         if (PaymentCardGuard.LooksLikeCard(input.Message))
             return new AssistantTurnResult { ConversationId = conversation.Id, Reply = PaymentCardGuard.Reply, ReplyIsSynthetic = true };
 
+        if (input.Message.Trim().TrimEnd('.', '!', '?', ',').TrimEnd().ToLowerInvariant() is
+            "hi" or "hello" or "hey" or "chào" or "chào bạn" or "chào navi" or "xin chào" or "xin chao")
+        {
+            return new AssistantTurnResult
+            {
+                ConversationId = conversation.Id,
+                Reply = "Chào bạn! Mình là Navi, trợ lý của SPACEIN. Bạn cần tìm bãi đỗ, xem giá hay đặt chỗ?",
+                ReplyIsSynthetic = true,
+                ElapsedMs = stopwatch.ElapsedMilliseconds
+            };
+        }
+
         await conversation.Gate.WaitAsync(ct);
         try
         {
