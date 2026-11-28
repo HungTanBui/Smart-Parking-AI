@@ -521,4 +521,19 @@ public class AssistantOrchestratorTests
         Assert.Equal("Còn 12 chỗ.", answered.Reply);
     }
 
+
+    [Fact]
+    public async Task A_reply_never_claims_a_draft_that_was_not_made()   // live run 28/11
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Vé tháng 6 tháng là 12.000.000đ. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("vé tháng bao nhiêu", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Empty(turn.PendingActions);
+        Assert.Contains("12.000.000đ", turn.Reply);
+        Assert.DoesNotContain("Xác nhận", turn.Reply);
+        Assert.EndsWith(ReplyGuard.NoDraftReply, turn.Reply);
+    }
+
 }

@@ -205,7 +205,21 @@ public static partial class ReplyGuard
     [GeneratedRegex(@"(?<verb>còn|đã hết|hết)\s+(?:\*\*)?(?:(?<n>\d+)(?:/(?<m>\d+))?(?:\*\*)?\s+)?chỗ(?<free>\s+trống)?|còn trống(?!\s+\d)", RegexOptions.IgnoreCase)]
     private static partial Regex SpotClaim();
 
-    private const string UnknownSpotsNote = " (Hệ thống tạm chưa lấy được số chỗ, bạn hỏi lại sau ít phút nhé.)";
+    public const string NoDraftReply = "Mình chưa soạn bản nháp nào. Bạn muốn đăng ký hay đặt chỗ thì nhắn mình để mình soạn bản nháp nhé.";
+
+    /// <summary>The reply talks about a draft to confirm: only true when one was really drafted.</summary>
+    public static bool ClaimsDraft(string reply) => TextSearch.Fold(reply).Contains("ban nhap");
+
+    /// <summary>The reply without its sentences about a draft or a Confirm button; the rest (prices, details) is kept.</summary>
+    public static string WithoutDraftClaims(string reply)
+    {
+        var kept = Regex.Split(reply, @"(?<=[.!?])\s+|\n+")
+            .Where(s => s.Trim().Length > 0 && TextSearch.Fold(s) is var f && !f.Contains("ban nhap") && !f.Contains("xac nhan"))
+            .ToList();
+        return kept.Count == 0 ? NoDraftReply : string.Join(" ", kept) + " " + NoDraftReply;
+    }
+
+    private const string UnknownSpotsNote =" (Hệ thống tạm chưa lấy được số chỗ, bạn hỏi lại sau ít phút nhé.)";
 
     /// <summary>
     /// For a turn whose lot results had no spot count (spots_note): the fine-tuned model ignores the note and still says
