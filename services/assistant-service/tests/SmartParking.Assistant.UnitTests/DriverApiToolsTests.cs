@@ -33,8 +33,8 @@ public class DriverApiToolsTests
 
     public static TheoryData<string, string, string, string> Cases => new()
     {
-        { "history", """{"success":true,"data":{"items":[{"sessionCode":"S-1","entryLicensePlate":"51K-123.45","slotCode":"A01","checkInDate":"20/11/2026","checkInTime":"08:00","checkOutDate":"20/11/2026","checkOutTime":"10:00","totalDuration":"2 giờ","totalFee":40000,"status":"Completed","checkInStaffName":"Nhân viên A"}]}}""",
-            "/api/v1/sessions/history", "40.000đ" },
+        { "history", """{"success":true,"data":{"items":[{"reservationCode":"RES-1","parkingLotName":"Bãi A","slotCode":"A01","plateNumber":"51K-123.45","startTime":"2026-11-20T01:00:00Z","endTime":"2026-11-20T03:00:00Z","totalAmount":40000,"status":"Completed","customerName":"Nhân viên A"}]}}""",
+            "/api/v1/reservations/mine", "40.000đ" },
         { "passes", """{"success":true,"data":[{"subscriptionCode":"SUB-1","parkingLotName":"Bãi A","planType":"Fixed","slotCode":"M01","plateNumber":"51K-123.45","startDate":"2026-11-01T00:00:00Z","endDate":"2026-12-01T00:00:00Z","monthlyFee":1500000,"status":"Active"}]}""",
             "/api/v1/subscriptions/me", "chỗ cố định" },
         { "loyalty", """{"success":true,"data":{"availablePoints":1200,"lifetimePoints":3000,"tier":"Gold","nextTier":"Platinum","nextTierTargetPoints":5000,"minimumRedeemPoints":100}}""",
