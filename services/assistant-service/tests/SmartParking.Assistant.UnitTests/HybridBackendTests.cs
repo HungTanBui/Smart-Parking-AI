@@ -1146,7 +1146,9 @@ public class HybridBackendTests
             ["api/v1/reservations/pending"] = (HttpStatusCode.Created, ReservationJson("Pending"))
         });
         var client = SignedInClient(backend);
-        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", DateTimeOffset.UtcNow.AddMinutes(5), 120);
+        // 09:00 tomorrow (Vietnam): "now + 5 min" run after 20:00 crossed the 22:00 overnight window and added 50.000đ
+        var tomorrow = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7)).Date.AddDays(1).AddHours(9);
+        var request = new ReservationRequest(NguyenHueLot.Id, "51K-123.45", new DateTimeOffset(tomorrow, TimeSpan.FromHours(7)), 120);
 
         // Act
         var draft = await client.ValidateReservationAsync("u1", request, CancellationToken.None);

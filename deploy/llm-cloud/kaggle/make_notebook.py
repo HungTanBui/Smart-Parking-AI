@@ -30,7 +30,7 @@ def code(text):
 md("""
 # Smart Parking – máy chủ model trợ lý (Kaggle GPU + ngrok)
 
-Chạy model fine-tune của Khôi (`smartparking-qwen-v6-step260`, Qwen2.5-7B Q4_K_M) bằng Ollama trên GPU T4, mở ra
+Chạy model fine-tune của Khôi (`smartparking-qwen-v7-step260`, Qwen2.5-7B Q4_K_M) bằng Ollama trên GPU T4, mở ra
 ngoài qua ngrok với **domain cố định**, có khoá `Bearer` chặn người lạ. Assistant chỉ cần:
 
 ```
@@ -45,9 +45,9 @@ quota GPU (30 giờ/tuần).
 
 code(f"""
 # ── Cấu hình ──
-MODEL_NAME = "smartparking-qwen-v6-step260"          # trùng LOCAL_LLM_MODEL của assistant
-DRIVE_FILE_ID = "1cON50K6ftDdBY-SLSmNgJ8Vid-LucmXl"  # Drive của Khôi: smartparking-qwen-v6-step260-q4_k_m.gguf
-GGUF_SHA256 = "1be90ddc55c1c7b328b45ec3c046b990101594bb9ae0047210a6f829a0fcfd81"
+MODEL_NAME = "smartparking-qwen-v7-step260"          # trùng LOCAL_LLM_MODEL của assistant
+DRIVE_FILE_ID = "1u86Y0AfkTxa37VA6RC2yTj6tao4kUjsr"  # Drive của Khôi: smartparking-qwen-v7-step260-q4_k_m.gguf
+GGUF_SHA256 = "543d09d556de9bc0a40f3ddeef11e0039aaf17f8b534edb25549f7ff766e1b53"
 NGROK_DOMAIN = "unstained-debi-unannulled.ngrok-free.dev"
 RUN_HOURS = 6        # tự tắt sau N giờ (tối đa ~11.5 vì Kaggle cắt ở 12 giờ) – tiết kiệm quota GPU
 IDLE_MINUTES = 30    # không có request chat nào trong N phút → tự tắt (Cloudflare Worker sẽ bật lại khi có tin nhắn)
