@@ -16,15 +16,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Ollama writes log lines to stderr (e.g. "starting Ollama" when it starts the server); under "Stop" PowerShell 5.1 turns
+# that into a terminating error (29/11: the v7 import died at `ollama list`), so its reads below discard stderr.
 $ollama = Join-Path $env:LOCALAPPDATA "Programs\Ollama\ollama.exe"
 if (-not (Test-Path $ollama)) { $ollama = (Get-Command ollama).Source }
 if (-not (Test-Path $Gguf)) { throw "GGUF file not found: $Gguf" }
 
 # Take the base model's Modelfile (TEMPLATE, stop tokens...) and replace the FROM line with the fine-tuned GGUF.
 # Pull the base model only when missing (pull always queries the registry → can hang on a slow network).
-$installed = (& $ollama list) -join "`n"
-if ($installed -notmatch [regex]::Escape($BaseModel)) { & $ollama pull $BaseModel | Out-Null }
-$base = (& $ollama show $BaseModel --modelfile) -join "`n"
+$installed = (& $ollama list 2>$null) -join "`n"
+if ($installed -notmatch [regex]::Escape($BaseModel)) { & $ollama pull $BaseModel 2>$null | Out-Null }
+$base = (& $ollama show $BaseModel --modelfile 2>$null) -join "`n"
 $lines = $base -split "`n" | Where-Object { $_ -notmatch '^\s*FROM\s' -and $_ -notmatch '^\s*PARAMETER\s+(num_ctx|temperature)\s' }
 $modelfile = @("FROM $((Resolve-Path $Gguf).Path)") + $lines + @("PARAMETER num_ctx $NumCtx", "PARAMETER temperature 0.2")
 
