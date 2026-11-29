@@ -184,13 +184,60 @@ public sealed class HybridParkingBackendClient(
                 ?? throw new InvalidOperationException("fee-estimate returned no data");
             return BackendResult<FeeQuote>.Ok(LotTariff.FromEstimate(lot, estimate, durationMinutes, surge));
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
-            logger.LogWarning(ex, "Fee estimate of {Lot} failed; quoting Navi's own estimate from the tariff", lot.Code);
-            var quote = LotTariff.Calculate(lot, tariff, start, durationMinutes);
-            return BackendResult<FeeQuote>.Ok(quote with { Breakdown = [.. quote.Breakdown, NoPeakNote] });
+            // Real data only (Khôi 28/11): no number of Navi's own when the Backend cannot quote
+            logger.LogWarning(ex, "Fee estimate of {Lot} failed", lot.Code);
+            return BackendResult<FeeQuote>.Fail(PriceUnavailable, PriceUnavailableMessage);
         }
     }
+
+    public async Task<BackendResult<MonthlyPassQuote>> GetMonthlyPassQuoteAsync(int lotId, string planType, DateOnly start, int months, CancellationToken ct)
+    {
+        var cache = await LotsAsync(ct);
+        if (cache.Lots.FirstOrDefault(l => l.Id == lotId) is not { } lot || _ids.GuidOf(lotId) is not { } guid)
+            return BackendResult<MonthlyPassQuote>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{lotId}.");
+        try
+        {
+            var q = (await GetAsync<ApiEnvelope<BackendSubscriptionQuote>>(
+                $"api/v1/subscriptions/quote?lotId={guid}&planType={planType}&startDate={start:yyyy-MM-dd}&months={months}", null, ct))?.Data
+                ?? throw new InvalidOperationException("subscriptions/quote returned no data");
+            return BackendResult<MonthlyPassQuote>.Ok(new MonthlyPassQuote(lot.Id, lot.Name, q.PlanType, DateOnly.FromDateTime(q.StartDate),
+                DateOnly.FromDateTime(q.EndDate), q.Months, q.MonthlyFee, q.TotalAmount, q.RemainingRandomQuota));
+        }
+        catch (BackendRejectedException ex) { return BackendResult<MonthlyPassQuote>.Fail(ex.ErrorCode, ex.Message); }
+    }
+
+    public async Task<BackendResult<MonthlyPassInfo>> CreateMonthlyPassAsync(string userId, MonthlyPassRequest request, CancellationToken ct)
+    {
+        var lots = await GetParkingLotsAsync(ct);
+        if (lots.FirstOrDefault(l => l.Id == request.LotId) is not { } lot || _ids.GuidOf(lot.Id) is not { } guid)
+            return BackendResult<MonthlyPassInfo>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
+        var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
+        if (vehicle is null)
+            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn.");
+        var body = new
+        {
+            ParkingLotId = guid,
+            request.PlanType,
+            SlotId = (Guid?)null,   // the Backend assigns a fixed slot itself
+            PlateNumber = vehicle.PlateNumber,
+            VehicleType = vehicle switch { { IsElectric: true } => "ev", { VehicleType: VehicleCategories.Motorbike } => "moto", _ => "car4" },
+            StartDate = request.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            request.Months
+        };
+        var result = await SendForResultAsync<BackendSubscription>("api/v1/subscriptions", HttpMethod.Post, body, ct);
+        if (!result.Success) return BackendResult<MonthlyPassInfo>.Fail(result.ErrorCode!, result.ErrorMessage!);
+        var s = result.Value!;
+        return BackendResult<MonthlyPassInfo>.Ok(new MonthlyPassInfo(s.SubscriptionCode, s.ParkingLotName ?? lot.Name, s.PlanType,
+            DateOnly.FromDateTime(s.StartDate), DateOnly.FromDateTime(s.EndDate), s.TotalAmount, new DateTimeOffset(DateTime.SpecifyKind(s.HoldExpiresAt, DateTimeKind.Utc))));
+    }
+
+    private sealed record BackendSubscription(string SubscriptionCode, string? ParkingLotName, string PlanType, DateTime StartDate, DateTime EndDate,
+        long TotalAmount, DateTime HoldExpiresAt);
+
+    private sealed record BackendSubscriptionQuote(string PlanType, DateTime StartDate, DateTime EndDate, int Months, long MonthlyFee,
+        long TotalAmount, int? RemainingRandomQuota);
 
     /// <summary>Every active lot with its tariff, cached for a few seconds: one chat turn asks for lots several times.</summary>
     private async Task<LotCache> LotsAsync(CancellationToken ct)
@@ -426,6 +473,18 @@ public sealed class HybridParkingBackendClient(
         (await GetAsync<ApiEnvelope<BackendUnreadCount>>("api/v1/notifications/unread-count", RequireToken(), ct))?.Data?.Count
         ?? throw new InvalidOperationException("unread-count returned no data");
 
+    public async Task<JsonElement?> GetMineAsync(string path, CancellationToken ct) =>
+        (await GetAsync<JsonElement>(path, RequireToken(), ct)) is { ValueKind: JsonValueKind.Object } body && body.TryGetProperty("data", out var data)
+            ? data : null;
+
+    public async Task<BackendResult<JsonElement>> PostMineAsync(string path, object? body, CancellationToken ct)
+    {
+        var result = await SendForResultAsync<System.Text.Json.Nodes.JsonNode>(path, HttpMethod.Post, body ?? new { }, ct);
+        return result.Success
+            ? BackendResult<JsonElement>.Ok(JsonSerializer.SerializeToElement(result.Value))
+            : BackendResult<JsonElement>.Fail(result.ErrorCode!, result.ErrorMessage!);
+    }
+
     // A user id without a JWT (demo user) has no Backend account to read: the reply asks to sign in, it is not a session expiry
     private string RequireToken() => token.Current ?? throw new UnauthorizedAccessException("No user token to read personal data with");
 
@@ -501,7 +560,8 @@ public sealed class HybridParkingBackendClient(
 
         if (!(await LotsAsync(ct)).Pricing.TryGetValue(lot.Id, out var tariff))
             return BackendResult<ReservationDraft>.Fail("NO_TARIFF", $"{lot.Name} chưa có bảng giá trên hệ thống.");
-        var fee = await ReservationQuoteAsync(lot, lotGuid, tariff, request, end, bearer, ct);
+        if (await ReservationQuoteAsync(lot, lotGuid, tariff, request, end, bearer, ct) is not { } fee)
+            return BackendResult<ReservationDraft>.Fail(PriceUnavailable, PriceUnavailableMessage);
         return BackendResult<ReservationDraft>.Ok(new ReservationDraft(lot, vehicle.PlateNumber, request.StartTime, end, fee) { Vehicle = vehicle });
     }
 
@@ -509,7 +569,7 @@ public sealed class HybridParkingBackendClient(
     /// Booking's own quote, peak-hour surcharge included, so the draft shows what the user will be charged. If that API fails,
     /// Navi's tariff calculation, which says the surcharge is not in it rather than showing a short total as exact.
     /// </summary>
-    private async Task<FeeQuote> ReservationQuoteAsync(ParkingLotInfo lot, Guid lotGuid, BackendPricing tariff, ReservationRequest request,
+    private async Task<FeeQuote?> ReservationQuoteAsync(ParkingLotInfo lot, Guid lotGuid, BackendPricing tariff, ReservationRequest request,
         DateTimeOffset end, string? bearer, CancellationToken ct)
     {
         try
@@ -521,13 +581,13 @@ public sealed class HybridParkingBackendClient(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
-            logger.LogWarning(ex, "Reservation quote of {Lot} failed; showing Navi's tariff estimate", lot.Code);
-            var fee = LotTariff.ReservationFee(lot, tariff, request.StartTime, request.DurationMinutes);
-            return fee with { Breakdown = [.. fee.Breakdown, NoPeakNote] };
+            logger.LogWarning(ex, "Reservation quote of {Lot} failed", lot.Code);
+            return null;
         }
     }
 
-    internal const string NoPeakNote = "Mình chưa lấy được giá từ hệ thống nên số này chưa tính phụ phí giờ cao điểm (nếu có); số chính xác hiện khi thanh toán.";
+    internal const string PriceUnavailable = "PRICE_UNAVAILABLE";
+    internal const string PriceUnavailableMessage = "Mình chưa lấy được giá từ hệ thống lúc này nên chưa báo số tiền được. Bạn thử lại sau ít phút nhé.";
 
     public async Task<BackendResult<ReservationInfo>> CreateReservationAsync(string userId, ReservationRequest request, CancellationToken ct)
     {

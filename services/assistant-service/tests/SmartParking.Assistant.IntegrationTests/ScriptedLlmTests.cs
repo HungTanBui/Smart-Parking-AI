@@ -119,6 +119,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ["Llm:Providers:1"] = "Disabled",
                 ["Backend:Mode"] = "Mock",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["MockData:EstimateDirections"] = "true",
                 ["SerpApi:ApiKey"] = "",
                 ["Assistant:IncludeDebugInfo"] = "true",
@@ -628,6 +629,7 @@ public class ExpiredDraftTests
                 ["Llm:Providers:0"] = "Local",
                 ["Backend:Mode"] = "Mock",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["Tts:Enabled"] = "false",
                 ["Assistant:PendingActionTtlMinutes"] = "0"
             }));
