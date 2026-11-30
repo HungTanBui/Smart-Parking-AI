@@ -1,6 +1,6 @@
 # llm-cloud – the assistant model on a free cloud GPU
 
-Runs the fine-tuned assistant model (`smartparking-qwen-v6-step260`, Qwen2.5-7B Q4_K_M, see `models/Modelfile`) on a
+Runs the fine-tuned assistant model (`smartparking-qwen-v7-step260`, Qwen2.5-7B Q4_K_M, see `models/Modelfile`) on a
 **Kaggle GPU** and exposes it to the whole team through a **Cloudflare Worker** with a fixed URL. Team members only set
 two variables – no Ollama, no 4.4 GB download (user guide: `docs/HUONG_DAN_AI.md` section 12).
 
