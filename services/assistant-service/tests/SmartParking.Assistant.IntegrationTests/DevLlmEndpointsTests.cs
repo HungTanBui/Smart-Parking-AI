@@ -24,6 +24,7 @@ public class DevLlmEndpointsTests(DevLlmEndpointsTests.Factory factory) : IClass
                 ["Llm:Providers:1"] = "Disabled",
                 ["Backend:Mode"] = "Mock",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["Tts:Enabled"] = "false",
                 ["SerpApi:ApiKey"] = "",
                 ["LocalLlm:BaseUrl"] = "http://127.0.0.1:9/v1/",

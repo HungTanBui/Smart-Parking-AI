@@ -22,6 +22,14 @@ public static partial class UntrustedText
     [GeneratedRegex(@"https?://\S+|\bwww\.\S+|(?<![\w.])(?:\+?84|0)(?:[ .-]?\d){8,10}(?!\d)|(?<![\w.])\d{9,16}(?!\d)", RegexOptions.IgnoreCase)]
     private static partial Regex Contact();
 
+    /// <summary>
+    /// Makes Backend free text safe to hand to the model: content up to the first instruction-like marker is kept (the marker's whole
+    /// sentence is dropped for a word marker), links/phones/account numbers are removed and the result is capped at
+    /// <paramref name="maxLength"/>.
+    /// </summary>
+    /// <param name="text">The raw free text; null or blank gives an empty string.</param>
+    /// <param name="maxLength">The maximum number of characters kept before an ellipsis is added.</param>
+    /// <returns>The cleaned text, empty when nothing safe is left.</returns>
     public static string Clean(string? text, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(text)) return "";

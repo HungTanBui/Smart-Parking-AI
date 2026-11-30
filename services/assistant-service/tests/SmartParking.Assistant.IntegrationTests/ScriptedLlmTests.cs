@@ -119,6 +119,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ["Llm:Providers:1"] = "Disabled",
                 ["Backend:Mode"] = "Mock",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["MockData:EstimateDirections"] = "true",
                 ["SerpApi:ApiKey"] = "",
                 ["Assistant:IncludeDebugInfo"] = "true",
@@ -195,7 +196,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T13:00","duration_minutes":120}""")),
             ScriptedLlm.Text("Mình đã soạn bản nháp đặt chỗ, bạn bấm Xác nhận trên màn hình nhé."));
 
-        var body = await Chat(client, new { message = "giúp mình giữ một chỗ cho xe điện nhé" });
+        var body = await Chat(client, new { message = "giúp mình giữ một chỗ cho xe điện lúc 1 giờ chiều mai, 2 tiếng nhé" });
         var data = body.GetProperty("data");
 
         Assert.Equal(["get_my_vehicles", "get_parking_lots", "prepare_reservation"], ToolNames(data));
@@ -237,7 +238,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bản nháp đã sẵn sàng."));
-        var data = (await Chat(client, new { message = "giữ chỗ giúp mình" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "giữ chỗ giúp mình 7 giờ tối mai, 1 tiếng" })).GetProperty("data");
         var conversation = data.GetProperty("conversationId").GetString();
         var url = $"/api/assistant/conversations/{conversation}/actions/{data.GetProperty("pendingActions")[0].GetProperty("id").GetString()}/confirm";
 
@@ -279,7 +280,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Mình đã đặt chỗ thành công cho bạn."));
-        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình" })).GetProperty("data");
+        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình 7 giờ tối mai, 1 tiếng" })).GetProperty("data");
         Assert.StartsWith("Mình đã soạn **bản nháp**", draft.GetProperty("reply").GetString());
         Assert.Equal(1, draft.GetProperty("pendingActions").GetArrayLength());
     }
@@ -341,7 +342,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ("prepare_reservation", $$"""{"lot_id":4,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bãi này đang đầy, bạn chọn bãi khác nhé."));
 
-        var data = (await Chat(client, new { message = "làm giúp mình" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "làm giúp mình lúc 10 giờ sáng mai, 1 tiếng" })).GetProperty("data");
 
         // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate.
         Assert.Equal("VEHICLE_CHOICE_NEEDED,LOT_NOT_LOOKED_UP,MISSING_RESERVATION_ID,RESERVATION_NOT_FOUND,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",
@@ -456,7 +457,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         Assert.StartsWith("Vì an toàn, bạn đừng gửi số thẻ", data.GetProperty("reply").GetString());
 
         factory.Llm.Enqueue(ScriptedLlm.Text("Mình đây."));
-        await Chat(client, new { message = "chào bạn", conversationId = data.GetProperty("conversationId").GetString() });
+        await Chat(client, new { message = "bạn có thể giúp gì?", conversationId = data.GetProperty("conversationId").GetString() });
         Assert.DoesNotContain(factory.Llm.Requests.Single().Messages, m => m.Text?.Contains("4111") == true);
     }
 
@@ -549,11 +550,38 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
     // ───────────────────────── server-side speech ─────────────────────────
 
+    [Theory]
+    [InlineData("  HI!  ", null)]
+    [InlineData("hello", null)]
+    [InlineData("Xin chào!", "user001")]
+    [InlineData("chào bạn", "user001")]
+    public async Task A_standalone_greeting_answers_without_calling_the_model(string message, string? userId)
+    {
+        factory.Llm.Enqueue();
+
+        var data = (await Chat(Client(userId), new { message })).GetProperty("data");
+
+        Assert.StartsWith("Chào bạn!", data.GetProperty("reply").GetString());
+        Assert.False(data.GetProperty("isAiGenerated").GetBoolean());
+        Assert.False(data.GetProperty("degraded").GetBoolean());
+        Assert.Empty(factory.Llm.Requests);
+    }
+
+    [Fact]
+    public async Task A_message_with_a_greeting_and_a_question_still_uses_the_model()
+    {
+        factory.Llm.Enqueue(ScriptedLlm.Text("Mình là trợ lý của SPACEIN."));
+
+        var data = (await Chat(Client(null), new { message = "Hi, bạn có thể giúp gì?" })).GetProperty("data");
+
+        Assert.Equal("Mình là trợ lý của SPACEIN.", data.GetProperty("reply").GetString());
+        Assert.Single(factory.Llm.Requests);
+    }
+
     [Fact]
     public async Task Speech_streams_once_then_serves_the_cached_clip()
     {
         var client = Client();
-        factory.Llm.Enqueue(ScriptedLlm.Text("Chào bạn, mình là trợ lý bãi đỗ xe."));
         var speechId = (await Chat(client, new { message = "chào bạn" })).GetProperty("data").GetProperty("speechId").GetString();
 
         var first = await client.GetAsync($"/api/assistant/speech/{speechId}");
@@ -601,6 +629,7 @@ public class ExpiredDraftTests
                 ["Llm:Providers:0"] = "Local",
                 ["Backend:Mode"] = "Mock",
                 ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
                 ["Tts:Enabled"] = "false",
                 ["Assistant:PendingActionTtlMinutes"] = "0"
             }));

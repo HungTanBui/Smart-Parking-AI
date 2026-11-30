@@ -35,11 +35,20 @@ internal sealed record BackendDynamicPricing(bool Active, decimal Multiplier, st
 }
 
 // GET /api/v1/sessions/fee-estimate (Sprint 4): the Session service's own calculator at the normal price (multiplier 1).
-internal sealed record BackendFeeEstimate(long FeeVnd, BackendFeeBreakdown Breakdown, BackendFeePricing Pricing);
+// Since BE 20–25/11 FeeVnd includes the peak-hour surcharge, itemised in PeakLines (one per peak window the stay touches).
+internal sealed record BackendFeeEstimate(long FeeVnd, BackendFeeBreakdown Breakdown, BackendFeePricing Pricing,
+    IReadOnlyList<BackendPeakLine>? PeakLines = null);
 
 internal sealed record BackendFeeBreakdown(
     bool GraceApplied, long FirstBlockFeeVnd, long ExtraHours, long HourlyFeeVnd, long ExtendedBlocks, long ExtendedFeeVnd,
-    long BaseFeeVnd, int OvernightPeriods, long OvernightFeeVnd);
+    long BaseFeeVnd, int OvernightPeriods, long OvernightFeeVnd, long PeakSurchargeVnd = 0, int PeakMinutes = 0);
+
+// Same JSON shape in Booking and Session (PeakLineDto): Label is already Vietnamese, e.g. "Giờ cao điểm 17:00–19:00 (T2 23/11)".
+internal sealed record BackendPeakLine(string Label, int Minutes, decimal Multiplier, long Amount);
+
+// GET /api/v1/reservations/quote: what Booking will charge for the reservation, peak surcharge included.
+internal sealed record BackendReservationQuote(long TotalAmount, long BaseAmount = 0, long PeakSurcharge = 0, long OvernightAmount = 0,
+    int PeakMinutes = 0, int OvernightPeriods = 0, IReadOnlyList<BackendPeakLine>? PeakLines = null);
 
 internal sealed record BackendFeePricing(
     bool HasTariff, int GraceMinutes, int FirstBlockMinutes, long FirstBlockPriceVnd, long HourlyPriceVnd, int ExtendedBlockMinutes,
@@ -74,7 +83,6 @@ internal static class BackendLotMapper
     {
         var amenities = lot.Amenities ?? [];
         var hours = lot.Is24Hours || lot.OpenTime is null || lot.CloseTime is null ? "24/7" : $"{lot.OpenTime}–{lot.CloseTime}";
-        var isNguyenHue = lot.Code == NguyenHueLot.Code;
         return new ParkingLotInfo(
             id, lot.Code, lot.Name, lot.Address, lot.Latitude, lot.Longitude,
             lot.Slots?.Total ?? 0, lot.Slots?.Available ?? 0,
@@ -85,17 +93,17 @@ internal static class BackendLotMapper
             IsOpenNow: lot.IsActive && lot.Status == "Open" && IsWithinHours(lot, now),
             HasEvCharging: amenities.Contains("EvCharging") || chargingSlots is { Total: > 0 },
             HasCoveredRoof: lot.IsCovered,
-            HasElevator: isNguyenHue)
+            HasElevator: amenities.Contains("Elevator"))   // what the lot lists, never assumed for a known lot
         {
             SpotsUnknown = lot.Slots is not { Total: > 0 },   // a lot created without its slot layout yet has nothing to count
             PriceNote = pricing is null ? "chưa có bảng giá" : PriceNote(pricing, dynamic),
             // No tariff: say so, or the lot view reads HourlyRate 0 as "free overnight" (live test 22/10/2026, lot B)
             OvernightNote = pricing is null ? "chưa có bảng giá" : OvernightNote(pricing),
             // Lot staff write the description and every driver asking about the lot reads it through the model
-            Rules = isNguyenHue ? NguyenHueLot.HouseRules : UntrustedText.Clean(lot.Description, 400) is { Length: > 0 } rules ? rules : null,
+            Rules = UntrustedText.Clean(lot.Description, 400) is { Length: > 0 } rules ? rules : null,
             VehicleTypes = (lot.SupportedVehicleTypes ?? []).Select(VehicleCategories.FromVehicleType).Distinct().DefaultIfEmpty(VehicleCategories.Car).ToList(),
             Area = Area(lot.Address),
-            Phone = lot.ContactPhone ?? (isNguyenHue ? NguyenHueLot.Phone : null),
+            Phone = lot.ContactPhone,   // only what the lot published: no built-in contact (real data only, Khôi 28/11)
             Floors = floors,
             FreeChargingSlots = chargingSlots is { Total: > 0 } c ? c.Free : null
         };
@@ -226,14 +234,10 @@ internal static class LotTariff
         if (b.ExtendedBlocks > 0)
             breakdown.Add($"Gửi quá 24 giờ: {b.ExtendedBlocks} × {Money.Format(p.ExtendedBlockPriceVnd)}/{p.ExtendedBlockMinutes / 60} giờ = {Money.Format(b.ExtendedFeeVnd)}");
 
-        var amount = e.FeeVnd;
-        if (surge is { Raises: true } s && b.BaseFeeVnd > 0)
-        {
-            var timeFee = (long)(Math.Ceiling(b.BaseFeeVnd * s.Multiplier / 1000m) * 1000m);
-            breakdown.Add($"Bãi đang tăng giá {BackendLotMapper.Factor(s.Multiplier)} lần ({s.ReasonText}): " +
-                          $"tiền gửi theo giờ {Money.Format(b.BaseFeeVnd)} × {BackendLotMapper.Factor(s.Multiplier)} = {Money.Format(timeFee)}");
-            amount = timeFee + b.OvernightFeeVnd;
-        }
+        // Always the Backend's total: it already holds the peak surcharge, so scaling it again by the live multiplier counted it twice.
+        breakdown.AddRange(PeakLines(e.PeakLines, b.PeakSurchargeVnd, b.PeakMinutes));
+        if (surge is { Raises: true } s)
+            breakdown.Add($"Lúc này bãi đang đông ({s.ReasonText}).");
 
         if (b.OvernightPeriods > 0)
             breakdown.Add($"Phí qua đêm ({p.OvernightStart}–{p.OvernightEnd}): {b.OvernightPeriods} × {Money.Format(p.OvernightFeeVnd)} = {Money.Format(b.OvernightFeeVnd)}");
@@ -243,7 +247,26 @@ internal static class LotTariff
         breakdown.Add("Giá tạm tính, chốt khi thanh toán theo giờ vào/ra thực tế" +
                       (surge is not { Raises: true } && p.MaxDynamicMultiplier > 1
                           ? $"; giờ đông khách giá có thể tăng tối đa {BackendLotMapper.Factor(p.MaxDynamicMultiplier)} lần." : "."));
-        return new FeeQuote(lot.Id, lot.Name, durationMinutes, amount, breakdown);
+        return new FeeQuote(lot.Id, lot.Name, durationMinutes, e.FeeVnd, breakdown);
+    }
+
+    /// <summary>One line per peak window; a bare total when the Backend sent no lines.</summary>
+    internal static IEnumerable<string> PeakLines(IReadOnlyList<BackendPeakLine>? lines, long surcharge, int minutes) =>
+        lines is { Count: > 0 }
+            ? lines.Where(l => l.Amount > 0).Select(l => $"Phụ phí {LowerFirst(l.Label)} ({l.Minutes} phút, hệ số {BackendLotMapper.Factor(l.Multiplier)}): +{Money.Format(l.Amount)}")
+            : surcharge > 0 ? [$"Phụ phí giờ cao điểm ({minutes} phút): +{Money.Format(surcharge)}"] : [];
+
+    private static string LowerFirst(string s) => s.Length > 0 ? char.ToLowerInvariant(s[0]) + s[1..] : s;
+
+    /// <summary>The reservation price Booking quoted, in words.</summary>
+    public static FeeQuote FromReservationQuote(ParkingLotInfo lot, BackendReservationQuote q, BackendPricing p, int durationMinutes)
+    {
+        var breakdown = new List<string> { $"Tiền gửi theo bảng giá: {Money.Format(q.BaseAmount)}" };
+        breakdown.AddRange(PeakLines(q.PeakLines, q.PeakSurcharge, q.PeakMinutes));
+        if (q.OvernightPeriods > 0)
+            breakdown.Add($"Phí qua đêm ({p.OvernightStart}–{p.OvernightEnd}): {q.OvernightPeriods} đêm = {Money.Format(q.OvernightAmount)}");
+        breakdown.Add("Đây là số tiền đặt chỗ hệ thống sẽ thu (đã gồm phụ phí giờ cao điểm nếu có).");
+        return new FeeQuote(lot.Id, lot.Name, durationMinutes, q.TotalAmount, breakdown);
     }
 
     /// <summary>Overnight windows (Vietnam time) the stay overlaps, the way SessionFeeCalculator.CountOvernightPeriods counts them.</summary>

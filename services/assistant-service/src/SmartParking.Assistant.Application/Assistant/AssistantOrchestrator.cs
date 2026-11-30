@@ -64,8 +64,10 @@ public sealed class AssistantOrchestrator
             .ToList(),
         SystemPromptBuilder.BuildContext(context));
 
+    /// <summary>Reason code for a reply that claims a booking the conversation never made; selects the no-action-done replacement text.</summary>
     private const string ClaimedReason = "claimed a booking/cancellation";
 
+    /// <summary>Serialises tool results without escaping Vietnamese, so a contact in a tool result matches the same contact in a reply.</summary>
     private static readonly System.Text.Json.JsonSerializerOptions RawJson =
         new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -73,6 +75,13 @@ public sealed class AssistantOrchestrator
     /// Last checks on a model reply (null = safe). Prompt injection can make the model leak internals, quote its prompt, claim a
     /// booking it never made, or pass on a phone/link planted in Backend text (live test 26/11/2026, plans/reports/…-navi-prompt-injection).
     /// </summary>
+    /// <param name="reply">The model reply about to be sent.</param>
+    /// <param name="context">The turn context, used to rebuild the system prompt the reply must not quote.</param>
+    /// <param name="working">The messages of the turn so far: tool results and user text are the only grounded sources.</param>
+    /// <param name="turnStart">Index of the user message in <paramref name="working"/>; earlier messages belong to previous turns.</param>
+    /// <param name="conversation">The conversation, whose <see cref="Conversation.HasConfirmedAction"/> allows a success claim.</param>
+    /// <param name="draftOpen">Whether a draft is pending on screen, in which case a success claim is always premature.</param>
+    /// <returns>A short reason when the reply must be replaced, or null when it is safe to send.</returns>
     private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
     {
         if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
@@ -102,6 +111,14 @@ public sealed class AssistantOrchestrator
         }
     }
 
+    /// <summary>
+    /// Runs one chat turn: card data is answered and dropped, otherwise the message goes through the server answers and then the model,
+    /// tool calls run against the Backend, and the reply is grounded and checked by <see cref="UnsafeReason"/> before it is returned.
+    /// A typed "xác nhận" with open drafts is answered without the model so a chat message can never execute a draft.
+    /// </summary>
+    /// <param name="input">The user message, conversation id, channel, optional location and provider override.</param>
+    /// <param name="ct">The token that cancels LLM and Backend requests.</param>
+    /// <returns>The reply to show, its actions and pending drafts, the models and tools used, and timing information.</returns>
     public async Task<AssistantTurnResult> ChatAsync(ChatTurnInput input, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -110,9 +127,42 @@ public sealed class AssistantOrchestrator
         if (PaymentCardGuard.LooksLikeCard(input.Message))
             return new AssistantTurnResult { ConversationId = conversation.Id, Reply = PaymentCardGuard.Reply, ReplyIsSynthetic = true };
 
+        if (input.Message.Trim().TrimEnd('.', '!', '?', ',').TrimEnd().ToLowerInvariant() is
+            "hi" or "hello" or "hey" or "chào" or "chào bạn" or "chào navi" or "xin chào" or "xin chao")
+        {
+            return new AssistantTurnResult
+            {
+                ConversationId = conversation.Id,
+                Reply = "Chào bạn! Mình là Navi, trợ lý của SPACEIN. Bạn cần tìm bãi đỗ, xem giá hay đặt chỗ?",
+                ReplyIsSynthetic = true,
+                ElapsedMs = stopwatch.ElapsedMilliseconds
+            };
+        }
+
         await conversation.Gate.WaitAsync(ct);
         try
         {
+            // "Ý bạn là …?" (plan 27/11): answered without the model; a yes sends the corrected sentence on instead of the typed one
+            var offered = conversation.OfferedCorrections;
+            var single = conversation.PendingCorrection;
+            (conversation.PendingCorrection, conversation.OfferedCorrections) = (null, []);
+            if (offered.Count > 0)
+                switch (DidYouMean.Answer(input.Message))
+                {
+                    case true when single is not null: input = input with { Message = single }; break;
+                    case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
+                }
+            // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
+            if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
+            {
+                conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
+                if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
+                var asked = Synthetic(conversation, question.Reply, stopwatch);
+                asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
+                asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
+                return asked;
+            }
+
             var context = new ToolContext
             {
                 ConversationId = conversation.Id,
@@ -241,6 +291,9 @@ public sealed class AssistantOrchestrator
                         : ReplyGuard.SafeReply(lastError?.ErrorCode, lastError?.ErrorMessage);
                     replyIsSynthetic = true;
                 }
+                // Live run 28/11: after a monthly quote the model said "Mình đã soạn bản nháp… bấm Xác nhận" with no draft open
+                else if (!replyIsSynthetic && !draftOpen && ReplyGuard.ClaimsDraft(reply))
+                    reply = ReplyGuard.WithoutDraftClaims(reply);
             }
             catch (LlmException ex)
             {
@@ -282,6 +335,20 @@ public sealed class AssistantOrchestrator
         }
     }
 
+    private static AssistantTurnResult Synthetic(Conversation conversation, string reply, Stopwatch stopwatch) =>
+        new() { ConversationId = conversation.Id, Reply = reply, ReplyIsSynthetic = true, ElapsedMs = stopwatch.ElapsedMilliseconds };
+
+    /// <summary>The "Ý bạn là …?" question for a misspelt name; a Backend failure skips it rather than failing the turn.</summary>
+    private async Task<DidYouMean.Question?> DidYouMeanAsync(string message, CancellationToken ct)
+    {
+        try { return DidYouMean.Find(message, await _backend.GetParkingLotsAsync(ct)); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            _logger.LogWarning(ex, "Could not load lots for the did-you-mean check");
+            return null;
+        }
+    }
+
     /// <summary>Questions the server answers from Backend data (spot suggestion, floors, prices of a lot); a Backend failure leaves them to the model.</summary>
     private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
     {
@@ -314,7 +381,15 @@ public sealed class AssistantOrchestrator
         };
     }
 
-    /// <summary>The user tapped "Confirm"/"Cancel" on a draft shown on screen.</summary>
+    /// <summary>
+    /// The user tapped "Confirm"/"Cancel" on a draft shown on screen. The draft is removed before it runs (a double tap cannot create
+    /// two reservations); a confirmed one is executed and marks <see cref="Conversation.HasConfirmedAction"/> when it succeeds.
+    /// </summary>
+    /// <param name="conversationId">The conversation that owns the draft.</param>
+    /// <param name="actionId">The id of the draft shown on screen.</param>
+    /// <param name="confirm">True to execute the draft, false to drop it without any change.</param>
+    /// <param name="ct">The token that cancels the Backend request.</param>
+    /// <returns>The outcome status and the user-facing message for the button tap.</returns>
     public async Task<ActionResolution> ResolvePendingActionAsync(string conversationId, string actionId, bool confirm, CancellationToken ct)
     {
         if (!_currentUser.IsAuthenticated)
