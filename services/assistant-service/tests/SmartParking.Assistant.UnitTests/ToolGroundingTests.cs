@@ -29,7 +29,7 @@ public class ToolGroundingTests
             LlmMessage.User("bãi Hoàng Quân 2 còn chỗ không"),
             LlmMessage.ToolResultFor(lookup, Payload("""{"status":"ok","data":{"lots":[{"lot_id":6,"name":"Hoàng Quân 2"}]}}""")),
             LlmMessage.Assistant("Còn 12 chỗ."),
-            LlmMessage.User("đặt cho xe 51K-123.45 lúc 8 giờ mai"),
+            LlmMessage.User("đặt cho xe 51K-123.45 lúc 8 giờ sáng mai, 2 tiếng"),
         };
 
         Assert.Null(ToolGrounding.Check(Call("prepare_reservation", """{"lot_id":6,"plate_number":"51K-123.45"}"""), history));
@@ -61,7 +61,7 @@ public class ToolGroundingTests
     {
         var history = new List<LlmMessage>
         {
-            LlmMessage.User("đặt An Khang cho chiếc VinFast"),
+            LlmMessage.User("đặt An Khang cho chiếc VinFast lúc 8 giờ sáng mai, 2 tiếng"),
             LlmMessage.ToolResultFor(Call("get_parking_lots", "{}"), Payload("""{"data":{"lots":[{"lot_id":7}]}}""")),
             LlmMessage.ToolResultFor(Call("get_my_vehicles", "{}"), Payload("""{"data":{"vehicles":[{"plate_number":"51K-123.45","brand":"VinFast"}]}}""")),
         };

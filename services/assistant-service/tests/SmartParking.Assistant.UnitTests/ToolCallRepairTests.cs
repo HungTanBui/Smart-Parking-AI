@@ -269,6 +269,50 @@ public class ToolCallRepairTests
     }
 
     [Theory]
+    [InlineData("đặt bãi Hoàng Quân 2 3 giờ chiều mai 2 tiếng", "2026-10-17T10:00", "2026-10-17T15:00")]   // model kept its own time
+    [InlineData("dat bai Hoang Quan 2 3 gio chieu mai 2 tieng", "2026-10-17T03:00", "2026-10-17T15:00")]   // no diacritics
+    [InlineData("từ 8h đến 11h sáng mai", "2026-10-17T09:00", "2026-10-17T08:00")]
+    [InlineData("lúc 9h sáng, 2 tiếng", "2026-10-16T07:00", "2026-10-17T09:00")]   // 09:00 today has passed, no day named → tomorrow
+    [InlineData("3 giờ mai", "2026-10-17T10:00", "2026-10-17T10:00")]              // ambiguous → left for grounding to ask
+    public async Task Takes_the_time_of_day_the_user_said(string message, string given, string expected)
+        => await TimeRepair([message], given, 120, expected, null);
+
+    [Theory]
+    [InlineData(new[] { "đặt chỗ Hoàng Quân 2 lúc 2 giờ chiều mai", "ra lúc 5 giờ chiều" }, 60, 180)]   // review 28/11: end ≠ start
+    [InlineData(new[] { "đặt chỗ Hoàng Quân 2 3 giờ mai, 2 tiếng", "chiều" }, 120, 120)]             // bare reply settles 15:00
+    public async Task An_end_time_or_a_bare_part_of_day_never_moves_the_start(string[] messages, int givenMinutes, int expectedMinutes)
+        => await TimeRepair(messages, "2026-10-17T10:00", givenMinutes, messages[0].Contains("2 giờ") ? "2026-10-17T14:00" : "2026-10-17T15:00", expectedMinutes);
+
+    [Fact]
+    public async Task A_reservation_without_duration_gets_the_one_the_user_said()   // live run 28/11
+    {
+        const string message = "đặt bãi #1 từ 8h đến 11h sáng mai cho xe 51K-123.45";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.45","start_time":"2026-10-17T08:00"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(180, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+    }
+
+    [Theory]   // Khôi 28/11: "từ 6h chiều đến 22h tối" was drafted 17:00–21:00 (the model's start kept, the user's 4 hours added)
+    [InlineData("đặt chỗ Hoàng Quân 2 từ 6h chiều đến 22h tối mai")]
+    [InlineData("dat cho Hoang Quan 2 tu 6h chieu den 22h toi mai")]
+    public async Task A_clock_range_sets_both_start_and_end(string message)
+        => await TimeRepair([message], "2026-10-17T17:00", 180, "2026-10-17T18:00", 240);
+
+    private async Task TimeRepair(string[] messages, string given, int givenMinutes, string expected, int? expectedMinutes)
+    {
+        var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = givenMinutes, ["start_time"] = given };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            messages.Select(LlmMessage.User).ToList(), Context(messages[^1], now: now), CancellationToken.None);
+
+        Assert.Equal(expected, new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+        if (expectedMinutes is not null)
+            Assert.Equal(expectedMinutes, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+    }
+
+    [Theory]
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, false, 9)]          // eval r098: answered "6 minutes" without calling get_directions
     [InlineData("đi tới bãi 20k/Chiếc bao xa", false, false, null)]      // no GPS → no route possible
     [InlineData("đi tới bãi 20k/Chiếc bao xa", true, true, null)]        // the model already called get_directions
@@ -363,7 +407,7 @@ public class ToolCallRepairTests
     public async Task Accepts_an_owned_plate_the_conversation_never_showed()
     {
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng";
-        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90"}""");
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90","duration_minutes":120}""");
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
@@ -440,7 +484,7 @@ public class ToolCallRepairTests
     public async Task A_full_unregistered_plate_the_user_typed_is_left_for_the_tool_to_explain()
     {
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 88A-111.11";
-        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11"}""");
+        var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11","duration_minutes":120}""");
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
 
@@ -564,6 +608,17 @@ public class ToolCallRepairTests
     }
 
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);
+
+    [Fact]
+    public async Task A_plate_one_character_off_a_registered_car_is_asked_back()   // plan 27/11, GĐ 3
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 51K-123.46";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.46"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
+        Assert.Contains("Ý bạn là **51K-123.45**?", outcome.Reject!.ErrorMessage);
+    }
 
     private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null, string userId = "user001") => new()
     {

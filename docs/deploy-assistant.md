@@ -39,11 +39,11 @@ Browser ──HTTPS──► Cloudflare Tunnel ──► assistant-service :5006
 
 ## 2. Option A: laptop + Cloudflare Tunnel (recommended for a demo)
 
-**Step 1. Import the model into Ollama** (skip if `ollama list` already shows `smartparking-qwen-v6-step260`):
+**Step 1. Import the model into Ollama** (skip if `ollama list` already shows `smartparking-qwen-v7-step260`):
 
 ```powershell
 cd services/assistant-service/llm/finetune
-.\import_to_ollama.ps1 -Gguf "D:\download\smartparking-qwen-v6-step260-q4_k_m.gguf" -Name smartparking-qwen-v6-step260
+.\import_to_ollama.ps1 -Gguf "D:\download\smartparking-qwen-v7-step260-q4_k_m.gguf" -Name smartparking-qwen-v7-step260
 ```
 
 **Step 2. Configure Ollama.** Run the 2 commands below, then quit Ollama from the system tray and open it again:
@@ -96,7 +96,7 @@ Edit `.env`:
 
 ```ini
 ASSISTANT_ENVIRONMENT=Demo
-LOCAL_LLM_MODEL=smartparking-qwen-v6-step260
+LOCAL_LLM_MODEL=smartparking-qwen-v7-step260
 SERPAPI_API_KEY=            # leave empty for a public link so strangers don't use up your quota
 AZURE_SPEECH_KEY=           # empty → self-hosted Piper / browser voice
 ```
@@ -104,10 +104,10 @@ AZURE_SPEECH_KEY=           # empty → self-hosted Piper / browser voice
 **Getting the model into the container:** copy the GGUF file into `models/` as **`smartparking.gguf`**. That folder is mounted into Ollama at `/models`, and `.gguf` files are never committed.
 
 ```powershell
-copy "D:\download\smartparking-qwen-v6-step260-q4_k_m.gguf" models\smartparking.gguf
+copy "D:\download\smartparking-qwen-v7-step260-q4_k_m.gguf" models\smartparking.gguf
 docker compose up -d --build
-docker compose exec ollama ollama create smartparking-qwen-v6-step260 -f /models/Modelfile
-docker compose exec ollama ollama list               # must show smartparking-qwen-v6-step260
+docker compose exec ollama ollama create smartparking-qwen-v7-step260 -f /models/Modelfile
+docker compose exec ollama ollama list               # must show smartparking-qwen-v7-step260
 ```
 
 Open http://localhost:5006/demo. The header status must show **"Model sẵn sàng"**. Warm the model up as in step 4 of option A.
@@ -152,7 +152,7 @@ Needs an Ubuntu 22.04/24.04 VM with ≥ 16 GB RAM, or an NVIDIA GPU. Never expos
    ```
 3. Copy the model from your machine to the server:
    ```bash
-   scp smartparking-qwen-v6-step260-q4_k_m.gguf <user>@<ip-server>:~/SmartParkingSystem/models/smartparking.gguf
+   scp smartparking-qwen-v7-step260-q4_k_m.gguf <user>@<ip-server>:~/SmartParkingSystem/models/smartparking.gguf
    ```
 4. Create `.env` as in option B, then continue: `docker compose up -d --build`, `ollama create`, `--profile tunnel`.
 5. For a fixed link on your own domain:

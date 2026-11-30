@@ -35,7 +35,7 @@ API Gateway (BE)  :5169 khi chạy dotnet run  |  :8080 khi chạy Docker
 assistant-service (repo AI)  :5006
    │  OpenAI-compatible API
    ▼
-Ollama  :11434  ── model fine-tune "smartparking-qwen-v6-step260"
+Ollama  :11434  ── model fine-tune "smartparking-qwen-v7-step260"
    hoặc
 Cloudflare Worker ─► GPU Kaggle  ── cùng model, không cần cài gì (mục 12)
 ```
@@ -67,15 +67,15 @@ Cloudflare Worker ─► GPU Kaggle  ── cùng model, không cần cài gì (
 | | |
 |---|---|
 | **Link tải** | **[Thư mục Google Drive](https://drive.google.com/drive/folders/1yB2y1jvf8i7ozJ8Edig-TRslJQVB_hHM?usp=sharing)**: tải file `.gguf` bên trong |
-| Tên file | `smartparking-qwen-v6-step260-q4_k_m.gguf` |
+| Tên file | `smartparking-qwen-v7-step260-q4_k_m.gguf` |
 | Dung lượng | 4,36 GB (`4.683.073.600` byte) |
-| SHA-256 | `1be90ddc55c1c7b328b45ec3c046b990101594bb9ae0047210a6f829a0fcfd81` |
+| SHA-256 | `543d09d556de9bc0a40f3ddeef11e0039aaf17f8b534edb25549f7ff766e1b53` |
 | Gốc | Qwen2.5-7B fine-tune (QLoRA) cho bãi đỗ xe, lượng tử hoá Q4_K_M |
 
 Tải xong, kiểm tra file không bị hỏng (PowerShell):
 
 ```powershell
-Get-FileHash "D:\Downloads\smartparking-qwen-v6-step260-q4_k_m.gguf" -Algorithm SHA256
+Get-FileHash "D:\Downloads\smartparking-qwen-v7-step260-q4_k_m.gguf" -Algorithm SHA256
 ```
 
 Mã in ra phải **trùng** dòng SHA-256 ở bảng trên. Không trùng thì tải lại.
@@ -87,10 +87,10 @@ Mã in ra phải **trùng** dòng SHA-256 ở bảng trên. Không trùng thì t
 
    ```powershell
    cd <đường-dẫn>\smart-parking-ai
-   copy "D:\Downloads\smartparking-qwen-v6-step260-q4_k_m.gguf" models\smartparking.gguf
+   copy "D:\Downloads\smartparking-qwen-v7-step260-q4_k_m.gguf" models\smartparking.gguf
    cd models
-   ollama create smartparking-qwen-v6-step260 -f Modelfile
-   ollama list          # phải thấy dòng smartparking-qwen-v6-step260
+   ollama create smartparking-qwen-v7-step260 -f Modelfile
+   ollama list          # phải thấy dòng smartparking-qwen-v7-step260
    ```
 
 3. Giữ model trong RAM. Mặc định Ollama gỡ model sau 5 phút rảnh, câu hỏi sau phải nạp lại rất lâu. Chạy 2 lệnh này, rồi **thoát Ollama ở khay hệ thống và mở lại**:
@@ -146,7 +146,7 @@ Sửa `.env` xong phải tắt và chạy lại `npm run dev`.
 | Bước | Lệnh / thao tác | Kết quả đúng |
 |---|---|---|
 | Assistant sống | Mở http://localhost:5006/health | `{"status":"ok"}` |
-| Ollama có model | `ollama list` | Có `smartparking-qwen-v6-step260` |
+| Ollama có model | `ollama list` | Có `smartparking-qwen-v7-step260` |
 | Hỏi thẳng assistant | Lệnh bên dưới | `"success":true` kèm câu trả lời |
 | Qua Gateway | Lệnh bên dưới, đổi `5006` thành `5169` hoặc `8080` | Như trên |
 
@@ -227,7 +227,7 @@ FE và Gateway chờ tối đa **5 phút**. Mỗi lần gọi model chờ tối 
 
 | Cấu hình | Ở đâu | Giá trị |
 |---|---|---|
-| `LocalLlm:Model` | assistant `appsettings.json` | `smartparking-qwen-v6-step260` |
+| `LocalLlm:Model` | assistant `appsettings.json` | `smartparking-qwen-v7-step260` |
 | `LocalLlm:BaseUrl` | biến `LocalLlm__BaseUrl` (Docker: `LOCAL_LLM_BASE_URL`) | Mặc định Ollama `http://localhost:11434/v1/`; cloud: mục 12 |
 | `LocalLlm:ApiKey` | biến `LocalLlm__ApiKey` (Docker: `LLM_API_KEY`) | Trống với Ollama; khoá cloud xin nhóm AI |
 | `LocalLlm:TimeoutSeconds` | assistant `appsettings.json` | `270` |

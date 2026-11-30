@@ -14,6 +14,9 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
         {
             PendingActionKind.CreateReservation => await CreateReservationAsync(action, ct),
             PendingActionKind.CancelReservation => await CancelReservationAsync(action, ct),
+            PendingActionKind.CreateMonthlyPass => await CreateMonthlyPassAsync(action, ct),
+            PendingActionKind.RenewMonthlyPass => await PassWriteAsync(action, $"api/v1/subscriptions/{action.TargetId}/renew", new { action.Months }, "gia hạn", ct),
+            PendingActionKind.CancelMonthlyPass => await PassWriteAsync(action, $"api/v1/subscriptions/{action.TargetId}/cancel", null, "huỷ", ct),
             _ => new PendingActionOutcome(false, "Thao tác không được hỗ trợ.", "UNSUPPORTED_ACTION", [])
         };
 
@@ -42,6 +45,38 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
         if (lot is not null) actions.Add(AssistantAction.Navigate(lot));
         if (!r.IsPaid) actions.Add(AssistantAction.OpenPayment(r));
         return new PendingActionOutcome(true, message, null, actions);
+    }
+
+    private async Task<PendingActionOutcome> CreateMonthlyPassAsync(PendingAction action, CancellationToken ct)
+    {
+        var result = await backend.CreateMonthlyPassAsync(action.UserId, action.MonthlyPass!, ct);
+        if (!result.Success)
+            return new PendingActionOutcome(false, $"Chưa đăng ký được vé tháng: {result.ErrorMessage}", result.ErrorCode, []);
+
+        var p = result.Value!;
+        var message = $"Đã đăng ký vé tháng {p.Code} tại {p.LotName} ({(p.PlanType == "Fixed" ? "chỗ cố định" : "chỗ ngẫu nhiên")}), " +
+                      $"từ {p.StartDate:dd/MM/yyyy} đến {p.EndDate:dd/MM/yyyy}. " +
+                      (p.HoldExpiresAt is { } hold
+                          ? $"Vui lòng thanh toán {Money.Format(p.TotalAmount)} trước {VietnamTime.Format(hold)} ở mục Vé tháng, quá hạn đăng ký sẽ tự huỷ."
+                          : "");
+        return new PendingActionOutcome(true, message, null, []);
+    }
+
+    /// <summary>Renew / cancel a monthly pass; the reply is built from what the Backend returned, never from the model.</summary>
+    private async Task<PendingActionOutcome> PassWriteAsync(PendingAction action, string path, object? body, string verb, CancellationToken ct)
+    {
+        if (!Guid.TryParse(action.TargetId, out _))
+            return new PendingActionOutcome(false, "Thao tác không hợp lệ.", "INVALID_TARGET", []);
+        var result = await backend.PostMineAsync(path, body, ct);
+        if (!result.Success)
+            return new PendingActionOutcome(false, $"Chưa {verb} được vé tháng: {result.ErrorMessage}", result.ErrorCode, []);
+        var d = result.Value;
+        string? Field(string name) => d.ValueKind == System.Text.Json.JsonValueKind.Object && d.TryGetProperty(name, out var v) ? v.ToString() : null;
+        var amount = long.TryParse(Field("amount") ?? Field("totalAmount"), out var a) ? a : 0;
+        var until = DateTimeOffset.TryParse(Field("newEndDate") ?? Field("endDate"), out var e) ? $" đến {VietnamTime.Format(e)}" : "";
+        return new PendingActionOutcome(true, verb == "huỷ"
+            ? $"Đã huỷ vé tháng{(Field("subscriptionCode") is { } code ? $" {code}" : "")}."
+            : $"Đã tạo đơn gia hạn vé tháng{until}{(amount > 0 ? $", cần thanh toán {Money.Format(amount)} ở mục Vé tháng" : "")}.", null, []);
     }
 
     private async Task<PendingActionOutcome> CancelReservationAsync(PendingAction action, CancellationToken ct)

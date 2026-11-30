@@ -29,6 +29,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     public const string VehicleChoiceNeeded = "VEHICLE_CHOICE_NEEDED";
     public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
     public const string VehiclesUnavailable = "VEHICLES_UNAVAILABLE";
+    public const string PlateDidYouMean = "PLATE_DID_YOU_MEAN";
+
+    private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     /// <summary>Repairs tool arguments using the user's words and verified backend data.</summary>
     /// <param name="call">The model's proposed tool call.</param>
@@ -69,6 +72,25 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         if (call.Name == "start_navigation" && Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))
             (call, note) = (call with { Name = "get_directions" }, "start_navigation → get_directions (user asks how far, not to navigate)");
 
+        // 1d. "Gửi 6 tháng" but the model books by the hour or prices hours → the monthly pass quote (Khôi 27/11; tool unknown to v6).
+        // Only a stated length: "mình có vé tháng ở bãi A, đặt bãi B 2 tiếng" stays a booking (review 28/11)
+        if (call.Name is "prepare_reservation" or "estimate_parking_fee" && MonthMention.FindLength(context.UserMessage) is { } months)
+        {
+            var args = new JsonObject { ["months"] = months };
+            if (call.Arguments["lot_id"] is { } lot) args["lot_id"] = lot.DeepClone();
+            (call, note) = (call with { Name = "get_monthly_pass_quote", Arguments = args },
+                Join(note, $"{call.Name} → get_monthly_pass_quote(months={months}) (the user asks by the month)"));
+        }
+
+        // 1e. "Gửi 2 tuần" / "mỗi ngày đi làm" but the model prices one stay → compare per-day with the monthly pass (plan GĐ 5).
+        if (call.Name == "estimate_parking_fee" && RegularStay(context.UserMessage) is { } stay)
+        {
+            var args = new JsonObject { [stay.Unit] = stay.Count };
+            if (call.Arguments["lot_id"] is { } lot) args["lot_id"] = lot.DeepClone();
+            (call, note) = (call with { Name = "compare_parking_plans", Arguments = args },
+                Join(note, $"estimate_parking_fee → compare_parking_plans({stay.Unit}={stay.Count}) (a regular stay)"));
+        }
+
         // 2. "Bãi #28 (lot name)" (the web "Ask the assistant" button) put the whole phrase into area_keyword (model v5) → look up by lot_id.
         if (call.Name == "get_parking_lots" && call.Arguments["lot_id"] is null
             && Regex.Match(new ToolArguments(call.Arguments).GetString("area_keyword") ?? "", @"#\s*(\d+)") is { Success: true } idMatch
@@ -77,9 +99,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             return new(call with { Arguments = new JsonObject { ["lot_id"] = byId.Id } }, NoLots,
                 Note: $"area_keyword '{call.Arguments["area_keyword"]}' → lot_id {byId.Id}");
 
-        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value.
-        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
-            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } given && given != said)
+        // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value. A reservation the model sent
+        //    without one gets it too: live run 28/11, "từ 8h đến 11h sáng mai" → no duration_minutes → "gửi trong bao lâu?".
+        if ((call.Arguments["duration_minutes"] is not null || call.Name == "prepare_reservation")
+            && DurationMention.Find(context.UserMessage) is { } said
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is var given && given != said)
         {
             var args = call.Arguments.DeepClone().AsObject();
             args["duration_minutes"] = said;
@@ -102,6 +126,38 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             }
         }
 
+        // 3e. Time of day differs from the one the user said ("3 giờ chiều" → 10:00) → the user's, on the date already chosen.
+        //     The conversation's start, not only this message: "ra lúc 5h" is an end, "chiều" answers "3 giờ sáng hay chiều?".
+        var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
+        if (userTexts.LastOrDefault() != context.UserMessage) userTexts.Add(context.UserMessage);
+        var clock = ClockMention.FromConversation(userTexts);
+        if (call.Arguments["start_time"] is not null && clock is { Ambiguous: false }
+            && new ToolArguments(call.Arguments).GetDateTime("start_time")?.ToVietnam() is { } modelStart
+            && modelStart.TimeOfDay != TimeSpan.FromMinutes(clock.Minutes))
+        {
+            var wanted = new DateTimeOffset(modelStart.Date.AddMinutes(clock.Minutes), modelStart.Offset);
+            if (DayMention.Find(context.UserMessage, context.Now) is null && wanted < context.Now) wanted = wanted.AddDays(1);
+            var args = call.Arguments.DeepClone().AsObject();
+            args["start_time"] = $"{wanted:yyyy-MM-dd'T'HH:mm}";
+            call = call with { Arguments = args };
+            note = Join(note, $"start_time {modelStart:yyyy-MM-dd'T'HH:mm} → {wanted:yyyy-MM-dd'T'HH:mm} (clock from the user's words)");
+        }
+
+        // 3f. "ra lúc 11h" / "đến 11h" with a known start → the duration is end − start, not the model's arithmetic.
+        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is null
+            && clock is { Ambiguous: false } && ClockMention.FindEnd(context.UserMessage) is { Ambiguous: false } end
+            && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } givenMinutes)
+        {
+            var minutes = end.Minutes > clock.Minutes ? end.Minutes - clock.Minutes : end.Minutes - clock.Minutes + 24 * 60;
+            if (minutes != givenMinutes)
+            {
+                var args = call.Arguments.DeepClone().AsObject();
+                args["duration_minutes"] = minutes;
+                call = call with { Arguments = args };
+                note = Join(note, $"duration_minutes {givenMinutes} → {minutes} (end time from the user's message)");
+            }
+        }
+
         // 3c. Reservation → the plate is checked against the user's registered vehicles, never against loose text: a fragment such as
         //     "51" is "seen" somewhere in any lot list (26/11: "không thấy xe" for a registered car). One car → use it, several → ask.
         var plateVerified = false;
@@ -118,6 +174,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             var typed = PlateNumber.FindIn(context.UserMessage).LastOrDefault();
             if (typed is not null && Registered(typed) is null)
             {
+                // One character off a registered car ("51A-123.46" for 51A-123.45): ask, never swap it in silently (plan 27/11, GĐ 3).
+                if (vehicles.Where(v => TextSearch.EditDistance(PlateKey(v.PlateNumber), PlateKey(typed)) == 1).ToList() is [var near])
+                    return new(call, NoLots, ToolResult.Error(PlateDidYouMean,
+                        $"biển số {typed} chưa có trong danh sách xe của bạn. Ý bạn là **{near.PlateNumber}**?",
+                        $"Hỏi lại người dùng có phải xe {near.PlateNumber} không; chỉ gọi lại prepare_reservation khi họ xác nhận."),
+                        $"plate '{typed}' is one character off {near.PlateNumber} → ask back");
                 // Not registered: the tool says so and lists the cars they do have – never "which car?" as if they had said nothing.
                 if (!PlateNumber.AreEqual(typed, plate))
                     (call, note) = (WithPlate(call, typed), Join(note, $"plate_number '{plate}' → {typed} (typed by the user, not registered)"));
@@ -229,6 +291,16 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     /// <summary>Asks where the car is (unlike "tôi có những xe nào"): needs find_my_car, not the vehicle list.</summary>
     internal static bool AsksWhereCarIs(string? message) =>
         message is not null && TextSearch.Fold(message) is var folded && WhereCarPhrases.Any(folded.Contains);
+
+    // "2 tuần", "10 ngày liền", "mỗi ngày", "hằng ngày": parking day after day, not one stay. A bare "đi làm" is not
+    // ("đi làm về ghé gửi 2 tiếng" is one stay, review 28/11).
+    private static readonly Regex RegularStayRegex = new(@"\b(?:(?<w>\d{1,2})\s+tuan|(?<d>\d{1,3})\s+ngay\s+(?:di lam|lien|lien tuc)|moi ngay|hang ngay|ngay nao cung)\b", RegexOptions.Compiled);
+
+    internal static (string Unit, int Count)? RegularStay(string? message) =>
+        RegularStayRegex.Match(TextSearch.Fold(message)) is not { Success: true } m ? null
+        : m.Groups["w"].Success ? ("weeks", int.Parse(m.Groups["w"].Value))
+        : m.Groups["d"].Success ? ("days", int.Parse(m.Groups["d"].Value))
+        : ("days", 30);   // "mỗi ngày" with no length: a month of days, compared with one monthly pass
 
     private static string Join(string? first, string second) => first is null ? second : $"{first}; {second}";
 

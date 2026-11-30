@@ -6,7 +6,7 @@ compatibility_date = "2025-09-01"
 [vars]
 UPSTREAM = "https://unstained-debi-unannulled.ngrok-free.dev"
 KAGGLE_KERNEL = "lukaspham1/smartparking-llm-server"
-MODEL_NAME = "smartparking-qwen-v6-step260"
+MODEL_NAME = "smartparking-qwen-v7-step260"
 
 # Lưu thời điểm bật notebook gần nhất (chống bật trùng nhiều phiên GPU).
 [[kv_namespaces]]

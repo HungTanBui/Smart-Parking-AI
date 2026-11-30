@@ -346,7 +346,7 @@ public class AssistantOrchestratorTests
             QueueLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow:yyyy-MM-dd'T'HH:mm}}","duration_minutes":60}""")),
             QueueLlm.Text("Đã soạn bản nháp."));
 
-        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi", null, AssistantChannel.Text, null), CancellationToken.None);
+        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi 2 giờ chiều mai, 1 tiếng", null, AssistantChannel.Text, null), CancellationToken.None);
         var actionId = Assert.Single(chat.PendingActions).Id;
 
         user.UserId = null;
@@ -485,4 +485,55 @@ public class AssistantOrchestratorTests
         await Assert.ThrowsAsync<TaskCanceledException>(() =>
             AssistantOrchestrator.LoadProfileAsync(cancelled, "u1", NullLogger.Instance, cts.Token));
     }
+
+    [Fact]
+    public async Task A_misspelt_lot_is_asked_back_and_a_yes_sends_the_corrected_sentence()   // plan 27/11, GĐ 3
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+
+        var asked = await orch.ChatAsync(new ChatTurnInput("Bãi Tao Đần còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.StartsWith("Ý bạn là **Bãi đỗ Công viên Tao Đàn", asked.Reply);
+        Assert.Empty(llm.Requests);   // no model call for the question
+        Assert.Equal(["Bãi Tao Đàn còn chỗ không", "Không phải"], asked.Actions.Where(a => a.Type == "quick_reply").Select(a => a.Detail));
+
+        llm.Enqueue(QueueLlm.Text("Còn 12 chỗ."));
+        await orch.ChatAsync(new ChatTurnInput("đúng", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Equal("Bãi Tao Đàn còn chỗ không", llm.Requests.Single().Messages.Last(m => m.IsUserText).Text);
+
+        var again = await orch.ChatAsync(new ChatTurnInput("bai tao dan", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        var no = await orch.ChatAsync(new ChatTurnInput("không phải", again.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Equal(DidYouMean.AskAgainReply, no.Reply);
+    }
+
+
+    [Fact]
+    public async Task A_confirmed_address_is_not_asked_again()   // review 28/11: an exact address used to loop
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        var asked = await orch.ChatAsync(new ChatTurnInput("bãi ở 72 Lê Thánh Tôn còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.StartsWith("Ý bạn là", asked.Reply);
+
+        llm.Enqueue(QueueLlm.Text("Còn 12 chỗ."));
+        var chip = asked.Actions.First(a => a.Type == "quick_reply").Detail!;
+        var answered = await orch.ChatAsync(new ChatTurnInput(chip, asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal("Còn 12 chỗ.", answered.Reply);
+    }
+
+
+    [Fact]
+    public async Task A_reply_never_claims_a_draft_that_was_not_made()   // live run 28/11
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Vé tháng 6 tháng là 12.000.000đ. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("vé tháng bao nhiêu", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Empty(turn.PendingActions);
+        Assert.Contains("12.000.000đ", turn.Reply);
+        Assert.DoesNotContain("Xác nhận", turn.Reply);
+        Assert.EndsWith(ReplyGuard.NoDraftReply, turn.Reply);
+    }
+
 }

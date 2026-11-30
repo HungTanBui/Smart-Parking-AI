@@ -120,13 +120,16 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
     public static AssistantAction OpenPayment(ReservationInfo reservation) =>
         new("open_payment", "Thanh toán", Url: null, reservation.LotId) { Detail = reservation.Code ?? reservation.Id.ToString() };
 
+    /// <summary>A chip that sends <paramref name="value"/> as the user's next message when tapped ("Ý bạn là …?" answers).</summary>
+    public static AssistantAction QuickReply(string label, string value) => new("quick_reply", label) { Detail = value };
+
     public string? Detail { get; init; }
     public string? LotCode { get; init; }
     public string? SlotCode { get; init; }
     public int? FloorNumber { get; init; }
 }
 
-public enum PendingActionKind { CreateReservation, CancelReservation }
+public enum PendingActionKind { CreateReservation, CancelReservation, CreateMonthlyPass, RenewMonthlyPass, CancelMonthlyPass }
 
 /// <summary>
 /// A draft of a write operation. SRS 6.4: "assistant prepares a draft that the user confirms" –
@@ -139,7 +142,10 @@ public sealed record PendingAction(
     string Summary,
     DateTimeOffset ExpiresAt,
     ReservationRequest? Reservation = null,
-    int? ReservationId = null)
+    int? ReservationId = null,
+    MonthlyPassRequest? MonthlyPass = null,
+    string? TargetId = null,
+    int? Months = null)
 {
     public static string NewId() => Guid.NewGuid().ToString("N")[..12];
 }
