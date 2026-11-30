@@ -451,6 +451,71 @@ class Generator:
             c.say(f"Gửi **{d_text}** tại **{q['lot_name']}** ước tính **{q['estimated_amount']}** ({q['customer_type']}):\n{lines}\n\n_{q['breakdown'][-1]}_")
         return c.record("fee")
 
+    # ── v7 (plan 27/11 GĐ 7): monthly passes and plan comparison, the tools v6 never saw ──
+    MONTH_PHRASES = [("6 tháng", 6), ("6 thang", 6), ("nửa năm", 6), ("3 tháng", 3), ("1 năm", 12), ("2 tháng", 2), ("vé tháng", 1)]
+
+    def _monthly_lot(self):
+        return self.any_alias(lambda l: l.get("priceMonthly") or l.get("monthlyPlans"))
+
+    def monthly_quote(self):
+        rng = self.rng
+        lot_id, alias = self._monthly_lot()
+        text, months = rng.choice(self.MONTH_PHRASES)
+        plan = rng.choice(["Random", "Fixed"])
+        plan_words = "chỗ ngẫu nhiên" if plan == "Random" else "chỗ cố định"
+        c = self.new_conv(rng.choice([None, "user001"]), None)
+        c.ask(noisy(pick(rng, f"tôi muốn gửi {text} ở bãi {alias}", f"gửi {text} tại {alias} hết bao nhiêu",
+                         f"bãi {alias} {text} giá sao") + f", {plan_words}", rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("get_monthly_pass_quote", {"lot_id": lot["lot_id"], "months": months, "plan_type": plan}))
+        if r["status"] != "ok":
+            c.say(render_error(r, c, rng)); return c.record("monthly_error")
+        q = r["data"]
+        c.say(f"Vé tháng **{q['plan_type']}** tại **{q['lot_name']}**: {q['breakdown']} (từ {q['start_date']} đến {q['end_date']}). "
+              "Bạn muốn đăng ký thì nói mình soạn bản nháp nhé.")
+        return c.record("monthly_quote")
+
+    def monthly_ask_plan(self):
+        rng = self.rng
+        lot_id, alias = self._monthly_lot()
+        text, months = rng.choice(self.MONTH_PHRASES[:5])
+        c = self.new_conv(None, None)
+        c.ask(noisy(f"tôi muốn gửi {text} ở bãi {alias}", rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("get_monthly_pass_quote", {"lot_id": lot["lot_id"], "months": months}))
+        c.say(render_error(r, c, rng))   # PLAN_TYPE_NEEDED: ask fixed or random, never an hourly booking
+        return c.record("monthly_ask_plan")
+
+    def monthly_register(self):
+        rng = self.rng
+        lot_id, alias = self._monthly_lot()
+        months = rng.choice([1, 3, 6, 12])
+        c = self.new_conv("user001", None)
+        c.ask(noisy(f"đăng ký vé tháng {months} tháng chỗ ngẫu nhiên ở bãi {alias} cho xe 51K-123.45", rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("prepare_monthly_pass", {"lot_id": lot["lot_id"], "months": months, "plan_type": "Random", "plate_number": "51K-123.45"}))
+        if r["status"] != "awaiting_user_confirmation":
+            c.say(render_error(r, c, rng)); return c.record("monthly_register_error")
+        c.say(f"Mình đã soạn **bản nháp**: {r['data']['draft_summary']}\n\nBạn bấm **Xác nhận** trên màn hình để đăng ký – vé chưa được đăng ký cho tới khi bạn xác nhận.")
+        return c.record("monthly_register")
+
+    def compare_plans(self):
+        rng = self.rng
+        lot_id, alias = self._monthly_lot()
+        start, end = rng.choice([("07:30", "17:30"), ("08:00", "18:00"), ("18:00", "22:00"), ("06:30", "16:00")])
+        weekdays = rng.random() < 0.6
+        span, args = rng.choice([("2 tuần", {"weeks": 2}), ("cả tháng", {"days": 30}), ("10 ngày", {"days": 10})])
+        c = self.new_conv(rng.choice([None, "user001"]), None)
+        c.ask(noisy(f"mình đi làm {span}, mỗi ngày gửi ở bãi {alias} từ {start} đến {end}" + (", chỉ ngày thường" if weekdays else ""), rng))
+        lot = c.call(("get_parking_lots", {"area_keyword": alias}))["data"]["lots"][0]
+        r = c.call(("compare_parking_plans", {"lot_id": lot["lot_id"], **args, "daily_start": start, "daily_end": end, "weekdays_only": weekdays}))
+        if r["status"] != "ok":
+            c.say(render_error(r, c, rng)); return c.record("compare_error")
+        d = r["data"]
+        lines = "\n".join(f"- {o['name']}: **{o['total']}** ({o['calculation']})" for o in d["options"])
+        c.say(f"So sánh cho bạn ở **{lot['name']}**:\n{lines}\n\n{d['recommendation']} _{d['note']}_")
+        return c.record("compare_plans")
+
     # ── 5. policies ──
     POLICY_QUESTIONS = {
         "reservation": ["đặt chỗ xong thì giữ được bao lâu", "đặt chỗ tối thiểu mấy tiếng", "giữ chỗ trong bao lâu nếu chưa thanh toán"],
@@ -1191,6 +1256,8 @@ class Generator:
     # v6 – only when the service has Assistant:ExtendedTools on (Generator.extended)
     EXTENDED_SCENARIOS = [("account", 7), ("locked_reserve", 3), ("sorted_nearby", 4), ("filtered_area", 4), ("lot_extras", 5),
                           ("ask_button", 5), ("ambiguous_name", 4)]
+    # v7 – tools added by plan 27/11 (GĐ 4–5); unknown to v6, so they get a fair share of the data
+    V7_SCENARIOS = [("monthly_quote", 6), ("monthly_ask_plan", 3), ("monthly_register", 3), ("compare_plans", 5)]
 
     def random_now(self):
         """Each sample gets a different time (date, weekday, hour). Round 2 used ONE time for all 2,400 samples → the model
@@ -1202,7 +1269,7 @@ class Generator:
 
     def sample(self):
         self.now = self.random_now()
-        scenarios = self.SCENARIOS + (self.EXTENDED_SCENARIOS if self.extended else [])
+        scenarios = self.SCENARIOS + (self.EXTENDED_SCENARIOS if self.extended else []) + self.V7_SCENARIOS
         names = [n for n, _ in scenarios]
         weights = [w for _, w in scenarios]
         for _ in range(20):

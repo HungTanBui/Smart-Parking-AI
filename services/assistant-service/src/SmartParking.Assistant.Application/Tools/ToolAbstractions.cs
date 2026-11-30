@@ -129,7 +129,7 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
     public int? FloorNumber { get; init; }
 }
 
-public enum PendingActionKind { CreateReservation, CancelReservation }
+public enum PendingActionKind { CreateReservation, CancelReservation, CreateMonthlyPass, RenewMonthlyPass, CancelMonthlyPass }
 
 /// <summary>
 /// A draft of a write operation. SRS 6.4: "assistant prepares a draft that the user confirms" –
@@ -142,7 +142,10 @@ public sealed record PendingAction(
     string Summary,
     DateTimeOffset ExpiresAt,
     ReservationRequest? Reservation = null,
-    int? ReservationId = null)
+    int? ReservationId = null,
+    MonthlyPassRequest? MonthlyPass = null,
+    string? TargetId = null,
+    int? Months = null)
 {
     public static string NewId() => Guid.NewGuid().ToString("N")[..12];
 }

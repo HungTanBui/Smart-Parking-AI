@@ -291,6 +291,9 @@ public sealed class AssistantOrchestrator
                         : ReplyGuard.SafeReply(lastError?.ErrorCode, lastError?.ErrorMessage);
                     replyIsSynthetic = true;
                 }
+                // Live run 28/11: after a monthly quote the model said "Mình đã soạn bản nháp… bấm Xác nhận" with no draft open
+                else if (!replyIsSynthetic && !draftOpen && ReplyGuard.ClaimsDraft(reply))
+                    reply = ReplyGuard.WithoutDraftClaims(reply);
             }
             catch (LlmException ex)
             {
