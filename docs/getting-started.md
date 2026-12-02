@@ -142,7 +142,7 @@ docker compose up -d --build --no-deps assistant
 | Mở | Phải thấy |
 |---|---|
 | http://localhost:5006/health | `{"status":"ok"}` |
-| https://smartparking-llm-gateway.smartparking-team.workers.dev/status | `"upstream":true` = model đang bật. `false` cũng không sao, xem mục 6 |
+| https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/status | `"upstream":true` = model đang bật. `false` cũng không sao, xem mục 6 |
 
 ---
 
