@@ -88,6 +88,8 @@ public static partial class LotNameMatcher
         var letters = name.Where(t => t.Length == 1 && char.IsAsciiLetter(t[0])).ToList();
         var text = (message ?? "").Normalize(System.Text.NormalizationForm.FormC);
         var folded = TextSearch.Fold(text);
+        // shortcut: text whose folded form changes length (rare non-NFC leftovers) skips the letter check and may match the other
+        // letter's lot; map folded indices back to the original if such input shows up
         if (letters.Count == 0 || folded.Length != text.Length) return false;
         var said = hit.Where(w => w.Length > 1)
             .SelectMany(w => Regex.Matches(folded, $@"\b{Regex.Escape(w)}(?:\s+|\s*-\s*)(?<x>[a-z])\b").Select(m => m.Groups["x"]))

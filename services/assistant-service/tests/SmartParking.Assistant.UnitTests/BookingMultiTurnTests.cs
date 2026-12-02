@@ -580,6 +580,50 @@ public class BookingMultiTurnTests
         Assert.DoesNotContain("không tìm thấy", plain.Reject!.ErrorMessage);
     }
 
+    // Staff review 03/12, S3: a generic "bãi …" is not a lot name, so it is never "not found"
+    [Theory]
+    [InlineData("bãi xe ô tô")]
+    [InlineData("bãi ở quận 1")]
+    [InlineData("bãi gửi xe máy")]
+    public async Task A_generic_lot_word_is_not_said_not_found(string reply)
+    {
+        var outcome = await Live(TwoLotsA(Camry, Vf8), Drafts, [LiveTurns[0], reply]);
+
+        Assert.DoesNotContain("không tìm thấy", outcome.Reject!.ErrorMessage);
+    }
+
+    // Staff review 03/12, S2: a loose match of another lot does not replace the lot settled earlier while the lot is not asked
+    [Fact]
+    public async Task A_loose_match_does_not_replace_the_settled_lot()
+    {
+        var landmark = LotA with { Id = 900, Name = "Bãi xe Vincom Landmark 81 Tầng Hầm" };
+        var backend = StubBackend.Over(Backend(Camry, Vf8),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotB, landmark])));
+
+        var outcome = await Live(backend, Drafts, ["đặt bãi xe nhiều tầng A từ 9g tối nay", "xe xăng, gần landmark 81"]);
+
+        Assert.Equal(501, ToolGrounding.LotId(outcome.Call.Arguments));
+    }
+
+    // Staff review 03/12, S3: "tối nay" of a finished request does not make the next request's "9g đến 11g" evening
+    [Fact]
+    public async Task A_part_of_day_does_not_reach_into_a_new_request()
+    {
+        var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
+        const string next = "đặt bãi A 9g đến 11g";
+        List<LlmMessage> history =
+        [
+            LlmMessage.User("đặt bãi A tối nay 8h 2 tiếng"), new() { Role = LlmRole.Assistant, ToolCalls = [call] },
+            LlmMessage.ToolResultFor(call, ToolResult.Ok(new { draft_summary = "ok" }).ToModelPayload()), LlmMessage.Assistant("Bản nháp."),
+            LlmMessage.User(next)
+        ];
+
+        var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(
+            new LlmToolCall("c2", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), history, Context(next), CancellationToken.None);
+
+        Assert.Equal("2026-12-03T09:00", new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+    }
+
     // Review 03/12 (8): the model drafting the lot answer itself, after the earlier turns left the history, keeps car and hours
     [Fact]
     public async Task A_lot_answer_drafted_by_the_model_keeps_the_asked_car_and_hours()

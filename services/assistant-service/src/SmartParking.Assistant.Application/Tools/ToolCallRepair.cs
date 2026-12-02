@@ -105,6 +105,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     // "bãi xe ngoài trời A", "bãi QA C": "bãi" followed by a name, not "bãi nào", "bãi gần tôi", "bãi gửi xe"
     private static readonly Regex LotNameAttemptRegex = new(@"\bbai\s+(?:xe\s+)?(?<name>(?!(?:nao|gan|nay|do|kia|khac|re|trong|ay|nhe|nha|di|gui|o)\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,3})", RegexOptions.Compiled);
 
+    private static double NameCoverage(string? message, ParkingLotInfo lot) =>
+        LotNameMatcher.Distinctive(lot.Name) is { Count: > 0 } name && LotNameMatcher.Tokens(message).ToHashSet() is var said
+            // "bãi B": a lot letter FindMentioned accepted after "bãi" names that lot outright
+            ? name.Any(t => t.Length == 1 && said.Contains(t)) ? 1 : (double)name.Count(said.Contains) / name.Count
+            : 0;
+
     private static bool NamesALot(string folded) =>
         LotNameAttemptRegex.Match(folded) is { Success: true } attempt && LotNameMatcher.Distinctive(attempt.Groups["name"].Value).Any(t => t.Any(char.IsLetter));
 
@@ -442,8 +448,13 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             // A lot named in this message wins; one that does not exist ("bãi xe ngoài trời A") is said so, never swapped for an
             // earlier turn's lot (review 03/12)
             var current = LotNameMatcher.FindMentioned(context.UserMessage, lots);
-            var notFound = call.Name == "prepare_reservation" && current.Count == 0 && NamesALot(folded) ? "mình không tìm thấy bãi bạn vừa nói. " : null;
-            var mentioned = current.Count > 0 || notFound is not null ? current : MentionedLots(call.Name == "prepare_reservation" ? request : history, lots);
+            // A loose match ("gần landmark 81" for a five-word name) only replaces a lot already settled when the lot is being asked
+            // (review 03/12, S2); otherwise the earlier turns decide
+            var weak = current.Count > 0 && AskedLot(before) is null && !current.Any(l => NameCoverage(context.UserMessage, l) >= 0.5);
+            if (weak) current = [];
+            var notFound = call.Name == "prepare_reservation" && current.Count == 0 && !weak && NamesALot(folded) ? "mình không tìm thấy bãi bạn vừa nói. " : null;
+            var mentioned = current.Count > 0 || notFound is not null ? current
+                : MentionedLots(call.Name == "prepare_reservation" ? (weak ? BeforeCurrentMessage(request) : request) : history, lots);
             // Still open "which of these lots": the turn that named them may have left the history window (16 messages, live 02/12 R-B)
             if (mentioned.Count == 0 && call.Name == "prepare_reservation" && OpenLotChoice(request, lots) is { Count: > 1 } open)
                 mentioned = open;
