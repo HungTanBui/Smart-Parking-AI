@@ -50,7 +50,7 @@ DRIVE_FILE_ID = "1u86Y0AfkTxa37VA6RC2yTj6tao4kUjsr"  # Drive của Khôi: smartp
 GGUF_SHA256 = "543d09d556de9bc0a40f3ddeef11e0039aaf17f8b534edb25549f7ff766e1b53"
 NGROK_DOMAIN = "pranker-brunch-booting.ngrok-free.dev"
 RUN_HOURS = 6        # tự tắt sau N giờ (tối đa ~11.5 vì Kaggle cắt ở 12 giờ) – tiết kiệm quota GPU
-IDLE_MINUTES = 30    # không có request chat nào trong N phút → tự tắt (Cloudflare Worker sẽ bật lại khi có tin nhắn)
+IDLE_MINUTES = 60    # không có request chat nào trong N phút → tự tắt (Cloudflare Worker sẽ bật lại khi có tin nhắn)
 GATEWAY = "https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev"
 # Worker tự điền mã khởi động có chữ ký (hết hạn sau 1 giờ) mỗi lần bật notebook – Kaggle không cho lần chạy bật
 # bằng API đọc Secrets. Chạy tay trên web thì dùng Add-ons → Secrets như thường.

@@ -309,7 +309,7 @@ assistant-service ─► Cloudflare Worker (kiểm tra khoá) ─► ngrok ─�
 | URL | `https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/v1/` |
 | Khoá | `LLM_API_KEY`: **xin nhóm AI (Lộc) qua tin nhắn riêng**, không đưa lên git, README hay nhóm chat chung |
 | Tự bật | Có tin nhắn mà model đang tắt → Worker bật notebook, khoảng **5 phút** là sẵn sàng |
-| Tự tắt | Không có câu hỏi nào trong **30 phút** (tối đa 6 giờ mỗi lần bật) |
+| Tự tắt | Không có câu hỏi nào trong **60 phút** (tối đa 6 giờ mỗi lần bật) |
 | Tốc độ khi đã bật | Câu ngắn ~2 giây, câu cần tra dữ liệu 5–15 giây |
 
 **Cấu hình**
