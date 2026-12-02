@@ -21,8 +21,8 @@ internal static partial class DurationMention
     [GeneratedRegex(@"\b(?:tu\s+)?(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?(?:\s*-\s*|\s+(?:toi|den)\s+)(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex ClockRangeRegex();
 
-    // A stated start without an end: "từ 21h", "lúc 9 giờ tối", "vào 6h30 sáng"
-    [GeneratedRegex(@"\b(?:tu|luc|vao)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
+    // A stated start without an end: "từ 21h", "lúc 9 giờ tối", "vào 6h30 sáng", "đổi sang 8h tối" / "đổi thành 8h" (review G-d)
+    [GeneratedRegex(@"\b(?:tu|luc|vao|sang|thanh)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex StartRegex();
 
     /// <summary>

@@ -139,7 +139,7 @@ public class ToolCallRepairTests
         var lookup = Call("get_parking_lots", """{"area_keyword":"Hoàng Quân 2"}""");
         var history = new List<LlmMessage>
         {
-            LlmMessage.User("bãi An Khang còn chỗ không"),
+            LlmMessage.User("bãi Hoàng Quân 2 còn chỗ không"),   // the lot the lookup returned (a lot named by the user wins over a seen one)
             LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":6}]}}""")!),
             LlmMessage.User("đặt cho mình 8 giờ mai")
         };

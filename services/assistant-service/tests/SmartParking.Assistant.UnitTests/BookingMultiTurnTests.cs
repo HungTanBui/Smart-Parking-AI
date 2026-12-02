@@ -58,6 +58,7 @@ public class BookingMultiTurnTests
     [InlineData("8h tối đến 10h", "2026-12-02T20:00")]
     [InlineData("17g đến 21h tối nay", "2026-12-02T17:00")]
     [InlineData("từ 5g", "2026-12-03T05:00")]           // no part of day, 05:00 has passed → tomorrow
+    [InlineData("đổi sang 8h tối nhé", "2026-12-02T20:00")]   // review G-d
     public void Reads_the_start_with_the_end_part_of_day(string message, string expected) =>
         Assert.Equal(expected, $"{DurationMention.FindStart(message, Now):yyyy-MM-dd'T'HH:mm}");
 
@@ -170,6 +171,7 @@ public class BookingMultiTurnTests
     [InlineData("xe 51G-123.45 đang đỗ ở đâu", false)]
     [InlineData("đặt bãi B lúc 8h tối", false)]
     [InlineData("thôi khỏi", false)]
+    [InlineData("xe điện của mình là xe nào", false)]   // review G-a
     [InlineData("51g-12345", true)]
     public void Does_not_redo_the_draft_for_a_question_a_new_lot_or_a_drop(string reply, bool resumes)
     {
@@ -209,6 +211,120 @@ public class BookingMultiTurnTests
 
         Assert.Null(outcome.Call.Arguments["start_time"]);
         Assert.Null(outcome.Call.Arguments["duration_minutes"]);
+    }
+
+    private static readonly ParkingLotInfo QaLotA = LotA with { Id = 777, Name = "QA Lot A 11020926" };
+
+    private static IParkingBackendClient TwoLotsA(params VehicleInfo[] vehicles) => StubBackend.Over(Backend(vehicles),
+        (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, QaLotA, LotB])));
+
+    private static LlmMessage[] AskedTurn(string user, ToolResult asked)
+    {
+        var call = new LlmToolCall("c0", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
+        return [LlmMessage.User(user), new() { Role = LlmRole.Assistant, ToolCalls = [call] }, LlmMessage.ToolResultFor(call, asked.ToModelPayload()),
+            LlmMessage.Assistant(asked.ErrorMessage!)];
+    }
+
+    // QA 02/12 (J), golden rule 2: lot and car both missing → one question naming both, not the car first and the lot next turn
+    [Fact]
+    public async Task A_missing_car_and_a_shared_lot_letter_are_asked_together()
+    {
+        const string message = "đặt chỗ ở bãi A từ 5g đến 7g tối nay";
+        var outcome = await new ToolCallRepair(TwoLotsA(Camry, Vf8)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        foreach (var expected in new[] { "QA Lot A", "Bãi xe nhiều tầng A", "51G-123.45", "51K-999.88", "17:00 02/12/2026" })
+            Assert.Contains(expected, outcome.Reject!.ErrorMessage);
+    }
+
+    // QA 02/12 (F), golden rules 1 and 5: a plate given while the lot question is open is kept and said back; only the lot is asked
+    [Fact]
+    public async Task A_plate_given_while_the_lot_question_is_open_is_kept_and_only_the_lot_is_asked()
+    {
+        var lotQuestion = ToolResult.Error(ToolCallRepair.AmbiguousLot, "có 2 bãi trùng tên bạn nói: Bãi xe nhiều tầng A; QA Lot A 11020926. Bạn muốn chọn bãi nào?");
+        List<LlmMessage> history =
+        [
+            LlmMessage.User("đặt chỗ ở bãi A"), LlmMessage.Assistant("Bạn muốn gửi từ mấy giờ?"),
+            .. AskedTurn("từ 5g đến 7g tối nay", lotQuestion), LlmMessage.User("51G-123.45")
+        ];
+
+        var outcome = await new ToolCallRepair(TwoLotsA(Camry, Vf8)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), history, Context("51G-123.45"), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject?.ErrorCode);
+        var text = outcome.Reject!.ErrorMessage!;
+        Assert.Contains("xe 51G-123.45", text);
+        Assert.Contains("từ 17:00 02/12/2026 đến 19:00 02/12/2026", text);
+        Assert.Contains("QA Lot A", text);
+        Assert.DoesNotContain("xe nào", text);
+    }
+
+    // QA 02/12, golden rule 6: "tối nay 5g–7g" asked at 21:00 → say it has passed and offer a valid time
+    [Fact]
+    public async Task A_start_already_past_is_said_with_a_valid_time_to_pick()
+    {
+        const string message = "đặt chỗ ở bãi A từ 5g đến 7g tối nay";
+        var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), [LlmMessage.User(message)],
+            Context(message, now: Now.AddHours(11)), CancellationToken.None);
+
+        Assert.Equal("START_IN_PAST", outcome.Reject?.ErrorCode);
+        Assert.Contains("đã qua", outcome.Reject!.ErrorMessage);
+        Assert.Contains("21:00 02/12/2026", outcome.Reject.ErrorMessage);
+        Assert.Contains("17:00 03/12/2026", outcome.Reject.ErrorMessage);
+    }
+
+    // Review G-c: a price question asked before any booking does not lend its hours to the booking that follows
+    [Fact]
+    public async Task A_price_question_before_the_booking_does_not_fill_its_hours()
+    {
+        const string next = "đặt bãi A cho xe 51G-123.45";
+        List<LlmMessage> history =
+            [LlmMessage.User("gửi 3 tiếng ở bãi A từ 8h tối hết bao nhiêu"), LlmMessage.Assistant("Gửi 3 tiếng ở bãi A hết 60.000đ."), LlmMessage.User(next)];
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vf8)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), history, Context(next), CancellationToken.None);
+
+        Assert.Null(outcome.Call.Arguments["duration_minutes"]);
+        Assert.Null(outcome.Call.Arguments["start_time"]);
+    }
+
+    // Review G-d, golden rule 3: "đổi sang 8h tối" redoes the open draft at 20:00, keeping its lot, car and length
+    [Fact]
+    public async Task Changing_the_hour_of_an_open_draft_keeps_its_other_slots()
+    {
+        var call = new LlmToolCall("c0", "prepare_reservation", new JsonObject
+            { ["lot_id"] = 501, ["plate_number"] = "51G-123.45", ["start_time"] = "2026-12-02T17:00", ["duration_minutes"] = 120 });
+        List<LlmMessage> history =
+        [
+            LlmMessage.User(Turn1), new() { Role = LlmRole.Assistant, ToolCalls = [call] },
+            LlmMessage.ToolResultFor(call, ToolResult.Ok(new { draft_summary = "ok", lot = new { lot_id = 501 } }).ToModelPayload()),
+            LlmMessage.Assistant("Bản nháp 17:00–19:00."), LlmMessage.User("đổi sang 8h tối nhé")
+        ];
+
+        var resumed = ToolCallRepair.UnfinishedReservation(Context("đổi sang 8h tối nhé"), history[..^1]);
+        Assert.NotNull(resumed);
+        var outcome = await new ToolCallRepair(Backend(Camry, Vf8)).RepairAsync(resumed, history, Context("đổi sang 8h tối nhé"), CancellationToken.None);
+
+        Assert.Null(outcome.Reject);
+        AssertDraft(outcome.Call, "51G-123.45", "2026-12-02T20:00", 120);
+    }
+
+    // QA 02/12 (J), golden rule 4: only a plain drop right after a draft or its question ends the booking
+    [Theory]
+    [InlineData("thôi khỏi", true)]
+    [InlineData("Thôi, không đặt nữa nhé.", true)]
+    [InlineData("huỷ đi", true)]
+    [InlineData("thôi đặt đi", false)]
+    [InlineData("huỷ đặt chỗ ABC123", false)]
+    [InlineData("51g-12345", false)]
+    public void Drops_the_draft_only_for_a_plain_drop(string message, bool drops)
+    {
+        var asked = AskedTurn(Turn1, ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?"));
+
+        Assert.Equal(drops, ToolCallRepair.DropsDraft(message, asked));
+        Assert.False(ToolCallRepair.DropsDraft(message, [.. asked, LlmMessage.User("cảm ơn"), LlmMessage.Assistant("Dạ.")]));
     }
 
     // QA run H: the model lists the vehicles instead of drafting; the plate sits in a long sentence
@@ -281,13 +397,13 @@ public class BookingMultiTurnTests
         Assert.Equal(minutes, args.GetInt("duration_minutes"));
     }
 
-    private static ToolContext Context(string message, GeoPoint? location = null) => new()
+    private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null) => new()
     {
         ConversationId = "test",
         UserId = "user001",
         UserMessage = message,
         Location = location,
-        Now = Now,
+        Now = now ?? Now,
         PendingActionTtl = TimeSpan.FromMinutes(15)
     };
 }

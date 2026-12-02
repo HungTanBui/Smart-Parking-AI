@@ -652,4 +652,51 @@ public class AssistantOrchestratorTests
         Assert.Equal([120, 120, 180], new[] { first, repeated, corrected }.Select(d => d.DurationMinutes));
         Assert.DoesNotContain("30G-123.45", thanks.Reply);
     }
+
+    // QA 02/12 (J): the car/lot question is the server's own text (no "Rất tiếc"), and "thôi khỏi" ends the booking without the model
+    [Fact]
+    public async Task A_slot_question_is_asked_as_is_and_a_plain_drop_ends_the_booking()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Rất tiếc, mình cần bạn chọn xe để đặt chỗ."));
+        var say = Chat(orch);
+
+        var asked = await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
+        var dropped = await say("thôi khỏi");
+
+        Assert.DoesNotContain("Rất tiếc", asked.Reply);
+        Assert.Contains("51K-999.88", asked.Reply);
+        Assert.Contains("17:00", asked.Reply);
+        Assert.Contains("dừng đặt chỗ", dropped.Reply);
+        Assert.Empty(dropped.PendingActions);
+        Assert.Equal(2, llm.Requests.Count);   // the drop never reached the model
+    }
+
+    // QA 02/12: small talk "trợ lý AI của Smart Parking" → Navi of SPACEIN
+    [Fact]
+    public async Task The_old_brand_in_a_model_reply_becomes_SPACEIN()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Mình là trợ lý AI của Smart Parking, mình giúp bạn tìm bãi đỗ."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("bạn là ai vậy", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal("Mình là Navi, trợ lý của SPACEIN, mình giúp bạn tìm bãi đỗ.", turn.Reply);
+    }
+
+    // Review G-b: the open draft's car is not a made-up plate once its tool result has left the trimmed history
+    [Fact]
+    public async Task The_open_drafts_plate_is_known_after_the_history_is_trimmed()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry),
+            options: new AssistantOptions { SupportContact = "1900 1234", MaxHistoryMessages = 1 });
+        const string reminder = "Bản nháp cho xe 51G-123.45 đang chờ bạn bấm Xác nhận.";
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."), QueueLlm.Text(reminder));
+        var say = Chat(orch);
+
+        Assert.Single((await say(BookingMultiTurnTests.Turn1)).PendingActions);
+        Assert.Equal(reminder, (await say("nhắc lại giúp mình")).Reply);
+    }
 }

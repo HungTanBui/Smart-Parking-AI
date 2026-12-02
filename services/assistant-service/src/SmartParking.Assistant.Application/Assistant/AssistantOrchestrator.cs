@@ -15,6 +15,7 @@ public sealed class AssistantOrchestrator
     private const string BlockedReply = "Xin lỗi, mình không thể hỗ trợ yêu cầu này. Bạn cần giúp gì về bãi đỗ xe không?";
     private const string EmptyReply = "Xin lỗi, mình chưa tạo được câu trả lời. Bạn có thể hỏi lại ngắn gọn hơn không?";
     private const string ProfileAnsweredNote = "(Máy chủ đã trả lời người dùng thông tin hồ sơ của họ.)";
+    private const string DroppedDraftReply = "Dạ, mình dừng đặt chỗ nhé, chưa có gì được đặt. Khi cần bạn cứ nhắn Navi.";
     private const string TooManyStepsReply ="Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
 
     private readonly LlmRouter _llm;
@@ -92,7 +93,9 @@ public sealed class AssistantOrchestrator
         if (!conversation.HasConfirmedAction && ReplyGuard.ClaimsCompletedAction(reply) && (draftOpen || !lookedUpReservations))
             return ClaimedReason;
         var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
-            .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)));
+            .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))
+            // review G-b: the open draft's car stays known after its tool result leaves the 30-message history
+            .Concat(conversation.PendingActions.Values.Select(a => a.Summary));
         // QA 02/12 (E): "xe nào (30G-123.45 hay 51K-999.88)" – a plate neither the user nor a tool gave is made up
         var known = string.Concat(sources.Select(PlateNumber.Normalize));
         if (PlateNumber.FindIn(reply).Any(p => !known.Contains(PlateNumber.Normalize(p)))) return "named a plate no tool returned";
@@ -197,9 +200,17 @@ public sealed class AssistantOrchestrator
                 (reply, replyIsSynthetic) = (ReplyGuard.ConfirmWithButtonReply, true);
                 result.PendingActions.AddRange(openDrafts);
             }
+            if (reply is null && context.IsAuthenticated && ToolCallRepair.DropsDraft(input.Message, conversation.Messages))
+            {
+                (reply, replyIsSynthetic) = (DroppedDraftReply, true);
+                // The card on screen can no longer book what the user just dropped
+                foreach (var id in conversation.PendingActions.Where(p => p.Value.Kind == PendingActionKind.CreateReservation).Select(p => p.Key).ToList())
+                    conversation.PendingActions.Remove(id);
+            }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
             var directionsChecked = false;
+            string? lastQuestion = null;   // the car/lot/time question of the last tool round, if that round only asked
 
             try
             {
@@ -273,9 +284,15 @@ public sealed class AssistantOrchestrator
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
+                    lastQuestion = ReplyGuard.QuestionReply(roundResults);
                 }
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
+
+                // Live run 02/12: the model reworded the server's question as "Rất tiếc, …" and dropped the slots it repeats back.
+                // Only when the model's last round ended on that question: a later round that drafted it keeps the model's words.
+                if (!replyIsSynthetic && lastQuestion is not null && result.PendingActions.Count == 0)
+                    (reply, replyIsSynthetic, working[^1]) = (lastQuestion, true, LlmMessage.Assistant(lastQuestion));
 
                 if (!replyIsSynthetic
                     && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
@@ -291,6 +308,9 @@ public sealed class AssistantOrchestrator
                 {
                     (reply, working[^1]) = (withMode, LlmMessage.Assistant(withMode));
                 }
+
+                if (!replyIsSynthetic && ReplyGuard.WithBrand(reply) is var branded && branded != reply)
+                    (reply, working[^1]) = (branded, LlmMessage.Assistant(branded));
 
                 var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
                 if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)

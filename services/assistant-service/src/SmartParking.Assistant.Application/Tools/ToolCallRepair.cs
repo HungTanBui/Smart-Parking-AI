@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using SmartParking.Assistant.Application.Tools.ParkingLots;
@@ -74,8 +75,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <summary>The draft call of the previous turn when the current message only adds a car, a fuel or a time to it; else null.</summary>
     private static LlmToolCall? FollowedDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier)
     {
-        var lastUser = earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i;
-        var previousTurn = earlier.Skip(lastUser).ToList();
+        var previousTurn = PreviousTurn(earlier);
         if (!previousTurn.Any(m => m.ToolName == "prepare_reservation")) return null;
 
         var message = context.UserMessage;
@@ -84,6 +84,41 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         var adds = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
                    || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null;
         return adds ? previousTurn.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") : null;
+    }
+
+    private static List<LlmMessage> PreviousTurn(IReadOnlyList<LlmMessage> earlier) =>
+        earlier.Skip(earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i).ToList();
+
+    // Only drop words, so "huỷ đặt chỗ ABC123" (cancel a real reservation) and "thôi đặt đi" (go ahead) are never a dropped draft
+    private static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|khong dat|ko dat|khong can|ko can|khong|ko|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// "thôi khỏi", "không đặt nữa", "huỷ đi" right after a draft or its question: the booking is dropped (golden rule 4). QA 02/12 (J):
+    /// the model answered "Rất tiếc, mình cần bạn chọn xe" instead, so the server answers without it.
+    /// </summary>
+    /// <param name="message">The current user message.</param>
+    /// <param name="earlier">The conversation before the current user message.</param>
+    public static bool DropsDraft(string message, IReadOnlyList<LlmMessage> earlier) =>
+        Regex.Replace(TextSearch.Fold(message), @"[^\w\s]+", " ").Trim() is var folded
+        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded)
+        && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
+
+    /// <summary>
+    /// Times of the request being drafted: <see cref="CurrentRequest"/> without earlier side questions ("gửi 3 tiếng ở bãi A hết bao
+    /// nhiêu" before any booking, review G-c) – a question whose turn made no draft does not lend its hours to a later booking.
+    /// </summary>
+    private static List<LlmMessage> CurrentTimes(IReadOnlyList<LlmMessage> history)
+    {
+        var request = CurrentRequest(history);
+        var last = request.FindLastIndex(m => m.IsUserText);
+        var from = 0;
+        for (var i = 0; i < last; i++)
+        {
+            if (!request[i].IsUserText || TextSearch.Fold(request[i].Text) is not { } f || !QuestionRegex.IsMatch(f) || BookingRegex.IsMatch(f)) continue;
+            var next = request.FindIndex(i + 1, m => m.IsUserText);
+            if (!request.Skip(i + 1).Take(next - i - 1).Any(m => m.ToolName == "prepare_reservation")) from = i + 1;
+        }
+        return request.Skip(from).ToList();
     }
 
     /// <summary>
@@ -110,8 +145,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static readonly Regex BookingRegex = new(@"\b(?:dat|giu)\s+(?:cho|truoc)\b|\bbook\b", RegexOptions.Compiled);
     // "thôi", "huỷ", "khỏi", "bỏ qua", "không đặt": the booking is dropped ("thời gian" is not "thôi")
     private static readonly Regex CancelRegex = new(@"\b(?:thoi(?!\s+gian)|huy|khoi|bo qua|khong dat)\b", RegexOptions.Compiled);
-    // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không": a question, not an answer to the draft
-    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio)\b", RegexOptions.Compiled);
+    // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không", "xe điện của mình là xe nào": a question, not an answer to the draft
+    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio|nao|gi)\b", RegexOptions.Compiled);
     // "bãi B", "đặt bãi B lúc 8h": a lot or a new booking, which the model handles
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 
@@ -218,10 +253,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             foreach (var (key, value) in followed?.Arguments ?? [])
                 if (args[key] is null) args[key] = value?.DeepClone();
             var givenStart = new ToolArguments(args).GetDateTime("start_time");
-            var earlierStart = LatestUserValue(CurrentRequest(before), m => DurationMention.FindStart(m, context.Now));
+            var earlierStart = LatestUserValue(BeforeCurrentMessage(CurrentTimes(history)), m => DurationMention.FindStart(m, context.Now));
             var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart ?? givenStart) ?? (givenStart is null ? earlierStart : null);
             if (saidStart is { } stated && stated != givenStart) args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
-            if (args["duration_minutes"] is null && LatestUserValue(CurrentRequest(history), DurationMention.Find) is { } earlierMinutes)
+            if (args["duration_minutes"] is null && LatestUserValue(CurrentTimes(history), DurationMention.Find) is { } earlierMinutes)
                 args["duration_minutes"] = earlierMinutes;
             if (!JsonNode.DeepEquals(args, call.Arguments))
                 (call, note) = (call with { Arguments = args },
@@ -256,6 +291,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         // 3c. Reservation → the plate is checked against the user's registered vehicles, never against loose text: a fragment such as
         //     "51" is "seen" somewhere in any lot list (26/11: "không thấy xe" for a registered car). One car → use it, several → ask.
         var plateVerified = false;
+        ToolResult? askVehicle = null;
         if (call.Name == "prepare_reservation" && context.UserId is { } userId)
         {
             var plate = new ToolArguments(call.Arguments).GetString("plate_number");
@@ -289,24 +325,31 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 // The plate from an earlier message: unregistered → the tool says so (never swap in another car silently);
                 // registered → that car. Else their only vehicle, else ask.
                 if (LatestTyped(history) is { } earlier && Registered(earlier) is null)
-                    return AskedWhichVehicle(history)
-                        ? new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': '{earlier}' was refused, no car picked yet → ask back")
-                        : new(WithPlate(call, earlier), NoLots, Note: Join(note, $"plate_number '{plate}' → {earlier} (typed earlier, not registered)"));
-                var chosen = LatestRegisteredTyped(history, vehicles);
-                // "xe xăng á" names the car by its fuel (QA 02/12): one match → that car, several → ask only among them
-                if (chosen is null && vehicles.Count > 1 && LatestUserValue(CurrentRequest(history), ElectricMention) is { } electric
-                    && vehicles.Where(v => v.IsElectric == electric).ToList() is { Count: > 0 } sameFuel)
                 {
-                    if (sameFuel.Count > 1)
-                        return new(call, NoLots, AskWhichVehicle(sameFuel), $"plate '{plate}': {sameFuel.Count} {(electric ? "electric" : "petrol")} vehicles → ask back");
-                    chosen = sameFuel[0];
+                    if (!AskedWhichVehicle(history))
+                        return new(WithPlate(call, earlier), NoLots, Note: Join(note, $"plate_number '{plate}' → {earlier} (typed earlier, not registered)"));
+                    (askVehicle, note) = (AskWhichVehicle(vehicles), Join(note, $"plate '{plate}': '{earlier}' was refused, no car picked yet → ask back"));
                 }
-                chosen ??= vehicles.Count == 1 ? vehicles[0] : null;
-                if (chosen is null)
-                    return new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': {vehicles.Count} registered vehicles → ask back");
-                call = WithPlate(call, chosen.PlateNumber);
-                note = Join(note, $"plate_number '{plate}' → {chosen.PlateNumber} (registered vehicle)");
-                plateVerified = true;
+                else
+                {
+                    var chosen = LatestRegisteredTyped(history, vehicles);
+                    // "xe xăng á" names the car by its fuel (QA 02/12): one match → that car, several → ask only among them
+                    var candidates = vehicles;
+                    if (chosen is null && vehicles.Count > 1 && LatestUserValue(CurrentRequest(history), ElectricMention) is { } electric
+                        && vehicles.Where(v => v.IsElectric == electric).ToList() is { Count: > 0 } sameFuel)
+                        candidates = sameFuel;
+                    chosen ??= candidates.Count == 1 ? candidates[0] : null;
+                    if (vehicles.Count == 0)
+                        return new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': no registered vehicle");
+                    if (chosen is null)
+                        (askVehicle, note) = (AskWhichVehicle(candidates), Join(note, $"plate '{plate}': {candidates.Count} matching vehicles → ask back"));
+                    else
+                    {
+                        call = WithPlate(call, chosen.PlateNumber);
+                        note = Join(note, $"plate_number '{plate}' → {chosen.PlateNumber} (registered vehicle)");
+                        plateVerified = true;
+                    }
+                }
             }
         }
 
@@ -317,6 +360,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         //    the lookup listed (QA 02/12, I: after "51g-12345" it drafted a full lot the user never chose).
         var unseen = lotId is { } guessed && !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed);
         var draft = call.Name == "prepare_reservation" && (lotId is null || !UserWroteLotId(context.UserMessage, lotId.Value));
+        IReadOnlySet<int> grounded = NoLots;
+        ToolResult? askLot = null;
+        ParkingLotInfo? namedLot = null;
         if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && (unseen || draft))
         {
             if (await LotsAsync(ct) is not { } lots)
@@ -328,15 +374,65 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 var lot = mentioned[0];
                 var args = call.Arguments.DeepClone().AsObject();
                 args["lot_id"] = lot.Id;
-                return new(call with { Arguments = args }, new HashSet<int> { lot.Id },
-                    Note: Join(note, $"lot_id {lotId} → {lot.Id} ({lot.Name}, named by the user)"), PlateVerified: plateVerified);
+                (call, grounded, note) = (call with { Arguments = args }, new HashSet<int> { lot.Id }, Join(note, $"lot_id {lotId} → {lot.Id} ({lot.Name}, named by the user)"));
             }
             if (mentioned.Count > 1)
-                return new(call, NoLots, AskWhichLot(mentioned, context), $"lot_id {lotId}: {mentioned.Count} lots share the name → ask back");
+                (askLot, note) = (AskWhichLot(mentioned, context), Join(note, $"lot_id {lotId}: {mentioned.Count} lots share the name → ask back"));
+            else
+                namedLot = lots.FirstOrDefault(l => l.Id == ToolGrounding.LotId(call.Arguments));
         }
 
-        return new(call, NoLots, Note: note, PlateVerified: plateVerified);
+        if (call.Name != "prepare_reservation")
+            return askLot is not null ? new(call, NoLots, askLot, note) : new(call, grounded, Note: note, PlateVerified: plateVerified);
+        if (BookingQuestion(call, context, askLot, askVehicle, namedLot, plateVerified) is { } ask)
+            return new(call, NoLots, ask, note, plateVerified);
+        return new(call, grounded, Note: note, PlateVerified: plateVerified);
     }
+
+    /// <summary>
+    /// What a draft still lacks, asked in one message that first repeats what is already known (golden rules 2, 5, 6). QA 02/12: (F) the
+    /// plate given while the lot question was open was dropped and the lot asked again in other words; (J) the car was asked first and
+    /// the lot only after it. A start already past is said with a valid time to pick. Null when nothing has to be asked.
+    /// </summary>
+    private static ToolResult? BookingQuestion(LlmToolCall call, ToolContext context, ToolResult? askLot, ToolResult? askVehicle,
+        ParkingLotInfo? lot, bool plateVerified)
+    {
+        var args = new ToolArguments(call.Arguments);
+        var start = args.GetDateTime("start_time");
+        var minutes = args.GetInt("duration_minutes");
+        // Same tolerance as the Backend: "từ 5g đến 7g tối nay" asked at 21:00 is refused there too, but only after the car and lot questions
+        var askTime = start is { } past && past < context.Now.AddMinutes(-10)
+            ? ToolResult.Error("START_IN_PAST",
+                $"giờ bắt đầu {VietnamTime.Format(past)} đã qua (bây giờ là {VietnamTime.Format(context.Now)}). Bạn muốn đặt lúc {VietnamTime.Format(past.AddDays(1))} hay giờ khác?",
+                "Hỏi lại giờ bắt đầu; không tự chọn giờ.")
+            : null;
+        var asks = new[] { askLot, askVehicle, askTime }.OfType<ToolResult>().ToList();
+        if (asks.Count == 0) return null;
+        if (askTime is null && (start is null || minutes is null))
+            asks.Add(ToolResult.Error("MISSING_FIELDS", start is null ? "bạn muốn gửi từ mấy giờ đến mấy giờ?" : "bạn muốn gửi đến mấy giờ (hoặc trong bao lâu)?"));
+
+        var known = new List<string>();
+        if (askLot is null && lot is not null) known.Add(lot.Name);
+        if (plateVerified && args.GetString("plate_number") is { } plate) known.Add($"xe {plate}");
+        if (askTime is null && start is { } from && minutes is { } m)
+            known.Add($"từ {VietnamTime.Format(from)} đến {VietnamTime.Format(from.AddMinutes(m))}");
+        var data = new JsonObject();
+        foreach (var ask in asks)
+            if (ask.Data is not null && JsonSerializer.SerializeToNode(ask.Data, ToolJson.Options) is JsonObject part)
+                foreach (var (key, value) in part) data[key] = value?.DeepClone();
+
+        var questions = string.Join(" ", asks.Select((a, i) => i == 0 && known.Count == 0 ? a.ErrorMessage : Capitalize(a.ErrorMessage!)));
+        return new ToolResult
+        {
+            Success = false,
+            ErrorCode = (askVehicle ?? asks[0]).ErrorCode,   // AskedWhichVehicle reads the car question back from this code
+            ErrorMessage = known.Count > 0 ? $"mình đã ghi nhận {string.Join(", ", known)}. {questions}" : questions,
+            NextStep = string.Join(" ", asks.Select(a => a.NextStep).OfType<string>()),
+            Data = data.Count > 0 ? data : null
+        };
+    }
+
+    internal static string Capitalize(string text) => text.Length == 0 ? text : char.ToUpper(text[0]) + text[1..];
 
     /// <summary>No vehicle, or several and the user has not said which: ask, listing the plates so the next call is grounded.</summary>
     private static ToolResult AskWhichVehicle(IReadOnlyList<VehicleInfo> vehicles) => vehicles.Count == 0
