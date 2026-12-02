@@ -799,7 +799,9 @@ public class HybridBackendTests
         // Assert
         Assert.Equal(7, (await client.GetParkingLotsAsync(CancellationToken.None)).Count);
         Assert.StartsWith("Gửi xe 2 tiếng ở Bãi xe Nguyễn Huệ khoảng **40.000đ**", named!.Reply);
-        Assert.Null(listing);
+        Assert.StartsWith("Bảng giá các bãi:", listing!.Reply);   // capped list, not a hand-off to the model (live test 02/12)
+        Assert.EndsWith("bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé.", listing.Reply);   // only priced lots count
+        Assert.DoesNotContain("Bãi QA", listing.Reply);
     }
 
     [Fact]

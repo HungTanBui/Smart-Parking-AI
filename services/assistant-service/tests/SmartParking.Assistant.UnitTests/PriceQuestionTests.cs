@@ -28,12 +28,14 @@ public class PriceQuestionTests
                 Task.FromResult(estimate?.Invoke((int)args![0]!) ?? BackendResult<FeeQuote>.Fail("NO_TARIFF", "Chưa có bảng giá"))));
 
     [Fact]
-    public async Task Returns_null_when_no_lots_or_ambiguous_lot_or_too_many_lots_for_comparison()
+    public async Task Returns_null_when_no_lots_or_ambiguous_lot_and_caps_a_long_comparison()
     {
         Assert.Null(await PriceQuestion.AnswerAsync("bảng giá", null, WithLots([]), Morning, CancellationToken.None));
 
+        // Too many lots: compared on the 5 open lots with the most free spots instead of a hand-off to the model (live test 02/12)
         var tooMany = Enumerable.Range(1, 6).Select(i => Lot(i, $"Bãi {i}", "20.000đ/giờ")).ToList();
-        Assert.Null(await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, WithLots(tooMany), Morning, CancellationToken.None));
+        var compared = await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, WithLots(tooMany), Morning, CancellationToken.None);
+        Assert.EndsWith("Đây là 5 bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé.", compared!.Reply);
 
         var duplicate = new[] { Lot(1, "Bãi xe 24/24 A", "20.000đ"), Lot(2, "Bãi xe 24/24 B", "25.000đ") };
         Assert.Null(await PriceQuestion.AnswerAsync("giá bãi 24/24", null, WithLots(duplicate), Morning, CancellationToken.None));

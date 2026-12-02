@@ -53,18 +53,24 @@ public static partial class PriceQuestion
         var lots = await backend.GetParkingLotsAsync(ct);
         if (lots.Count == 0) return null;
         // The cap only limits listing every lot; a question naming one lot is answered whatever the number of lots
+        // Too many lots to list: the open priced lots with the most free spots, never a hand-off to the model
+        // (live test 02/12: the model read "Bảng giá các bãi" as an area named "Bảng giá")
         var tooManyToList = lots.Count > MaxComparedLots;
+        var shown = tooManyToList
+            ? lots.Where(l => l.IsOpenNow && l.PriceNote is not (null or "chưa có bảng giá")).OrderByDescending(l => l.AvailableSpots).Take(MaxComparedLots).ToList()
+            : lots;
+        var more = tooManyToList && shown.Count > 0 ? $"\nĐây là {shown.Count} bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé." : "";
         var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now);
         var start = statedStart ?? now;
 
         if (comparison)
-            return tooManyToList ? null : new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct));
+            return shown.Count == 0 ? null : new ServerAnswer(await CompareAsync(shown, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct) + more);
 
         var named = LotNameMatcher.FindMentioned(message, lots);
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
-            return tooManyToList ? null
-                : new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, start, now, statedStart is not null, backend, ct) : AllTariffs(lots));
+            return shown.Count == 0 ? null
+                : new ServerAnswer((minutes is { } any ? await CompareAsync(shown, any, start, now, statedStart is not null, backend, ct) : AllTariffs(shown)) + more);
         if (mentioned is not [var lot]) return null;
         if (lot.PriceNote is null or "chưa có bảng giá")
             return new ServerAnswer($"{lot.Name} chưa có bảng giá trên hệ thống nên mình chưa báo giá được. Bạn hỏi giúp mình bãi khác nhé.");
