@@ -62,7 +62,7 @@ public static partial class LotNameMatcher
                 var name = Distinctive(lot.Name);
                 var hit = name.Where(said.Contains).ToList();
                 var accepted = (hit.Count >= 2 || (hit.Count == 1 && (IsDistinctiveAlone(hit[0], name.Count) || NamesLotLetter(folded, name))))
-                               && !OtherLetter(folded, name, hit);
+                               && !OtherLetter(message, name, hit);
                 // A lone letter says nothing about how much of the name was meant: "bãi A" ties every lot with that letter
                 var coverage = name.Count == 0 || hit is [{ Length: 1 }] ? 0 : (double)hit.Count / name.Count;
                 return (lot, hits: accepted ? hit.Count : 0, coverage);
@@ -81,9 +81,20 @@ public static partial class LotNameMatcher
     /// "bãi A" names both lots and the user is asked which (QA 02/12: the model drafted the full one without asking).
     /// </summary>
     // "bãi xe ngoài trời A" is not "Bãi xe ngoài trời B": another letter right after the name's words (live 02/12, R-C)
-    private static bool OtherLetter(string foldedMessage, IReadOnlyList<string> name, IReadOnlyList<string> hit) =>
-        name.Any(t => t.Length == 1) && hit.Any(word => word.Length > 1
-            && Regex.Match(foldedMessage, $@"\b{Regex.Escape(word)} (?<x>[a-z])\b") is { Success: true } after && !name.Contains(after.Groups["x"].Value));
+    // The last letter said after the name wins ("…trời A, không, …trời B"). Read with diacritics: "ở", "à", "ạ" fold to one letter
+    // but are words, as is "k" (không)
+    private static bool OtherLetter(string? message, IReadOnlyList<string> name, IReadOnlyList<string> hit)
+    {
+        var letters = name.Where(t => t.Length == 1 && char.IsAsciiLetter(t[0])).ToList();
+        var text = (message ?? "").Normalize(System.Text.NormalizationForm.FormC);
+        var folded = TextSearch.Fold(text);
+        if (letters.Count == 0 || folded.Length != text.Length) return false;
+        var said = hit.Where(w => w.Length > 1)
+            .SelectMany(w => Regex.Matches(folded, $@"\b{Regex.Escape(w)}(?:\s+|\s*-\s*)(?<x>[a-z])\b").Select(m => m.Groups["x"]))
+            .Where(x => char.IsAsciiLetter(text[x.Index]) && x.Value != "k")
+            .MaxBy(x => x.Index);
+        return said is not null && !letters.Contains(said.Value);
+    }
 
     private static bool NamesLotLetter(string foldedMessage, IReadOnlyList<string> name) =>
         name.Any(letter => letter.Length == 1 && char.IsLetter(letter[0]) && Regex.IsMatch(foldedMessage, $@"\bbai (?:xe )?{letter}\b"));

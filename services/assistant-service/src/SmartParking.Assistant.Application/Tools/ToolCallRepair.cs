@@ -92,6 +92,22 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             ? PreviousTurn(earlier).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Id == asked.ToolCallId)
             : null;
 
+    /// <summary><see cref="AskedDraft"/> when its question asked for the lot (no lot, or a choice of lots); else null.</summary>
+    private static LlmToolCall? AskedLot(IReadOnlyList<LlmMessage> earlier) =>
+        AskedDraft(earlier) is { } asked && (ToolGrounding.LotId(asked.Arguments) is null
+            || PreviousTurn(earlier).LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["data"]?["candidates"] is JsonArray)
+            ? asked
+            : null;
+
+    // "tìm bãi", "xem bãi", "chỉ/dẫn đường", "thông tin bãi": a lookup the user asks for, not the lot answering a draft
+    private static readonly Regex BrowseRegex = new(@"\b(?:tim|xem|chi duong|dan duong|thong tin|danh sach|gan)\b", RegexOptions.Compiled);
+
+    // "bãi xe ngoài trời A", "bãi QA C": "bãi" followed by a name, not "bãi nào", "bãi gần tôi", "bãi gửi xe"
+    private static readonly Regex LotNameAttemptRegex = new(@"\bbai\s+(?:xe\s+)?(?<name>(?!(?:nao|gan|nay|do|kia|khac|re|trong|ay|nhe|nha|di|gui|o)\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,3})", RegexOptions.Compiled);
+
+    private static bool NamesALot(string folded) =>
+        LotNameAttemptRegex.Match(folded) is { Success: true } attempt && LotNameMatcher.Distinctive(attempt.Groups["name"].Value).Any(t => t.Any(char.IsLetter));
+
     private static List<LlmMessage> PreviousTurn(IReadOnlyList<LlmMessage> earlier) =>
         earlier.Skip(earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i).ToList();
 
@@ -227,8 +243,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
         // 1b''. A lot named while the draft's question is open ("bãi xe nhiều tầng A") but the model looks the lot up (live 02/12, R-C:
         //       it listed free spots instead of drafting) → the open draft without its lot, so step 4 takes the lot from the user's words.
-        if (call.Name is "get_parking_lots" or "get_directions" && context.UserId is not null && AskedDraft(before) is { } asked
-            && NamesLotRegex.IsMatch(folded) && !QuestionRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded))
+        //       Only for an open lot question and never for a lookup the user asks for ("tìm bãi ở quận 1", "chỉ đường tới bãi B").
+        if (call.Name == "get_parking_lots" && context.UserId is not null && AskedLot(before) is { } asked
+            && !QuestionRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded) && !BrowseRegex.IsMatch(folded)
+            && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage)
+            && (NamesLotRegex.IsMatch(folded) || (await LotsAsync(ct) is { } known && LotNameMatcher.FindMentioned(context.UserMessage, known).Count > 0)))
         {
             var args = asked.Arguments.DeepClone().AsObject();
             args.Remove("lot_id");
@@ -291,12 +310,21 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             var args = call.Arguments.DeepClone().AsObject();
             foreach (var (key, value) in followed?.Arguments ?? [])
                 if (args[key] is null) args[key] = value?.DeepClone();
+            // The model drafted the answer to an open question itself ("bãi xe nhiều tầng A"): keep the car and hours already asked about,
+            // never the lot (step 4 reads it from the user's words)
+            if (followed is null && AskedDraft(before) is { } askedDraft)
+                foreach (var (key, value) in askedDraft.Arguments)
+                    if (key != "lot_id" && args[key] is null) args[key] = value?.DeepClone();
             var givenStart = new ToolArguments(args).GetDateTime("start_time");
-            var earlierStart = LatestUserValue(BeforeCurrentMessage(CurrentTimes(history)), m => DurationMention.FindStart(m, context.Now));
-            // The start the last draft of this request got keeps "tối" after the turn that said it left the history window (live 02/12)
-            var draftStart = BeforeCurrentMessage(CurrentRequest(history)).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation")
-                is { } requestDraft ? new ToolArguments(requestDraft.Arguments).GetDateTime("start_time") : null;
-            var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, draftStart ?? earlierStart ?? givenStart) ?? (givenStart is null ? earlierStart : null);
+            var earlierTimes = BeforeCurrentMessage(CurrentTimes(history));
+            var earlierStart = LatestUserValue(earlierTimes, m => DurationMention.FindStart(m, context.Now));
+            var earlierPart = earlierTimes.Where(m => m.IsUserText).Select(m => DurationMention.PartOfDay(m.Text)).LastOrDefault(p => p != "");
+            var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart ?? givenStart, earlierPart) ?? (givenStart is null ? earlierStart : null);
+            // The last draft's start keeps "tối" once the turn that said it left the history window (live 02/12): only an exact repeat
+            if (BeforeCurrentMessage(CurrentRequest(history)).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation")
+                    is { } requestDraft && new ToolArguments(requestDraft.Arguments).GetDateTime("start_time") is { } draftStart
+                && DurationMention.FindStart(context.UserMessage, context.Now, draftStart) == draftStart)
+                saidStart = draftStart;
             if (saidStart is { } stated && stated != givenStart) args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
             if (args["duration_minutes"] is null && LatestUserValue(CurrentTimes(history), DurationMention.Find) is { } earlierMinutes)
                 args["duration_minutes"] = earlierMinutes;
@@ -411,12 +439,21 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 return new(call, NoLots, ToolResult.Error(LotsUnavailable, "mình chưa tra được danh sách bãi lúc này. Bạn thử lại sau ít phút nhé.",
                     "Không đoán bãi; nhờ người dùng thử lại sau."), $"lot_id {lotId}: lot lookup failed", plateVerified);
             var request = CurrentRequest(history);
-            var mentioned = MentionedLots(call.Name == "prepare_reservation" ? request : history, lots);
-            // Still open "which of these lots": the turn that named them may have left the history window (16 messages, live 02/12 R-B),
-            // and a lot that does not exist ("bãi xe ngoài trời A") does not answer it either
-            string? notFound = null;
+            // A lot named in this message wins; one that does not exist ("bãi xe ngoài trời A") is said so, never swapped for an
+            // earlier turn's lot (review 03/12)
+            var current = LotNameMatcher.FindMentioned(context.UserMessage, lots);
+            var notFound = call.Name == "prepare_reservation" && current.Count == 0 && NamesALot(folded) ? "mình không tìm thấy bãi bạn vừa nói. " : null;
+            var mentioned = current.Count > 0 || notFound is not null ? current : MentionedLots(call.Name == "prepare_reservation" ? request : history, lots);
+            // Still open "which of these lots": the turn that named them may have left the history window (16 messages, live 02/12 R-B)
             if (mentioned.Count == 0 && call.Name == "prepare_reservation" && OpenLotChoice(request, lots) is { Count: > 1 } open)
-                (mentioned, notFound) = (open, Regex.IsMatch(folded, @"\bbai\b") ? "mình không tìm thấy bãi bạn vừa nói. " : null);
+                mentioned = open;
+            if (notFound is not null && mentioned.Count == 0)
+            {
+                var args = call.Arguments.DeepClone().AsObject();
+                args.Remove("lot_id");   // the model's guess for a lot that does not exist
+                (call, askLot, note) = (call with { Arguments = args }, ToolResult.Error("MISSING_FIELDS", $"{notFound}Bạn muốn gửi ở bãi nào (tên bãi hoặc khu vực)?",
+                    "Hỏi tên bãi rồi tra get_parking_lots; không đoán lot_id."), Join(note, "the named lot does not exist → ask back"));
+            }
             if (mentioned.Count == 1 && (unseen || mentioned[0].Id != lotId))
             {
                 var lot = mentioned[0];
@@ -589,8 +626,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <summary>The lots of the latest "which lot" question of this request, while it is unanswered.</summary>
     private static IReadOnlyList<ParkingLotInfo> OpenLotChoice(IReadOnlyList<LlmMessage> request, IReadOnlyList<ParkingLotInfo> lots)
     {
-        var ids = request.LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["data"]?["candidates"]?.AsArray()
-            .Select(c => c?["lot_id"]?.GetValue<int>()).ToHashSet() ?? [];
+        var ids = request.LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["data"]?["candidates"] is JsonArray candidates
+            ? candidates.Select(c => c?["lot_id"] is JsonValue v && v.TryGetValue<int>(out var id) ? id : (int?)null).OfType<int>().ToHashSet()
+            : [];
         return lots.Where(l => ids.Contains(l.Id)).ToList();
     }
 

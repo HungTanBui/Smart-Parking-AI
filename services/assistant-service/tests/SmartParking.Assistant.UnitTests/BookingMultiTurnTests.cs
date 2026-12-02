@@ -508,6 +508,101 @@ public class BookingMultiTurnTests
         AssertDraft(picked.Call, "51G-123.45", "2026-12-03T17:00", 240);
     }
 
+    // Review 03/12 (1, 2, 3, 10): a part of day holds only where it was said, sets only the start, and never comes from "tôi"/"tới"/"hôm qua"
+    [Theory]
+    [InlineData("tối nay từ 9g đến 6g", 540)]
+    [InlineData("tối nay từ 11g đến 2g", 180)]
+    [InlineData("từ 5g đến 7g3017g đến 21h", 240)]
+    public void A_separate_part_of_day_sets_only_the_start(string message, int minutes) =>
+        Assert.Equal(minutes, DurationMention.Find(message));
+
+    [Theory]
+    [InlineData("tối nay bận, đặt 9g đến 11g ngày mai", "2026-12-03T09:00")]
+    [InlineData("từ 5g đến 7g tối nay, đổi thành 9g đến 11g", "2026-12-02T09:00")]   // "nay" is today (DayMention)
+    [InlineData("tôi nay muốn đặt 8g đến 10g", "2026-12-02T08:00")]
+    [InlineData("từ trước tới nay hay gửi lúc 8h", "2026-12-02T08:00")]
+    [InlineData("9g đến 11g, tối hôm qua mình có đặt", "2026-12-03T09:00")]
+    [InlineData("từ 5g đến 7g 17 h30", "2026-12-03T05:00")]
+    public void A_part_of_day_from_another_clause_or_word_does_not_shift_the_hours(string message, string expected) =>
+        Assert.Equal(expected, $"{DurationMention.FindStart(message, Now) ?? default:yyyy-MM-dd'T'HH:mm}");
+
+    [Fact]
+    public void A_new_bare_range_after_an_evening_start_stays_morning_unless_the_request_said_evening()
+    {
+        var evening = new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7));
+        Assert.Equal("2026-12-03T09:00", $"{DurationMention.FindStart("9g đến 11g", Now, evening):yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal("2026-12-02T17:00", $"{DurationMention.FindStart("5g đến 7g", Now, evening):yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal("2026-12-02T21:00", $"{DurationMention.FindStart("9g đến 11g", Now, evening, "toi"):yyyy-MM-dd'T'HH:mm}");
+    }
+
+    // Review 03/12 (6, 7): the letter check reads diacritics, the last letter said, and any separator
+    [Theory]
+    [InlineData("bãi xe ngoài trời ở quận 1", 502)]
+    [InlineData("bãi xe ngoài trời ạ", 502)]
+    [InlineData("bãi xe ngoài trời k có chỗ hả", 502)]
+    [InlineData("bãi xe ngoài trời A, không, bãi xe ngoài trời B", 502)]
+    [InlineData("bãi xe ngoài trời  A", null)]
+    [InlineData("bãi xe ngoài trời - A", null)]
+    public void A_lot_letter_differing_from_the_one_typed_is_not_that_lot(string message, int? lotId) =>
+        Assert.Equal(lotId, LotNameMatcher.FindMentioned(message, [LotA, QaLotA, LotB]) is [var only] ? only.Id : null);
+
+    // Review 03/12 (4): only an open lot question turns a lookup into the draft; a time question or a browse stays a lookup
+    [Theory]
+    [InlineData(true, "bãi xe ngoài trời B", "get_parking_lots")]
+    [InlineData(false, "tìm bãi xe ngoài trời B", "get_parking_lots")]
+    [InlineData(false, "bãi xe ngoài trời B", "prepare_reservation")]
+    public async Task Only_an_open_lot_question_turns_a_lookup_into_the_draft(bool timeAsked, string reply, string expected)
+    {
+        var asked = timeAsked
+            ? ToolResult.Error("START_IN_PAST", "giờ bắt đầu đã qua.")
+            : new ToolResult { Success = false, ErrorCode = ToolCallRepair.AmbiguousLot, ErrorMessage = "có 2 bãi trùng tên bạn nói.", Data = new { candidates = new[] { new { lot_id = 501 }, new { lot_id = 777 } } } };
+        List<LlmMessage> history = [.. AskedTurn(Turn1, asked), LlmMessage.User(reply)];
+
+        var outcome = await new ToolCallRepair(TwoLotsA(Camry)).RepairAsync(
+            new LlmToolCall("c1", "get_parking_lots", new JsonObject { ["area_keyword"] = reply }), history, Context(reply), CancellationToken.None);
+
+        Assert.Equal(expected, outcome.Call.Name);
+    }
+
+    // Review 03/12 (5, 12): a lot named now that does not exist is said so even while turn 1 is in the history, and never becomes
+    // an earlier lot; a plain "bãi gần tôi" is not a lot name
+    [Fact]
+    public async Task A_lot_named_now_that_does_not_exist_is_said_so_and_not_swapped_for_an_earlier_one()
+    {
+        var shared = await Live(TwoLotsA(Camry, Vf8), Drafts, [LiveTurns[0], "bãi xe ngoài trời A"]);
+        var single = await Live(TwoLotsA(Camry, Vf8), Drafts, ["đặt bãi xe ngoài trời B từ 9g tối nay", "bãi xe ngoài trời A"]);
+        var plain = await Live(TwoLotsA(Camry, Vf8), Drafts, [LiveTurns[0], "51g-12345, chọn bãi gần tôi"]);
+
+        Assert.Contains("không tìm thấy bãi", shared.Reject!.ErrorMessage);
+        Assert.Contains("QA Lot A", shared.Reject.ErrorMessage);
+        Assert.Contains("không tìm thấy bãi", single.Reject!.ErrorMessage);
+        Assert.Null(ToolGrounding.LotId(single.Call.Arguments));
+        Assert.DoesNotContain("không tìm thấy", plain.Reject!.ErrorMessage);
+    }
+
+    // Review 03/12 (8): the model drafting the lot answer itself, after the earlier turns left the history, keeps car and hours
+    [Fact]
+    public async Task A_lot_answer_drafted_by_the_model_keeps_the_asked_car_and_hours()
+    {
+        var picked = await Live(TwoLotsA(Camry, Vf8), Drafts, [.. LiveTurns, "từ 5g đến 7g", "17g đến 21h tối mai", "bãi xe nhiều tầng A"]);
+
+        Assert.Null(picked.Reject);
+        AssertDraft(picked.Call, "51G-123.45", "2026-12-03T17:00", 240);
+    }
+
+    // Review 03/12 (11): a malformed candidates list in history never throws
+    [Fact]
+    public async Task A_malformed_lot_choice_in_history_does_not_throw()
+    {
+        var asked = new ToolResult { Success = false, ErrorCode = ToolCallRepair.AmbiguousLot, ErrorMessage = "bãi nào?", Data = new { candidates = "bad" } };
+        List<LlmMessage> history = [.. AskedTurn("đặt chỗ", asked), LlmMessage.User("xe xăng á")];
+
+        var outcome = await new ToolCallRepair(TwoLotsA(Camry)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", []), history, Context("xe xăng á"), CancellationToken.None);
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+    }
+
     // Review C6: the directions guard must not turn a Parking outage into a 500
     [Fact]
     public async Task Missing_directions_skips_when_the_lots_cannot_be_loaded()
