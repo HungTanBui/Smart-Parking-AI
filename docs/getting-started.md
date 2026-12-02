@@ -142,7 +142,7 @@ docker compose up -d --build --no-deps assistant
 | Mở | Phải thấy |
 |---|---|
 | http://localhost:5006/health | `{"status":"ok"}` |
-| https://smartparking-llm-gateway.smartparking-team.workers.dev/status | `"upstream":true` = model đang bật. `false` cũng không sao, xem mục 6 |
+| https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/status | `"upstream":true` = model đang bật. `false` cũng không sao, xem mục 6 |
 
 ---
 
@@ -216,7 +216,7 @@ docker compose stop
 - Thoát Docker Desktop: chuột phải icon cá voi ở khay hệ thống → *Quit Docker Desktop*.
 - Giải phóng RAM của Docker: `wsl --shutdown`.
 
-Không cần làm gì với model Kaggle: không ai hỏi trong 30 phút thì nó tự tắt.
+Không cần làm gì với model Kaggle: không ai hỏi trong 60 phút thì nó tự tắt.
 
 Lần sau chạy lại: mở Docker Desktop, chạy lại lệnh ở 3.2, 4.2 (bỏ `--build` cho nhanh nếu không kéo code mới) và `npm run dev`.
 
