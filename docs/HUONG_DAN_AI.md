@@ -292,7 +292,7 @@ Mọi response bọc trong `{success, message, errorCode, data, timestamp}`. `ac
 - Coverage + SonarQube (giống BE): `services/assistant-service/test-coverage.bat` chạy unit + integration test, mở báo cáo HTML `CoverageReport/index.html` (2026-10-19: 76,1% lines, 60,6% branches). `services/assistant-service/sonar-scan.bat <token>` quét lên SonarQube local `http://localhost:9000`, project `SmartParkingAI-Assistant` (cần `docker start sonarqube`, token tạo ở My Account → Security). Chạy từ PowerShell bằng đường dẫn đầy đủ, tắt assistant đang chạy trước (khoá DLL). Không đếm coverage: `Program`, `DependencyInjection`, adapter chỉ gọi dịch vụ ngoài (Infrastructure `Llm`, `Speech`, `SerpApi`).
 - FE: `npx tsc -b --noEmit` và `npx oxlint <file>`.
 
-**Model chạy ở đâu:** `LocalLlm:BaseUrl` trỏ Ollama tại máy, hoặc Cloudflare Worker `https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/` (GPU Kaggle, mục 12). Đang dùng cloud thì bước đầu chẩn đoán là `GET <worker>/status`, không phải `ollama list`.
+**Model chạy ở đâu:** `LocalLlm:BaseUrl` trỏ Ollama tại máy, hoặc Cloudflare Worker `https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/v1/` (GPU Kaggle, mục 12). Đang dùng cloud thì bước đầu chẩn đoán là `GET <worker>/status`, không phải `ollama list`.
 
 **Khi người dùng báo lỗi, chẩn đoán theo thứ tự:** `ollama list` → `GET :5006/health` → `curl` chat thẳng 5006 → `curl` qua Gateway → biến `VITE_ASSISTANT_API_URL` → console trình duyệt. Thời gian trả lời 1–3 phút trên CPU là **bình thường**, không phải lỗi.
 
@@ -306,10 +306,10 @@ assistant-service ─► Cloudflare Worker (kiểm tra khoá) ─► ngrok ─�
 
 | | |
 |---|---|
-| URL | `https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/` |
+| URL | `https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/v1/` |
 | Khoá | `LLM_API_KEY`: **xin nhóm AI (Lộc) qua tin nhắn riêng**, không đưa lên git, README hay nhóm chat chung |
 | Tự bật | Có tin nhắn mà model đang tắt → Worker bật notebook, khoảng **5 phút** là sẵn sàng |
-| Tự tắt | Không có câu hỏi nào trong **30 phút** (tối đa 6 giờ mỗi lần bật) |
+| Tự tắt | Không có câu hỏi nào trong **60 phút** (tối đa 6 giờ mỗi lần bật) |
 | Tốc độ khi đã bật | Câu ngắn ~2 giây, câu cần tra dữ liệu 5–15 giây |
 
 **Cấu hình**
@@ -317,7 +317,7 @@ assistant-service ─► Cloudflare Worker (kiểm tra khoá) ─► ngrok ─�
 `dotnet run` (PowerShell, chạy cùng các biến ở mục 5):
 
 ```powershell
-$env:LocalLlm__BaseUrl = "https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/"
+$env:LocalLlm__BaseUrl = "https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/v1/"
 $env:LocalLlm__ApiKey  = "<LLM_API_KEY>"
 dotnet run --launch-profile http
 ```
@@ -325,7 +325,7 @@ dotnet run --launch-profile http
 Docker (`docker compose` của repo AI) – trong file `.env`:
 
 ```ini
-LOCAL_LLM_BASE_URL=https://smartparking-llm-gateway.smartparking-team.workers.dev/v1/
+LOCAL_LLM_BASE_URL=https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/v1/
 LLM_API_KEY=<LLM_API_KEY>
 ```
 
@@ -338,8 +338,8 @@ Câu hỏi đầu tiên nhận được câu trả lời soạn sẵn *"Trợ l�
 Trước buổi demo nên bật sẵn (thay `<LLM_API_KEY>`):
 
 ```powershell
-curl.exe -X POST https://smartparking-llm-gateway.smartparking-team.workers.dev/wake -H "Authorization: Bearer <LLM_API_KEY>"
-curl.exe https://smartparking-llm-gateway.smartparking-team.workers.dev/status
+curl.exe -X POST https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/wake -H "Authorization: Bearer <LLM_API_KEY>"
+curl.exe https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev/status
 ```
 
 `/status` trả `"upstream":true` là model đã sẵn sàng; `"kaggle":"RUNNING"` mà `upstream` còn `false` là đang khởi động.
