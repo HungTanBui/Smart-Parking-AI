@@ -44,15 +44,17 @@ public static partial class PriceQuestion
     {
         var folded = TextSearch.Fold(message);
         var comparison = AskedComparison().IsMatch(folded);
-        var minutes = DurationMention.Find(message);
-        var statedStay = minutes is not null && StatesStay().IsMatch(folded) && !AboutBooking().IsMatch(folded);
+        // "bây giờ đến 6h sáng mai" states both the start and the length (live test 02/12)
+        var fromNow = DurationMention.FindFromNow(message, now);
+        var minutes = fromNow?.Minutes ?? DurationMention.Find(message);
+        var statedStay = minutes is not null && (fromNow is not null || StatesStay().IsMatch(folded)) && !AboutBooking().IsMatch(folded);
         if (!(comparison || statedStay || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
 
         var lots = await backend.GetParkingLotsAsync(ct);
         if (lots.Count == 0) return null;
         // The cap only limits listing every lot; a question naming one lot is answered whatever the number of lots
         var tooManyToList = lots.Count > MaxComparedLots;
-        var statedStart = DurationMention.FindStart(message, now);
+        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now);
         var start = statedStart ?? now;
 
         if (comparison)
