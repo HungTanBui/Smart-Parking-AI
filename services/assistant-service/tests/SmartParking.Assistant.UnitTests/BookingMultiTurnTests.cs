@@ -46,6 +46,7 @@ public class BookingMultiTurnTests
     [InlineData("từ 9h tối đến 6h", 540)]              // overnight: "tối" must not reach the end
     [InlineData("11h đến 1h chiều", 120)]
     [InlineData("51g-12345", null)]                    // a plate is not a time range
+    [InlineData("đặt bãi A 9g tối nay 2 tiếng", 120)]  // re-review S1: start 21:00 (below), length 120
     [InlineData("11h trưa đến 2h", 180)]               // review C3: was 900
     [InlineData("10h đến 2h", 240)]
     [InlineData("từ 9 giờ tối đến 2 giờ sáng", 300)]
@@ -62,7 +63,11 @@ public class BookingMultiTurnTests
     [InlineData("đặt cho mình 8 giờ mai", "2026-12-03T08:00")]  // review r1, R2
     [InlineData("đặt bãi A 9h tối nay", "2026-12-02T21:00")]
     [InlineData("gửi 2 giờ hết bao nhiêu", "0001-01-01T00:00")]  // a lone "2 giờ" is a length, not a start
-    [InlineData("bắt 4g tối nay yếu quá", "0001-01-01T00:00")]   // re-review N2: a bare "4g" may be the mobile network
+    [InlineData("bắt 4g tối nay yếu quá", "0001-01-01T00:00")]   // re-review N2/S1: "4g" after a network word is the network
+    [InlineData("sóng 4g tối nay chập chờn", "0001-01-01T00:00")]
+    [InlineData("đặt bãi A 9g tối nay 2 tiếng", "2026-12-02T21:00")]   // re-review S1: "g" is still a clock
+    [InlineData("9g sáng mai", "2026-12-03T09:00")]
+    [InlineData("9g tối nhé", "2026-12-02T21:00")]
     [InlineData("đặt bãi A lúc 4g tối nay", "2026-12-02T16:00")] // "lúc" makes it a clock
     public void Reads_the_start_with_the_end_part_of_day(string message, string expected) =>
         Assert.Equal(expected, $"{DurationMention.FindStart(message, Now) ?? default:yyyy-MM-dd'T'HH:mm}");
@@ -346,6 +351,28 @@ public class BookingMultiTurnTests
 
         Assert.Null(outcome.Reject);
         AssertDraft(outcome.Call, "51G-123.45", "2026-12-02T20:00", 120);
+    }
+
+    // Re-review S2 + suggestion: what counts as correcting the previous turn's draft (which then replaces its card)
+    [Theory]
+    [InlineData("đổi sang 8h tối nhé", true)]
+    [InlineData("đổi sang mai", true)]
+    [InlineData("lấy xe 51K-999.88", true)]
+    [InlineData("cả xe 30A-678.90 nữa", false)]      // another car on top, both cards stay
+    [InlineData("thêm xe 51K-999.88 nữa nhé", false)]
+    [InlineData("đợi chút", false)]
+    [InlineData("chuyển khoản được không", false)]
+    [InlineData("mình thấy ok", false)]
+    public void Tells_a_correction_from_an_extra_booking(string message, bool corrects)
+    {
+        var call = new LlmToolCall("c0", "prepare_reservation", new JsonObject { ["lot_id"] = 501, ["plate_number"] = "51G-123.45" });
+        List<LlmMessage> earlier =
+        [
+            LlmMessage.User(Turn1), new() { Role = LlmRole.Assistant, ToolCalls = [call] },
+            LlmMessage.ToolResultFor(call, ToolResult.Ok(new { draft_summary = "ok" }).ToModelPayload()), LlmMessage.Assistant("Bản nháp 17:00.")
+        ];
+
+        Assert.Equal(corrects, ToolCallRepair.CorrectsPreviousDraft(Context(message), earlier));
     }
 
     // QA 02/12 (J), golden rule 4: only a plain drop right after a draft or its question ends the booking

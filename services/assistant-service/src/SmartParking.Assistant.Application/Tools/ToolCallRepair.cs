@@ -108,7 +108,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
 
     // "đổi sang mai", "thay xe khác", "thôi lấy xe kia", "nhầm, bãi B": a change of mind about the draft just made
-    private static readonly Regex ChangeRegex = new(@"\b(?:doi|thay|chuyen|sua|nham|lay xe)\b", RegexOptions.Compiled);
+    // Only with what changes after it: "đợi chút" (doi), "chuyển khoản", "mình thấy ok" (thay) are not corrections (re-review)
+    private static readonly Regex ChangeRegex = new(@"\b(?:(?:doi|chuyen|thay)\s+(?:sang|thanh|qua|lai|xe|bai|gio|ngay|bang)|sua|nham|lay xe)\b", RegexOptions.Compiled);
+    // "cả xe 30A-678.90 nữa", "thêm xe 51K…": another car on top of the draft, not instead of it (re-review S2)
+    private static readonly Regex AnotherRegex = new(@"\b(?:ca|them|nua|luon|voi)\b", RegexOptions.Compiled);
 
     /// <summary>
     /// The current message corrects the draft of the previous turn (an added car/time, or "đổi/thay/lấy xe…"): a new draft made now
@@ -117,8 +120,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="context">The current user message and time.</param>
     /// <param name="earlier">The conversation before the current user message.</param>
     public static bool CorrectsPreviousDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier) =>
-        FollowedDraft(context, earlier) is not null
-        || (ChangeRegex.IsMatch(TextSearch.Fold(context.UserMessage)) && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation"));
+        TextSearch.Fold(context.UserMessage) is var folded
+        && (ChangeRegex.IsMatch(folded) && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation")
+            || (FollowedDraft(context, earlier) is not null && !(AnotherRegex.IsMatch(folded) && PlateNumber.FindIn(context.UserMessage).Count > 0)));
 
     /// <summary>
     /// Times of the request being drafted: <see cref="CurrentRequest"/> without earlier side questions ("gửi 3 tiếng ở bãi A hết bao

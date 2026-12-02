@@ -773,6 +773,27 @@ public class AssistantOrchestratorTests
         Assert.Equal(["51G-123.45", "51K-999.88"], booked.Select(b => b.PlateNumber));
     }
 
+    // Re-review S2: "cả xe 30A-678.90 nữa" adds a car; the server redoes the draft for it and both cards stay confirmable
+    [Fact]
+    public async Task Another_car_added_to_the_draft_keeps_both_cards()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var vios = BookingMultiTurnTests.Vios with { PlateNumber = "30A-678.90" };
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry, vios));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45"}""")), QueueLlm.Text("Bản nháp xe 51G."),
+            QueueLlm.Text("Bạn muốn thêm xe?"), QueueLlm.Text("Bản nháp xe 30A."));
+        var say = Chat(orch);
+
+        var turn1 = await say(BookingMultiTurnTests.Turn1);
+        var second = (await say("cả xe 30A-678.90 nữa")).PendingActions.Single();
+        Assert.Equal("30A-678.90", second.Reservation!.PlateNumber);
+
+        await orch.ResolvePendingActionAsync(turn1.ConversationId, turn1.PendingActions.Single().Id, true, CancellationToken.None);
+        await orch.ResolvePendingActionAsync(turn1.ConversationId, second.Id, true, CancellationToken.None);
+        Assert.Equal(["51G-123.45", "30A-678.90"], booked.Select(b => b.PlateNumber));
+    }
+
     // Re-review r1: the same car at an overlapping time is a replacement even without correction words
     [Fact]
     public async Task The_same_car_at_an_overlapping_time_replaces_the_old_draft()
