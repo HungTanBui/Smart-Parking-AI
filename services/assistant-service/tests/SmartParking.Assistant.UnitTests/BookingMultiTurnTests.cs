@@ -624,6 +624,36 @@ public class BookingMultiTurnTests
         Assert.Equal("2026-12-03T09:00", new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
     }
 
+    // Live 03/12 (d4375af9): "à đổi thành từ 5g đến 9g" after a draft became prepare_cancellation #123456 (a made-up id) →
+    // the draft again with the new hours; a cancel of an id never shown is asked back, a shown id passes
+    private static LlmToolCall CancelsMadeUpBooking(string turn) => turn.Contains("đổi") || turn.Contains("huỷ")
+        ? new("c", "prepare_cancellation", new JsonObject { ["reservation_id"] = 123456 })
+        : Drafts(turn);
+
+    [Fact]
+    public async Task A_change_after_a_draft_read_as_a_cancellation_redoes_the_draft()
+    {
+        var outcome = await Live(TwoLotsA(Camry, Vf8), CancelsMadeUpBooking,
+            "đặt chỗ bãi A tối mai từ 5g đến 7g", "bãi xe nhiều tầng A, xe 51G-123.45", "à đổi thành từ 5g đến 9g");
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+        Assert.Null(outcome.Reject);
+        AssertDraft(outcome.Call, "51G-123.45", "2026-12-03T17:00", 240);
+    }
+
+    [Fact]
+    public async Task A_cancellation_of_a_booking_id_never_shown_is_asked_back()
+    {
+        var made = await Live(TwoLotsA(Camry, Vf8), CancelsMadeUpBooking, "đặt chỗ bãi A tối mai từ 5g đến 7g", "bãi xe nhiều tầng A, xe 51G-123.45", "huỷ đặt chỗ đó");
+        var typed = await new ToolCallRepair(Backend(Camry)).RepairAsync(new LlmToolCall("c", "prepare_cancellation", new JsonObject { ["reservation_id"] = 123456 }),
+            [LlmMessage.User("huỷ đặt chỗ #123456")], Context("huỷ đặt chỗ #123456"), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.BookingIdUnknown, made.Reject?.ErrorCode);
+        Assert.Equal("prepare_cancellation", made.Call.Name);
+        Assert.Null(typed.Reject);
+        Assert.Equal("prepare_cancellation", typed.Call.Name);
+    }
+
     // Review 03/12 (8): the model drafting the lot answer itself, after the earlier turns left the history, keeps car and hours
     [Fact]
     public async Task A_lot_answer_drafted_by_the_model_keeps_the_asked_car_and_hours()

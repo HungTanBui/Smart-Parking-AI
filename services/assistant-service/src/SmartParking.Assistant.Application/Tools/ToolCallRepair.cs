@@ -17,6 +17,11 @@ namespace SmartParking.Assistant.Application.Tools;
 public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCallRepair>? logger = null)
 {
     public const string AmbiguousLot = "AMBIGUOUS_LOT";
+    public const string BookingIdUnknown = "BOOKING_ID_UNKNOWN";
+
+    /// <summary>The booking id appears in a tool result or a user message of the history (the model did not make it up).</summary>
+    private static bool BookingIdSeen(int id, IReadOnlyList<LlmMessage> history) =>
+        history.Any(m => (m.IsUserText ? m.Text : m.ToolResult?.ToJsonString()) is { } text && Regex.IsMatch(text, $@"(?<!\d){id}(?!\d)"));
     private const int MaxCandidates = 4;
     private static readonly IReadOnlySet<int> NoLots = new HashSet<int>();
 
@@ -246,6 +251,19 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         if (call.Name == "get_my_vehicles" && context.UserId is not null
             && (followed is not null || (BookingRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded))))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "get_my_vehicles → prepare_reservation (the user is booking)");
+
+        // 1b'''. A cancellation for a booking id no tool result or user message showed (live 03/12: "à đổi thành từ 5g đến 9g" after a
+        //        draft became prepare_cancellation #123456) → the draft just made, redone with the change; else ask, never pass the id on.
+        if (call.Name == "prepare_cancellation" && new ToolArguments(call.Arguments).GetInt("reservation_id") is var bookingId
+            && (bookingId is null || !BookingIdSeen(bookingId.Value, history)))
+        {
+            if (!CancelRegex.IsMatch(folded) && PreviousTurn(before).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is { } draftMade)
+                (call, note) = (call with { Name = "prepare_reservation", Arguments = draftMade.Arguments.DeepClone().AsObject() },
+                    Join(note, $"prepare_cancellation #{bookingId} → prepare_reservation (the user changes the draft just made)"));
+            else if (bookingId is not null)   // a missing id is the tool's own MISSING_RESERVATION_ID question
+                return new(call, NoLots, ToolResult.Error(BookingIdUnknown, "mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?",
+                    "Không tự đoán mã đặt chỗ: gọi get_my_reservations rồi dùng đúng reservation_id trong kết quả."), $"reservation_id {bookingId}: never shown → ask back");
+        }
 
         // 1b''. A lot named while the draft's question is open ("bãi xe nhiều tầng A") but the model looks the lot up (live 02/12, R-C:
         //       it listed free spots instead of drafting) → the open draft without its lot, so step 4 takes the lot from the user's words.
