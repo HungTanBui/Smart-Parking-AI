@@ -16,6 +16,7 @@ public sealed class AssistantOrchestrator
     private const string EmptyReply = "Xin lỗi, mình chưa tạo được câu trả lời. Bạn có thể hỏi lại ngắn gọn hơn không?";
     private const string ProfileAnsweredNote = "(Máy chủ đã trả lời người dùng thông tin hồ sơ của họ.)";
     private const string DroppedDraftReply = "Dạ, mình dừng đặt chỗ nhé, chưa có gì được đặt. Khi cần bạn cứ nhắn Navi.";
+    private const string SupersededDraftReply = "Bản nháp này đã được thay bằng bản mới theo yêu cầu sau của bạn, nên mình không đặt theo nó. Bạn bấm Xác nhận trên bản nháp mới nhất nhé.";
     private const string TooManyStepsReply ="Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
 
     private readonly LlmRouter _llm;
@@ -209,6 +210,7 @@ public sealed class AssistantOrchestrator
             }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
+            var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages);
             var directionsChecked = false;
             var turnResults = new List<ToolResult>();
 
@@ -345,8 +347,10 @@ public sealed class AssistantOrchestrator
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
+            SupersedeReplacedDrafts(conversation, result.PendingActions, correction);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);
+            conversation.PreviousTurnDrafts = result.PendingActions.Where(p => p.Kind == PendingActionKind.CreateReservation).Select(p => p.Id).ToList();
 
             result.Reply = reply;
             result.ReplyIsSynthetic = replyIsSynthetic;
@@ -364,6 +368,24 @@ public sealed class AssistantOrchestrator
         finally
         {
             conversation.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// A new reservation draft replaces an open one when the user corrected the previous turn's draft (time, car, lot, date), or when it
+    /// is the same car at an overlapping time. Two cars booked side by side both stay open.
+    /// </summary>
+    private static void SupersedeReplacedDrafts(Conversation conversation, IReadOnlyList<PendingAction> shown, bool correction)
+    {
+        // A typed "xác nhận" shows the open drafts again: only drafts made this turn replace anything
+        foreach (var fresh in shown.Where(p => p.Reservation is not null && !conversation.PendingActions.ContainsKey(p.Id)))
+        {
+            var replaced = conversation.PendingActions.Values.Where(old => old.Reservation is { } r
+                && ((correction && conversation.PreviousTurnDrafts.Contains(old.Id))
+                    || (PlateNumber.AreEqual(r.PlateNumber, fresh.Reservation!.PlateNumber)
+                        && r.StartTime < fresh.Reservation.StartTime.AddMinutes(fresh.Reservation.DurationMinutes)
+                        && fresh.Reservation.StartTime < r.StartTime.AddMinutes(r.DurationMinutes))));
+            foreach (var old in replaced.Select(o => o.Id).ToList()) conversation.Supersede(old);
         }
     }
 
@@ -435,6 +457,8 @@ public sealed class AssistantOrchestrator
         try
         {
             // Single use: remove before executing so a double tap can't create two reservations.
+            if (conversation.SupersededDrafts.Contains(actionId))
+                return new ActionResolution(ActionResolutionStatus.Expired, SupersededDraftReply);
             if (!conversation.PendingActions.Remove(actionId, out var action) || action.UserId != _currentUser.UserId)
                 return new ActionResolution(ActionResolutionStatus.NotFound, "Bản nháp không tồn tại hoặc đã được xử lý.");
 

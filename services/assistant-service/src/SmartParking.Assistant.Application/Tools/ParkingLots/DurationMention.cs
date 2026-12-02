@@ -25,8 +25,9 @@ internal static partial class DurationMention
     [GeneratedRegex(@"\b(?:tu|luc|vao|sang|thanh)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex StartRegex();
 
-    // A bare clock tied to a day or part of day: "8 giờ mai", "9h tối nay" (review r1, R2); a lone "2 giờ" stays a length
-    [GeneratedRegex(@"\b(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem)\b|(?=\s+(?:(?<mai>mai)|hom nay|ngay mai)\b))")]
+    // A bare clock tied to a day or part of day: "8 giờ mai", "9h tối nay" (review r1, R2); a lone "2 giờ" stays a length.
+    // No bare "g" here: "4g tối nay" is as likely the mobile network; "lúc 4g tối nay" or "4g đến 6g" still read as clock (N2)
+    [GeneratedRegex(@"\b(?<a>\d{1,2})\s*(?:gio|h)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem)\b|(?=\s+(?:(?<mai>mai)|hom nay|ngay mai)\b))")]
     private static partial Regex DayClockRegex();
 
     /// <summary>

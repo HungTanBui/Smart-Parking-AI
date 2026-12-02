@@ -716,4 +716,80 @@ public class AssistantOrchestratorTests
         Assert.Single((await say(BookingMultiTurnTests.Turn1)).PendingActions);
         Assert.Equal(reminder, (await say("nhắc lại giúp mình")).Reply);
     }
+
+    /// <summary>Drafting backend that records every real booking call instead of making it.</summary>
+    private static IParkingBackendClient RecordingBackend(List<ReservationRequest> booked, params VehicleInfo[] vehicles) =>
+        StubBackend.Over(DraftingBackend(vehicles),
+            (nameof(IParkingBackendClient.CreateReservationAsync), args =>
+            {
+                booked.Add((ReservationRequest)args![1]!);
+                return Task.FromResult(BackendResult<ReservationInfo>.Fail("TEST_ONLY", "recorded"));
+            }));
+
+    // Re-review r1 (stale draft): "đổi sang 8h tối" replaces the 17:00 card; tapping the old card says so and never books
+    [Fact]
+    public async Task A_corrected_draft_replaces_the_old_card_which_can_no_longer_book()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."),
+            QueueLlm.Text("Bạn muốn đổi giờ?"), QueueLlm.Text("Bản nháp 20:00."));
+        var say = Chat(orch);
+
+        var first = await say(BookingMultiTurnTests.Turn1);
+        var second = await say("đổi sang 8h tối nhé");
+        var old = first.PendingActions.Single();
+        var fresh = second.PendingActions.Single();
+
+        Assert.Equal(20, fresh.Reservation!.StartTime.Hour);
+        var tapOld = await orch.ResolvePendingActionAsync(first.ConversationId, old.Id, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Expired, tapOld.Status);
+        Assert.Contains("đã được thay bằng bản mới", tapOld.Message);
+        Assert.Empty(booked);
+        await orch.ResolvePendingActionAsync(first.ConversationId, fresh.Id, true, CancellationToken.None);
+        Assert.Equal(20, booked.Single().StartTime.Hour);
+    }
+
+    // Re-review r1: a second car booked alongside keeps both cards open
+    [Fact]
+    public async Task Drafts_for_two_different_cars_both_stay_open()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp xe xăng."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51K-999.88","start_time":"2026-12-02T17:00","duration_minutes":120}""")),
+            QueueLlm.Text("Bản nháp xe điện."));
+        var say = Chat(orch);
+
+        var turn1 = await say(BookingMultiTurnTests.Turn1);
+        var (first, id) = (turn1.PendingActions.Single(), turn1.ConversationId);
+        var second = (await say("đặt thêm cho xe 51K-999.88 cùng giờ ở bãi A")).PendingActions.Single();
+        Assert.Equal("51K-999.88", second.Reservation!.PlateNumber);
+
+        await orch.ResolvePendingActionAsync(id, first.Id, true, CancellationToken.None);
+        await orch.ResolvePendingActionAsync(id, second.Id, true, CancellationToken.None);
+        Assert.Equal(["51G-123.45", "51K-999.88"], booked.Select(b => b.PlateNumber));
+    }
+
+    // Re-review r1: the same car at an overlapping time is a replacement even without correction words
+    [Fact]
+    public async Task The_same_car_at_an_overlapping_time_replaces_the_old_draft()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":502,"start_time":"2026-12-02T18:00","duration_minutes":120}""")),
+            QueueLlm.Text("Bản nháp bãi B."));
+        var say = Chat(orch);
+
+        var first = await say(BookingMultiTurnTests.Turn1);
+        await say("cho mình bãi B từ 6h tối 2 tiếng luôn nha");
+
+        var tapOld = await orch.ResolvePendingActionAsync(first.ConversationId, first.PendingActions.Single().Id, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Expired, tapOld.Status);
+        Assert.Empty(booked);
+    }
 }

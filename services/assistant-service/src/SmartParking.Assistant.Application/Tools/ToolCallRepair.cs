@@ -91,8 +91,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
     // Only drop words, so "huỷ đặt chỗ ABC123" (cancel a real reservation) and "thôi đặt đi" (go ahead) are never a dropped draft
     private static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|(?:khong|ko|k|hok|hong) (?:dat|can)|khong|ko|k|hok|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
-    // "không huỷ", "ko huy nha", "k huỷ": the user keeps the booking (review r1, R3)
-    private static readonly Regex KeepRegex = new(@"\b(?:khong|ko|k|hok|hong|dung|chua)\s+(?:huy|bo|thoi|khoi)\b", RegexOptions.Compiled);
+    // "không huỷ", "ko huy nha", "k huỷ": the user keeps the booking (review r1, R3). Read before commas are dropped and never on
+    // "thôi"/"khỏi": "Không, thôi khỏi" answers the question with no and then drops the booking (re-review N1)
+    private static readonly Regex KeepRegex = new(@"\b(?:khong|ko|k|hok|hong|dung|chua)\s+(?:huy|bo)\b", RegexOptions.Compiled);
 
     /// <summary>
     /// "thôi khỏi", "không đặt nữa", "huỷ đi" right after a draft or its question: the booking is dropped (golden rule 4). QA 02/12 (J):
@@ -101,9 +102,23 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="message">The current user message.</param>
     /// <param name="earlier">The conversation before the current user message.</param>
     public static bool DropsDraft(string message, IReadOnlyList<LlmMessage> earlier) =>
-        Regex.Replace(TextSearch.Fold(message), @"[^\w\s]+", " ").Trim() is var folded
-        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded) && !KeepRegex.IsMatch(folded)
+        !KeepRegex.IsMatch(TextSearch.Fold(message))
+        && Regex.Replace(TextSearch.Fold(message), @"[^\w\s]+", " ").Trim() is var folded
+        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded)
         && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
+
+    // "đổi sang mai", "thay xe khác", "thôi lấy xe kia", "nhầm, bãi B": a change of mind about the draft just made
+    private static readonly Regex ChangeRegex = new(@"\b(?:doi|thay|chuyen|sua|nham|lay xe)\b", RegexOptions.Compiled);
+
+    /// <summary>
+    /// The current message corrects the draft of the previous turn (an added car/time, or "đổi/thay/lấy xe…"): a new draft made now
+    /// replaces it, so the old card must not stay confirmable (re-review r1: a click on it booked the old time).
+    /// </summary>
+    /// <param name="context">The current user message and time.</param>
+    /// <param name="earlier">The conversation before the current user message.</param>
+    public static bool CorrectsPreviousDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier) =>
+        FollowedDraft(context, earlier) is not null
+        || (ChangeRegex.IsMatch(TextSearch.Fold(context.UserMessage)) && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation"));
 
     /// <summary>
     /// Times of the request being drafted: <see cref="CurrentRequest"/> without earlier side questions ("gửi 3 tiếng ở bãi A hết bao

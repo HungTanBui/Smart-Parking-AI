@@ -62,6 +62,8 @@ public class BookingMultiTurnTests
     [InlineData("đặt cho mình 8 giờ mai", "2026-12-03T08:00")]  // review r1, R2
     [InlineData("đặt bãi A 9h tối nay", "2026-12-02T21:00")]
     [InlineData("gửi 2 giờ hết bao nhiêu", "0001-01-01T00:00")]  // a lone "2 giờ" is a length, not a start
+    [InlineData("bắt 4g tối nay yếu quá", "0001-01-01T00:00")]   // re-review N2: a bare "4g" may be the mobile network
+    [InlineData("đặt bãi A lúc 4g tối nay", "2026-12-02T16:00")] // "lúc" makes it a clock
     public void Reads_the_start_with_the_end_part_of_day(string message, string expected) =>
         Assert.Equal(expected, $"{DurationMention.FindStart(message, Now) ?? default:yyyy-MM-dd'T'HH:mm}");
 
@@ -356,6 +358,8 @@ public class BookingMultiTurnTests
     [InlineData("không huỷ", false)]           // review r1, R3: a negated drop keeps the booking
     [InlineData("ko huy nha", false)]
     [InlineData("k huỷ", false)]
+    [InlineData("Không, thôi khỏi", true)]     // re-review N1: "no" to the question, then a drop
+    [InlineData("ko, thôi", true)]
     [InlineData("thôi không huỷ nữa", false)]
     [InlineData("thôi đặt đi", false)]
     [InlineData("huỷ đặt chỗ ABC123", false)]
