@@ -536,4 +536,49 @@ public class AssistantOrchestratorTests
         Assert.EndsWith(ReplyGuard.NoDraftReply, turn.Reply);
     }
 
+    // QA 02/12 (M1–M7): Khôi's five turns must end in a draft for lot A, the car he picked, 17:00–19:00 then 17:00–21:00.
+    // Turns 2–3: the model answers with text only (it copied its question) → the server resumes the unfinished draft.
+    [Fact]
+    public async Task Khois_five_turn_booking_ends_in_the_right_draft()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var backend = StubBackend.Over(BookingMultiTurnTests.Backend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vios, BookingMultiTurnTests.Vf8),
+            (nameof(IParkingBackendClient.ValidateReservationAsync), args =>
+            {
+                var r = (ReservationRequest)args![1]!;
+                return Task.FromResult(BackendResult<ReservationDraft>.Ok(new ReservationDraft(BookingMultiTurnTests.LotA, r.PlateNumber,
+                    r.StartTime, r.StartTime.AddMinutes(r.DurationMinutes), new FeeQuote(r.LotId, "A", r.DurationMinutes, 40000m, []))));
+            }));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        const string ask = "Bạn muốn đặt chỗ cho xe nào?";
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text(ask),             // 1: two petrol cars → ask
+            QueueLlm.Text(ask), QueueLlm.Text(ask),                                                         // 2: still two petrol cars
+            QueueLlm.Text(ask), QueueLlm.Text("Mình đã soạn bản nháp, bạn bấm Xác nhận nhé."),              // 3: the plate picks the Camry
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00–19:00."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45","start_time":"2026-12-02T17:00","duration_minutes":180}""")),
+            QueueLlm.Text("Bản nháp 17:00–21:00."));
+
+        string? id = null;
+        async Task<AssistantTurnResult> Say(string message)
+        {
+            var turn = await orch.ChatAsync(new ChatTurnInput(message, id, AssistantChannel.Text, null), CancellationToken.None);
+            id = turn.ConversationId;
+            return turn;
+        }
+
+        Assert.Empty((await Say(BookingMultiTurnTests.Turn1)).PendingActions);
+        Assert.Empty((await Say("xe xăng á")).PendingActions);
+        var third = (await Say("51g-12345")).PendingActions.Single().Reservation!;
+        var fourth = (await Say("từ 5g đến 7g")).PendingActions.Single().Reservation!;
+        var fifth = (await Say("17g đến 21h tối nay")).PendingActions.Single().Reservation!;
+
+        foreach (var (draft, minutes) in new[] { (third, 120), (fourth, 120), (fifth, 240) })
+        {
+            Assert.Equal(501, draft.LotId);
+            Assert.Equal("51G-123.45", draft.PlateNumber);
+            Assert.Equal(new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7)), draft.StartTime);
+            Assert.Equal(minutes, draft.DurationMinutes);
+        }
+    }
 }

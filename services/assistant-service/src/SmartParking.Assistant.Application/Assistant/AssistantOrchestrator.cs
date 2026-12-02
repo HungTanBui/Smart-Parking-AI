@@ -231,7 +231,16 @@ public sealed class AssistantOrchestrator
                         }
                     }
 
-                    if (response.ToolCalls.Count == 0)
+                    var toolCalls = response.ToolCalls;
+                    if (toolCalls.Count == 0 && round == 0 && context.IsAuthenticated
+                        && ToolCallRepair.UnfinishedReservation(context, working[..turnStart]) is { } resumed)
+                    {
+                        _logger.LogInformation("Repaired tool call: server resumed prepare_reservation (the user answered the draft's question). Conversation {ConversationId}", conversation.Id);
+                        working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [resumed] };   // drop the repeated question
+                        toolCalls = [resumed];
+                    }
+
+                    if (toolCalls.Count == 0)
                     {
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
                             ? (EmptyReply, true)
@@ -240,7 +249,7 @@ public sealed class AssistantOrchestrator
                     }
 
                     var roundResults = new List<ToolResult>();
-                    foreach (var original in response.ToolCalls)
+                    foreach (var original in toolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
                         var repair = await _repair.RepairAsync(original, working, context, ct);

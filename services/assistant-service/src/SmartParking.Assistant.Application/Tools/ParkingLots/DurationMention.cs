@@ -16,26 +16,33 @@ internal static partial class DurationMention
     [GeneratedRegex(@"\b(?:(?<h>\d+|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi|nua)\s+tieng(?<half>\s+ruoi)?(?:\s+(?<hm>[0-5]?\d)\b(?!\s*(?:gio|h)\b)(?:\s+phut)?)?|(?<m>\d+)\s+phut)\b")]
     private static partial Regex DurationRegex();
 
-    // "tu 6 gio chieu toi 7 gio sang hom sau", "tu 8h den 10h30": folded "tới" and "tối" are both "toi", hence the optional part of day first
-    [GeneratedRegex(@"\btu\s+(?<a>\d{1,2})\s*(?:gio|h)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\s+(?:toi|den)\s+(?<b>\d{1,2})\s*(?:gio|h)(?:\s*(?<bm>[0-5]?\d))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?\b")]
+    // "tu 6 gio chieu toi 7 gio sang hom sau", "tu 8h den 10h30": folded "tới" and "tối" are both "toi", hence the optional part of day first.
+    // "từ" is optional and "g" counts as "giờ": Khôi typed "5g den 7g toi nay", "17g đến 21h", "5h-7h" (QA 02/12)
+    [GeneratedRegex(@"\b(?:tu\s+)?(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?(?:\s*-\s*|\s+(?:toi|den)\s+)(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex ClockRangeRegex();
 
     // A stated start without an end: "từ 21h", "lúc 9 giờ tối", "vào 6h30 sáng"
-    [GeneratedRegex(@"\b(?:tu|luc|vao)\s+(?<a>\d{1,2})\s*(?:gio|h)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
+    [GeneratedRegex(@"\b(?:tu|luc|vao)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex StartRegex();
 
     /// <summary>
     /// Start of the stay the user states (clock range or "từ/lúc/vào N giờ"), on the day they name or else the next time that
     /// clock comes round. The overnight fee depends on it: "2 tiếng từ 21h" asked at noon is 90.000đ, not the 40.000đ of noon.
     /// </summary>
-    public static DateTimeOffset? FindStart(string? userMessage, DateTimeOffset now)
+    /// <param name="earlier">The start the user stated in an earlier turn, if any.</param>
+    public static DateTimeOffset? FindStart(string? userMessage, DateTimeOffset now, DateTimeOffset? earlier = null)
     {
         var folded = TextSearch.Fold(userMessage);
         var m = ClockRangeRegex().Match(folded) is { Success: true } range ? range : StartRegex().Match(folded);
-        if (!m.Success || ClockMinutes(m.Groups["a"], m.Groups["am"], m.Groups["ap"]) is not { } clock) return null;
+        if (!m.Success || (m.Groups["b"].Success ? RangeMinutes(m)?.From : ClockMinutes(m.Groups["a"], m.Groups["am"], m.Groups["ap"].Value)) is not { } clock)
+            return null;
 
         var vn = now.ToVietnam();
         var day = DayMention.Find(userMessage, now)?.Date;
+        // "từ 5g đến 7g" repeating "từ 5g den 7g toi nay" said before (QA 02/12): a bare hour under 12 is that evening hour, not 05:00 tomorrow
+        if (day is null && !m.Groups["ap"].Success && !m.Groups["bp"].Success && clock < 12 * 60
+            && earlier?.ToVietnam() is { } said && (int)said.TimeOfDay.TotalMinutes == clock + 12 * 60)
+            return said;
         var start = new DateTimeOffset((day ?? DateOnly.FromDateTime(vn.DateTime)).ToDateTime(TimeOnly.MinValue).AddMinutes(clock), vn.Offset);
         return day is null && start < vn ? start.AddDays(1) : start;
     }
@@ -51,7 +58,7 @@ internal static partial class DurationMention
     public static (DateTimeOffset Start, int Minutes)? FindFromNow(string? userMessage, DateTimeOffset now)
     {
         var m = FromNowRegex().Match(TextSearch.Fold(userMessage));
-        if (!m.Success || ClockMinutes(m.Groups["b"], m.Groups["bm"], m.Groups["bp"]) is not { } clock) return null;
+        if (!m.Success || ClockMinutes(m.Groups["b"], m.Groups["bm"], m.Groups["bp"].Value) is not { } clock) return null;
 
         var vn = now.ToVietnam();
         var day = DayMention.Find(userMessage, now)?.Date;
@@ -67,22 +74,29 @@ internal static partial class DurationMention
     [GeneratedRegex(@"(?:\b(?:gui|do|trong)(?:\s+(?!luc\b)[a-z]+){0,3}\s+(?<sh>\d{1,3})\s*gio|\b(?<eh>\d{1,3})\s*gio(?=\s+(?:thi\s+)?(?:het|tinh|bao nhieu|mat)))\b(?!\s+(?:sang|trua|chieu|toi|dem|kem|\d))")]
     private static partial Regex StayHoursRegex();
 
-    private static int? ClockMinutes(Group hour, Group minute, Group partOfDay)
+    private static int? ClockMinutes(Group hour, Group minute, string p)
     {
         var h = int.Parse(hour.Value);
         if (h > 24) return null;
-        var p = partOfDay.Success ? partOfDay.Value : "";
         if (h < 12 && (p is "chieu" or "toi" || (p == "trua" && h < 6) || (p == "dem" && h >= 6))) h += 12;
         return h % 24 * 60 + (minute.Success ? int.Parse(minute.Value) : 0);
+    }
+
+    // One part of day covers both ends when the hours run forward: "5h đến 7h tối" = 17–19, "8h tối đến 10h" = 20–22,
+    // but "9h tối đến 6h" stays overnight (QA 02/12: "từ 5h đến 7h tối nay" was read as 05:00–19:00)
+    private static (int From, int To)? RangeMinutes(Match m)
+    {
+        var (ap, bp) = (m.Groups["ap"].Value, m.Groups["bp"].Value);
+        if (int.Parse(m.Groups["a"].Value) < int.Parse(m.Groups["b"].Value)) (ap, bp) = (ap is "" ? bp : ap, bp is "" ? ap : bp);
+        return ClockMinutes(m.Groups["a"], m.Groups["am"], ap) is { } from && ClockMinutes(m.Groups["b"], m.Groups["bm"], bp) is { } to
+            ? (from, to) : null;
     }
 
     public static int? Find(string? userMessage)
     {
         var folded = TextSearch.Fold(userMessage);
-        if (ClockRangeRegex().Match(folded) is { Success: true } range &&
-            ClockMinutes(range.Groups["a"], range.Groups["am"], range.Groups["ap"]) is { } from &&
-            ClockMinutes(range.Groups["b"], range.Groups["bm"], range.Groups["bp"]) is { } to)
-            return to > from ? to - from : to - from + 24 * 60;   // an end before the start is on the next day
+        if (ClockRangeRegex().Match(folded) is { Success: true } range && RangeMinutes(range) is { } r)
+            return r.To > r.From ? r.To - r.From : r.To - r.From + 24 * 60;   // an end before the start is on the next day
 
         var matches = DurationRegex().Matches(folded);
         if (matches.Count == 0 && !folded.Contains("luc ") && StayHoursRegex().Matches(folded) is [var stay])

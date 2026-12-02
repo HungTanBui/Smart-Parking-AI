@@ -117,9 +117,9 @@ public class ToolCallRepairTests
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
         Assert.Null(outcome.Reject);
-        Assert.Null(outcome.Note);
+        Assert.DoesNotContain("lot_id", outcome.Note ?? "");
     }
 
     [Fact]
@@ -383,7 +383,7 @@ public class ToolCallRepairTests
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
         Assert.Null(outcome.Reject);
         Assert.True(outcome.PlateVerified);
     }
@@ -460,7 +460,7 @@ public class ToolCallRepairTests
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
         Assert.Null(outcome.Reject);
         Assert.False(outcome.PlateVerified);
         Assert.Null(ToolGrounding.Check(call, [LlmMessage.User(message)], new HashSet<int> { 1 }));   // the tool runs → VEHICLE_NOT_OWNED with the list
@@ -577,6 +577,12 @@ public class ToolCallRepairTests
 
         Assert.Equal(ToolCallRepair.NoRegisteredVehicle, outcome.Reject?.ErrorCode);
         Assert.Contains("Xe của tôi", outcome.Reject!.ErrorMessage);
+    }
+
+    private static void AssertLotAndPlateKept(LlmToolCall call, ToolCallRepair.Outcome outcome)
+    {
+        Assert.Equal(ToolGrounding.LotId(call.Arguments), ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal(call.Arguments["plate_number"]?.ToString(), outcome.Call.Arguments["plate_number"]?.ToString());
     }
 
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);

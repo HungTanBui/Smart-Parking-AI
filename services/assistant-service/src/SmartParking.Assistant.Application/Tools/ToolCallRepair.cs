@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using SmartParking.Assistant.Application.Tools.ParkingLots;
 
 namespace SmartParking.Assistant.Application.Tools;
@@ -12,7 +13,7 @@ namespace SmartParking.Assistant.Application.Tools;
 /// Repairs only when the evidence is in the user's OWN message; when ambiguous (several lots share the name) ask back, never pick.
 /// Write tools still only create drafts – the user sees the lot name and must tap Confirm.
 /// </summary>
-public sealed class ToolCallRepair(IParkingBackendClient backend)
+public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCallRepair>? logger = null)
 {
     public const string AmbiguousLot = "AMBIGUOUS_LOT";
     private const int MaxCandidates = 4;
@@ -30,6 +31,48 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
     public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
     public const string VehiclesUnavailable = "VEHICLES_UNAVAILABLE";
     public const string PlateDidYouMean = "PLATE_DID_YOU_MEAN";
+    public const string LotsUnavailable = "LOTS_UNAVAILABLE";
+
+    /// <summary>
+    /// A Parking service failure (500, timeout) while checking the lot must not fail the whole turn with a 500 (QA 02/12, ENV-1):
+    /// null → the caller skips the repair or tells the user to try again.
+    /// </summary>
+    private async Task<IReadOnlyList<ParkingLotInfo>?> LotsAsync(CancellationToken ct)
+    {
+        try { return await backend.GetParkingLotsAsync(ct); }
+        catch (Exception ex) when (ex is not BackendSessionExpiredException && !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Lot lookup failed while repairing a tool call");
+            return null;
+        }
+    }
+
+    /// <summary>The value read from the newest user message that states one (this turn first, then earlier turns).</summary>
+    private static T? LatestUserValue<T>(IReadOnlyList<LlmMessage> history, Func<string?, T?> read) where T : struct =>
+        history.Where(m => m.IsUserText).Reverse().Select(m => read(m.Text)).FirstOrDefault(v => v is not null);
+
+    // "xe xăng", "xe máy xăng" → petrol; "xe điện", "xe máy điện" → electric ("điện thoại" is not a vehicle)
+    private static readonly Regex PetrolRegex = new(@"\bxang\b", RegexOptions.Compiled);
+    private static readonly Regex ElectricRegex = new(@"\bxe(?:\s+[a-z]+)?\s+dien\b", RegexOptions.Compiled);
+
+    internal static bool? ElectricMention(string? message) =>
+        TextSearch.Fold(message) is var folded && ElectricRegex.IsMatch(folded) ? true : PetrolRegex.IsMatch(folded) ? false : null;
+
+    /// <summary>
+    /// The user answers what an unfinished draft asked ("xe xăng á", "51g-12345", "từ 5g đến 7g") but the model replies without a
+    /// tool call (QA 02/12: it copied its earlier question) → the last prepare_reservation again, so <see cref="RepairAsync"/> fills
+    /// it from the user's words. Null when the last draft succeeded or the message adds nothing to it.
+    /// </summary>
+    public static LlmToolCall? UnfinishedReservation(ToolContext context, IReadOnlyList<LlmMessage> earlier)
+    {
+        if (earlier.LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["error_code"] is null
+            || earlier.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is not { } last)
+            return null;
+        var message = context.UserMessage;
+        var answers = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
+                      || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null;
+        return answers ? new LlmToolCall($"server-reservation-{last.Id}", last.Name, last.Arguments.DeepClone().AsObject()) : null;
+    }
 
     private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
@@ -44,7 +87,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         // 1. The user names an area ("giá rẻ nhất ở quận 1") but the model searches around GPS → look up that area.
         //    Common in long conversations: the model clings to the previous turn's "near you" results.
         if (call.Name == "search_nearby_parking_lots" && context.UserMessage is { } message
-            && AreaMention.Find(message, (await backend.GetParkingLotsAsync(ct)).Select(l => l.Area)) is { } area)
+            && await LotsAsync(ct) is { } allLots && AreaMention.Find(message, allLots.Select(l => l.Area)) is { } area)
         {
             var args = new JsonObject { ["area_keyword"] = area };
             if (call.Arguments["only_available"] is { } onlyAvailable) args["only_available"] = onlyAvailable.DeepClone();
@@ -116,6 +159,23 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             note = Join(note, $"start {untilThen.Start:yyyy-MM-dd'T'HH:mm}, duration_minutes {untilThen.Minutes} (from now until the stated time)");
         }
 
+        // 2d. A draft missing its time, or a start the model misread → the latest time the user stated, in this or an earlier turn.
+        //     QA 02/12: "đặt chỗ bãi A từ 5g den 7g toi nay" then "xe xăng á" / "51g-12345" – the model dropped the hours and asked again.
+        if (fromNow is null && call.Name == "prepare_reservation")
+        {
+            var args = call.Arguments.DeepClone().AsObject();
+            var givenStart = new ToolArguments(args).GetDateTime("start_time");
+            var current = history.LastOrDefault(m => m.IsUserText);
+            var earlierStart = LatestUserValue(history.TakeWhile(m => !ReferenceEquals(m, current)).ToList(), m => DurationMention.FindStart(m, context.Now));
+            var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart) ?? (givenStart is null ? earlierStart : null);
+            if (saidStart is { } stated && stated != givenStart) args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
+            if (args["duration_minutes"] is null && LatestUserValue(history, DurationMention.Find) is { } earlierMinutes)
+                args["duration_minutes"] = earlierMinutes;
+            if (!JsonNode.DeepEquals(args, call.Arguments))
+                (call, note) = (call with { Arguments = args },
+                    Join(note, $"start_time {givenStart:yyyy-MM-dd'T'HH:mm} → {args["start_time"]}, duration_minutes {args["duration_minutes"]} (stated by the user)"));
+        }
+
         // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value.
         if (fromNow is null && call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
             && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } given && given != said)
@@ -180,7 +240,16 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
                     return AskedWhichVehicle(history)
                         ? new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': '{earlier}' was refused, no car picked yet → ask back")
                         : new(WithPlate(call, earlier), NoLots, Note: Join(note, $"plate_number '{plate}' → {earlier} (typed earlier, not registered)"));
-                var chosen = LatestRegisteredTyped(history, vehicles) ?? (vehicles.Count == 1 ? vehicles[0] : null);
+                var chosen = LatestRegisteredTyped(history, vehicles);
+                // "xe xăng á" names the car by its fuel (QA 02/12): one match → that car, several → ask only among them
+                if (chosen is null && vehicles.Count > 1 && LatestUserValue(history, ElectricMention) is { } electric
+                    && vehicles.Where(v => v.IsElectric == electric).ToList() is { Count: > 0 } sameFuel)
+                {
+                    if (sameFuel.Count > 1)
+                        return new(call, NoLots, AskWhichVehicle(sameFuel), $"plate '{plate}': {sameFuel.Count} {(electric ? "electric" : "petrol")} vehicles → ask back");
+                    chosen = sameFuel[0];
+                }
+                chosen ??= vehicles.Count == 1 ? vehicles[0] : null;
                 if (chosen is null)
                     return new(call, NoLots, AskWhichVehicle(vehicles), $"plate '{plate}': {vehicles.Count} registered vehicles → ask back");
                 call = WithPlate(call, chosen.PlateNumber);
@@ -190,20 +259,26 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         }
 
         // 4. lot_id never looked up → the lot the user named. Including get_parking_lots: "bãi 24/24" → lot_id 2424 (eval v5, r072).
-        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && ToolGrounding.LotId(call.Arguments) is { } guessed
-            && !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed))
+        //    A draft without any lot_id → the lot named in an earlier turn ("bãi A" in turn 1, the plate in turn 3, QA 02/12).
+        var lotId = ToolGrounding.LotId(call.Arguments);
+        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots")
+            && (lotId is { } guessed ? !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed)
+                : call.Name == "prepare_reservation"))
         {
-            var mentioned = MentionedLots(history, await backend.GetParkingLotsAsync(ct));
+            if (await LotsAsync(ct) is not { } lots)
+                return new(call, NoLots, ToolResult.Error(LotsUnavailable, "mình chưa tra được danh sách bãi lúc này. Bạn thử lại sau ít phút nhé.",
+                    "Không đoán bãi; nhờ người dùng thử lại sau."), $"lot_id {lotId}: lot lookup failed", plateVerified);
+            var mentioned = MentionedLots(history, lots);
             if (mentioned.Count == 1)
             {
                 var lot = mentioned[0];
                 var args = call.Arguments.DeepClone().AsObject();
                 args["lot_id"] = lot.Id;
                 return new(call with { Arguments = args }, new HashSet<int> { lot.Id },
-                    Note: Join(note, $"lot_id {guessed} → {lot.Id} ({lot.Name}, named by the user)"), PlateVerified: plateVerified);
+                    Note: Join(note, $"lot_id {lotId} → {lot.Id} ({lot.Name}, named by the user)"), PlateVerified: plateVerified);
             }
             if (mentioned.Count > 1)
-                return new(call, NoLots, AskWhichLot(mentioned, context), $"lot_id {guessed}: {mentioned.Count} lots share the name → ask back");
+                return new(call, NoLots, AskWhichLot(mentioned, context), $"lot_id {lotId}: {mentioned.Count} lots share the name → ask back");
         }
 
         return new(call, NoLots, Note: note, PlateVerified: plateVerified);
