@@ -12,7 +12,7 @@ assistant-service ──► Cloudflare Worker ──► ngrok (fixed dev domain)
 
 | Folder | What |
 |---|---|
-| `kaggle/make_notebook.py` | Generates `smartparking-llm-server.ipynb` + `kernel-metadata.json` (Kaggle `lukaspham1/smartparking-llm-server`) |
+| `kaggle/make_notebook.py` | Generates `smartparking-llm-server.ipynb` + `kernel-metadata.json` (Kaggle `khiominhk19fptuhcm/smartparking-llm-server`) |
 | `worker/` | Cloudflare Worker `smartparking-llm-gateway` (`src/index.js`, `wrangler.toml`, `setup.bat`) |
 
 ## Behaviour

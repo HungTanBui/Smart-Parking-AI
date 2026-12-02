@@ -48,10 +48,10 @@ code(f"""
 MODEL_NAME = "smartparking-qwen-v7-step260"          # trùng LOCAL_LLM_MODEL của assistant
 DRIVE_FILE_ID = "1u86Y0AfkTxa37VA6RC2yTj6tao4kUjsr"  # Drive của Khôi: smartparking-qwen-v7-step260-q4_k_m.gguf
 GGUF_SHA256 = "543d09d556de9bc0a40f3ddeef11e0039aaf17f8b534edb25549f7ff766e1b53"
-NGROK_DOMAIN = "unstained-debi-unannulled.ngrok-free.dev"
+NGROK_DOMAIN = "pranker-brunch-booting.ngrok-free.dev"
 RUN_HOURS = 6        # tự tắt sau N giờ (tối đa ~11.5 vì Kaggle cắt ở 12 giờ) – tiết kiệm quota GPU
-IDLE_MINUTES = 30    # không có request chat nào trong N phút → tự tắt (Cloudflare Worker sẽ bật lại khi có tin nhắn)
-GATEWAY = "https://smartparking-llm-gateway.smartparking-team.workers.dev"
+IDLE_MINUTES = 60    # không có request chat nào trong N phút → tự tắt (Cloudflare Worker sẽ bật lại khi có tin nhắn)
+GATEWAY = "https://smartparking-llm-gateway.smartparking-llm-gateway.workers.dev"
 # Worker tự điền mã khởi động có chữ ký (hết hạn sau 1 giờ) mỗi lần bật notebook – Kaggle không cho lần chạy bật
 # bằng API đọc Secrets. Chạy tay trên web thì dùng Add-ons → Secrets như thường.
 BOOTSTRAP = "__BOOTSTRAP__"
@@ -266,7 +266,7 @@ notebook = {"cells": cells, "metadata": {"kernelspec": {"display_name": "Python 
             "nbformat": 4, "nbformat_minor": 5}
 (HERE / "smartparking-llm-server.ipynb").write_text(json.dumps(notebook, ensure_ascii=False, indent=1), encoding="utf-8")
 (HERE / "kernel-metadata.json").write_text(json.dumps({
-    "id": "lukaspham1/smartparking-llm-server", "title": "smartparking-llm-server",
+    "id": "khiominhk19fptuhcm/smartparking-llm-server", "title": "smartparking-llm-server",
     "code_file": "smartparking-llm-server.ipynb", "language": "python", "kernel_type": "notebook",
     "is_private": True, "enable_gpu": True, "enable_tpu": False, "enable_internet": True,
     "dataset_sources": [], "kernel_sources": [], "competition_sources": [], "machine_shape": "NvidiaTeslaT4",
