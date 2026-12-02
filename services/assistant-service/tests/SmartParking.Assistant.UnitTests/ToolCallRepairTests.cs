@@ -147,7 +147,30 @@ public class ToolCallRepairTests
 
         var outcome = await _repair.RepairAsync(call, history, Context("đặt cho mình 8 giờ mai"), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        Assert.Equal(6, ToolGrounding.LotId(outcome.Call.Arguments));   // "8 giờ mai" now also fills start_time (review r1, R2)
+    }
+
+    // Review r1, R5 + R2: the lot the user named (An Khang) wins over the one a lookup listed, and "8 giờ mai" is not asked again
+    [Fact]
+    public async Task The_named_lot_wins_and_only_the_car_is_asked()
+    {
+        var lookup = Call("get_parking_lots", """{"area_keyword":"Hoàng Quân 2"}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("bãi An Khang còn chỗ không"),
+            LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":6}]}}""")!),
+            LlmMessage.User("đặt cho mình 8 giờ mai")
+        };
+        var now = new DateTimeOffset(2026, 12, 2, 21, 0, 0, TimeSpan.FromHours(7));
+
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":6}"""), history, Context("đặt cho mình 8 giờ mai", now: now), CancellationToken.None);
+
+        Assert.Equal(7, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("2026-12-03T08:00", outcome.Call.Arguments["start_time"]?.GetValue<string>());
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        Assert.Contains("Bãi Giữ Xe An Khang", outcome.Reject!.ErrorMessage);
+        Assert.DoesNotContain("từ mấy giờ", outcome.Reject.ErrorMessage);   // the start is known; only the length is still asked
+        Assert.Contains("bao lâu", outcome.Reject.ErrorMessage);
     }
 
     [Fact]

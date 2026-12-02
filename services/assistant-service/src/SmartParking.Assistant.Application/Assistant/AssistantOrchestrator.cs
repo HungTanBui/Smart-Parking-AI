@@ -210,7 +210,7 @@ public sealed class AssistantOrchestrator
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
             var directionsChecked = false;
-            string? lastQuestion = null;   // the car/lot/time question of the last tool round, if that round only asked
+            var turnResults = new List<ToolResult>();
 
             try
             {
@@ -284,14 +284,14 @@ public sealed class AssistantOrchestrator
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
-                    lastQuestion = ReplyGuard.QuestionReply(roundResults);
+                    turnResults.AddRange(roundResults);
                 }
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
 
                 // Live run 02/12: the model reworded the server's question as "Rất tiếc, …" and dropped the slots it repeats back.
-                // Only when the model's last round ended on that question: a later round that drafted it keeps the model's words.
-                if (!replyIsSynthetic && lastQuestion is not null && result.PendingActions.Count == 0)
+                // Only when every tool of the turn only asked: then the model had no Backend data of its own to lose.
+                if (!replyIsSynthetic && ReplyGuard.QuestionReply(turnResults) is { } lastQuestion)
                     (reply, replyIsSynthetic, working[^1]) = (lastQuestion, true, LlmMessage.Assistant(lastQuestion));
 
                 if (!replyIsSynthetic

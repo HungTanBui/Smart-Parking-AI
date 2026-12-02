@@ -685,6 +685,23 @@ public class AssistantOrchestratorTests
         Assert.Equal("Mình là Navi, trợ lý của SPACEIN, mình giúp bạn tìm bãi đỗ.", turn.Reply);
     }
 
+    // Review r1: the old brand is fixed in prose, never inside an email, a domain or a link
+    [Theory]
+    [InlineData("Mình là trợ lý AI của Smart Parking.", "Mình là Navi, trợ lý của SPACEIN.")]
+    [InlineData("Liên hệ support@smartparking.vn hoặc https://smartparking.vn/help", "Liên hệ support@smartparking.vn hoặc https://smartparking.vn/help")]
+    [InlineData("Ứng dụng Smart Parking có vé tháng.", "Ứng dụng SPACEIN có vé tháng.")]
+    public void The_brand_fix_leaves_addresses_alone(string reply, string expected) => Assert.Equal(expected, ReplyGuard.WithBrand(reply));
+
+    // Review r1: a turn that also looked up Backend data keeps the model's words (they may answer another part of the message)
+    [Fact]
+    public void A_question_replaces_the_reply_only_when_every_tool_of_the_turn_asked()
+    {
+        var question = ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?");
+
+        Assert.Equal("Bạn muốn đặt chỗ cho xe nào?", ReplyGuard.QuestionReply([question]));
+        Assert.Null(ReplyGuard.QuestionReply([ToolResult.Ok(new { lots = 1 }), question]));
+    }
+
     // Review G-b: the open draft's car is not a made-up plate once its tool result has left the trimmed history
     [Fact]
     public async Task The_open_drafts_plate_is_known_after_the_history_is_trimmed()

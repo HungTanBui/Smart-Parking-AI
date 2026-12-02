@@ -90,7 +90,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         earlier.Skip(earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i).ToList();
 
     // Only drop words, so "huỷ đặt chỗ ABC123" (cancel a real reservation) and "thôi đặt đi" (go ahead) are never a dropped draft
-    private static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|khong dat|ko dat|khong can|ko can|khong|ko|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
+    private static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|(?:khong|ko|k|hok|hong) (?:dat|can)|khong|ko|k|hok|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
+    // "không huỷ", "ko huy nha", "k huỷ": the user keeps the booking (review r1, R3)
+    private static readonly Regex KeepRegex = new(@"\b(?:khong|ko|k|hok|hong|dung|chua)\s+(?:huy|bo|thoi|khoi)\b", RegexOptions.Compiled);
 
     /// <summary>
     /// "thôi khỏi", "không đặt nữa", "huỷ đi" right after a draft or its question: the booking is dropped (golden rule 4). QA 02/12 (J):
@@ -100,7 +102,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="earlier">The conversation before the current user message.</param>
     public static bool DropsDraft(string message, IReadOnlyList<LlmMessage> earlier) =>
         Regex.Replace(TextSearch.Fold(message), @"[^\w\s]+", " ").Trim() is var folded
-        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded)
+        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded) && !KeepRegex.IsMatch(folded)
         && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
 
     /// <summary>
@@ -144,9 +146,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     // "đặt chỗ", "giữ chỗ", "book": the user asks for a booking, not for their vehicle list
     private static readonly Regex BookingRegex = new(@"\b(?:dat|giu)\s+(?:cho|truoc)\b|\bbook\b", RegexOptions.Compiled);
     // "thôi", "huỷ", "khỏi", "bỏ qua", "không đặt": the booking is dropped ("thời gian" is not "thôi")
-    private static readonly Regex CancelRegex = new(@"\b(?:thoi(?!\s+gian)|huy|khoi|bo qua|khong dat)\b", RegexOptions.Compiled);
+    // "hok đặt nữa", "ko cần nữa" are teencode for the same (review r1)
+    private static readonly Regex CancelRegex = new(@"\b(?:thoi(?!\s+gian)|huy|khoi|bo qua|(?:khong|ko|k|hok|hong)\s+dat|(?:khong|ko|k|hok|hong)\s+can\s+nua)\b", RegexOptions.Compiled);
     // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không", "xe điện của mình là xe nào": a question, not an answer to the draft
-    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio|nao|gi)\b", RegexOptions.Compiled);
+    // ("xe nào cũng được", "đặt đi nào" use "nào" as a particle)
+    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio|(?<!\bdi\s)nao(?!\s+cung)|gi)\b", RegexOptions.Compiled);
     // "bãi B", "đặt bãi B lúc 8h": a lot or a new booking, which the model handles
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 
@@ -403,8 +407,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         // Same tolerance as the Backend: "từ 5g đến 7g tối nay" asked at 21:00 is refused there too, but only after the car and lot questions
         var askTime = start is { } past && past < context.Now.AddMinutes(-10)
             ? ToolResult.Error("START_IN_PAST",
-                $"giờ bắt đầu {VietnamTime.Format(past)} đã qua (bây giờ là {VietnamTime.Format(context.Now)}). Bạn muốn đặt lúc {VietnamTime.Format(past.AddDays(1))} hay giờ khác?",
+                $"giờ bắt đầu {VietnamTime.Format(past)} đã qua (bây giờ là {VietnamTime.Format(context.Now)}). Bạn muốn đặt lúc {VietnamTime.Format(past.AddDays(Math.Floor((context.Now - past).TotalDays) + 1))} hay giờ khác?",
                 "Hỏi lại giờ bắt đầu; không tự chọn giờ.")
+            : null;
+        // No lot at all ("đặt chỗ giúp mình") is asked with the rest, not on the next turn (review r1, R1)
+        askLot ??= ToolGrounding.LotId(call.Arguments) is null
+            ? ToolResult.Error("MISSING_FIELDS", "bạn muốn gửi ở bãi nào (tên bãi hoặc khu vực)?", "Hỏi tên bãi rồi tra get_parking_lots; không đoán lot_id.")
             : null;
         var asks = new[] { askLot, askVehicle, askTime }.OfType<ToolResult>().ToList();
         if (asks.Count == 0) return null;
@@ -412,7 +420,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             asks.Add(ToolResult.Error("MISSING_FIELDS", start is null ? "bạn muốn gửi từ mấy giờ đến mấy giờ?" : "bạn muốn gửi đến mấy giờ (hoặc trong bao lâu)?"));
 
         var known = new List<string>();
-        if (askLot is null && lot is not null) known.Add(lot.Name);
+        if (askLot is null && lot is not null) known.Add(lot.Name);   // askLot is set whenever the lot is unknown
         if (plateVerified && args.GetString("plate_number") is { } plate) known.Add($"xe {plate}");
         if (askTime is null && start is { } from && minutes is { } m)
             known.Add($"từ {VietnamTime.Format(from)} đến {VietnamTime.Format(from.AddMinutes(m))}");

@@ -25,6 +25,10 @@ internal static partial class DurationMention
     [GeneratedRegex(@"\b(?:tu|luc|vao|sang|thanh)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?\b")]
     private static partial Regex StartRegex();
 
+    // A bare clock tied to a day or part of day: "8 giờ mai", "9h tối nay" (review r1, R2); a lone "2 giờ" stays a length
+    [GeneratedRegex(@"\b(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d))?(?:\s+(?<ap>sang|trua|chieu|toi|dem)\b|(?=\s+(?:(?<mai>mai)|hom nay|ngay mai)\b))")]
+    private static partial Regex DayClockRegex();
+
     /// <summary>
     /// Start of the stay the user states (clock range or "từ/lúc/vào N giờ"), on the day they name or else the next time that
     /// clock comes round. The overnight fee depends on it: "2 tiếng từ 21h" asked at noon is 90.000đ, not the 40.000đ of noon.
@@ -33,12 +37,13 @@ internal static partial class DurationMention
     public static DateTimeOffset? FindStart(string? userMessage, DateTimeOffset now, DateTimeOffset? earlier = null)
     {
         var folded = TextSearch.Fold(userMessage);
-        var m = ClockRangeRegex().Match(folded) is { Success: true } range ? range : StartRegex().Match(folded);
+        var m = ClockRangeRegex().Match(folded) is { Success: true } range ? range
+            : StartRegex().Match(folded) is { Success: true } stated ? stated : DayClockRegex().Match(folded);
         if (!m.Success || (m.Groups["b"].Success ? RangeMinutes(m)?.From : ClockMinutes(m.Groups["a"], m.Groups["am"], m.Groups["ap"].Value)) is not { } clock)
             return null;
 
         var vn = now.ToVietnam();
-        var day = DayMention.Find(userMessage, now)?.Date;
+        var day = DayMention.Find(userMessage, now)?.Date ?? (m.Groups["mai"].Success ? DateOnly.FromDateTime(vn.DateTime).AddDays(1) : null);
         // "từ 5g đến 7g" repeating "từ 5g den 7g toi nay" said before (QA 02/12): a bare hour under 12 is that evening hour, not 05:00 tomorrow
         if (day is null && !m.Groups["ap"].Success && !m.Groups["bp"].Success && clock < 12 * 60
             && earlier?.ToVietnam() is { } said && (int)said.TimeOfDay.TotalMinutes == clock + 12 * 60)

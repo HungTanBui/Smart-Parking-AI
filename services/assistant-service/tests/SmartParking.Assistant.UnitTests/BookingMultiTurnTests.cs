@@ -59,8 +59,11 @@ public class BookingMultiTurnTests
     [InlineData("17g đến 21h tối nay", "2026-12-02T17:00")]
     [InlineData("từ 5g", "2026-12-03T05:00")]           // no part of day, 05:00 has passed → tomorrow
     [InlineData("đổi sang 8h tối nhé", "2026-12-02T20:00")]   // review G-d
+    [InlineData("đặt cho mình 8 giờ mai", "2026-12-03T08:00")]  // review r1, R2
+    [InlineData("đặt bãi A 9h tối nay", "2026-12-02T21:00")]
+    [InlineData("gửi 2 giờ hết bao nhiêu", "0001-01-01T00:00")]  // a lone "2 giờ" is a length, not a start
     public void Reads_the_start_with_the_end_part_of_day(string message, string expected) =>
-        Assert.Equal(expected, $"{DurationMention.FindStart(message, Now):yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal(expected, $"{DurationMention.FindStart(message, Now) ?? default:yyyy-MM-dd'T'HH:mm}");
 
     // M5: "xe xăng" with one petrol car → that car; the time and lot come from the same sentence
     [Fact]
@@ -172,6 +175,7 @@ public class BookingMultiTurnTests
     [InlineData("đặt bãi B lúc 8h tối", false)]
     [InlineData("thôi khỏi", false)]
     [InlineData("xe điện của mình là xe nào", false)]   // review G-a
+    [InlineData("xe nào cũng được, 51g-12345", true)]   // review r1: "nào" as a particle is not a question
     [InlineData("51g-12345", true)]
     public void Does_not_redo_the_draft_for_a_question_a_new_lot_or_a_drop(string reply, bool resumes)
     {
@@ -275,6 +279,37 @@ public class BookingMultiTurnTests
         Assert.Contains("17:00 03/12/2026", outcome.Reject.ErrorMessage);
     }
 
+    // Review r1, R1 (golden rule 2): no lot at all is asked in the same question as the car and the time
+    [Theory]
+    [InlineData("đặt chỗ 8h sáng mai 2 tiếng", """{"start_time":"2026-12-03T08:00","duration_minutes":120}""", false)]
+    [InlineData("đặt chỗ giúp mình", "{}", true)]
+    public async Task A_missing_lot_is_asked_with_the_car_and_the_time(string message, string args, bool asksTime)
+    {
+        var outcome = await new ToolCallRepair(Backend(Camry, Vf8)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", (JsonObject)JsonNode.Parse(args)!), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        var text = outcome.Reject!.ErrorMessage!;
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject.ErrorCode);
+        Assert.Contains("bãi nào", text);
+        Assert.Contains("51K-999.88", text);
+        Assert.Equal(asksTime, text.Contains("mấy giờ"));
+    }
+
+    // Review r1, R4 (golden rule 6): the suggested time is the next one still ahead, not the past day plus one
+    [Theory]
+    [InlineData("2026-11-30T08:00", "08:00 03/12/2026")]
+    [InlineData("2026-12-01T22:00", "22:00 02/12/2026")]
+    public async Task The_suggested_time_is_the_next_one_ahead(string start, string suggested)
+    {
+        const string message = "đặt bãi A";
+        var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501, ["start_time"] = start, ["duration_minutes"] = 60 }),
+            [LlmMessage.User(message)], Context(message, now: Now.AddHours(11)), CancellationToken.None);
+
+        Assert.Equal("START_IN_PAST", outcome.Reject?.ErrorCode);
+        Assert.Contains($"đặt lúc {suggested}", outcome.Reject!.ErrorMessage);
+    }
+
     // Review G-c: a price question asked before any booking does not lend its hours to the booking that follows
     [Fact]
     public async Task A_price_question_before_the_booking_does_not_fill_its_hours()
@@ -316,6 +351,12 @@ public class BookingMultiTurnTests
     [InlineData("thôi khỏi", true)]
     [InlineData("Thôi, không đặt nữa nhé.", true)]
     [InlineData("huỷ đi", true)]
+    [InlineData("hok đặt nữa", true)]
+    [InlineData("ko cần nữa", true)]
+    [InlineData("không huỷ", false)]           // review r1, R3: a negated drop keeps the booking
+    [InlineData("ko huy nha", false)]
+    [InlineData("k huỷ", false)]
+    [InlineData("thôi không huỷ nữa", false)]
     [InlineData("thôi đặt đi", false)]
     [InlineData("huỷ đặt chỗ ABC123", false)]
     [InlineData("51g-12345", false)]

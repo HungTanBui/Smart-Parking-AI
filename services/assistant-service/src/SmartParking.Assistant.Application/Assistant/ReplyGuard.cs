@@ -191,16 +191,16 @@ public static partial class ReplyGuard
         [ToolCallRepair.VehicleChoiceNeeded, ToolCallRepair.AmbiguousLot, ToolCallRepair.PlateDidYouMean, "START_IN_PAST"];
 
     /// <summary>
-    /// The round only asked the user to pick a car, a lot or a valid time → that question word for word (null otherwise). Live run
+    /// The turn only asked the user to pick a car, a lot or a valid time → that question word for word (null otherwise). Live run
     /// 02/12: the model reworded it as "Rất tiếc, …" though nothing failed, and dropped the slots the question repeats back.
     /// </summary>
-    public static string? QuestionReply(IReadOnlyList<ToolResult> roundResults) =>
-        roundResults.Any(r => r.ErrorCode is { } code && QuestionCodes.Contains(code))
-        && roundResults.All(r => r.Success ? r.PendingAction is null : QuestionCodes.Contains(r.ErrorCode ?? ""))
-            ? string.Join(" ", roundResults.Where(r => !r.Success).Select(r => ToolCallRepair.Capitalize(r.ErrorMessage ?? "")).Distinct())
+    /// <param name="turnResults">Every tool result of the turn: only when all of them asked has the model no data of its own to say.</param>
+    public static string? QuestionReply(IReadOnlyList<ToolResult> turnResults) =>
+        turnResults.Count > 0 && turnResults.All(r => !r.Success && QuestionCodes.Contains(r.ErrorCode ?? ""))
+            ? string.Join(" ", turnResults.Select(r => ToolCallRepair.Capitalize(r.ErrorMessage ?? "")).Distinct())
             : null;
 
-    [GeneratedRegex(@"(?<self>(?:Navi,\s*)?trợ lý(?: AI)?(?: ảo)? của )?\bSmart ?Parking\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?<self>(?:Navi,\s*)?trợ lý(?: AI)?(?: ảo)? của )?(?<![\w@./-])Smart ?Parking(?![\w@]|[./-]\w)", RegexOptions.IgnoreCase)]
     private static partial Regex OldBrand();
 
     /// <summary>The fine-tuned model still calls itself "trợ lý AI của Smart Parking" (QA 02/12); the product is SPACEIN.</summary>
