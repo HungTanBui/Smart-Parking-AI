@@ -436,6 +436,78 @@ public class BookingMultiTurnTests
         Assert.Contains("Bãi xe nhiều tầng A", outcome.Reject.ErrorMessage);
     }
 
+    // Live 02/12 23:30, R-A: "7g17g" (two messages typed fast) is 7h then 17h, never 7:17; the last range is the one meant
+    [Theory]
+    [InlineData("từ 5g đến 7g17g đến 21h tối nay", 240)]
+    [InlineData("8h30 đến 10h", 90)]
+    public void Minutes_never_take_the_next_hour(string message, int minutes) =>
+        Assert.Equal(minutes, DurationMention.Find(message));
+
+    private static readonly DateTimeOffset Late = new(2026, 12, 2, 23, 29, 0, TimeSpan.FromHours(7));
+
+    /// <summary>Runs the turns like the orchestrator: the model drafts <paramref name="model"/> each turn, the history keeps 16 messages.</summary>
+    private static async Task<ToolCallRepair.Outcome> Live(IParkingBackendClient backend, Func<string, LlmToolCall> model, params string[] turns)
+    {
+        var history = new List<LlmMessage>();
+        ToolCallRepair.Outcome? outcome = null;
+        foreach (var turn in turns)
+        {
+            history.Add(LlmMessage.User(turn));
+            outcome = await new ToolCallRepair(backend).RepairAsync(model(turn), history, Context(turn, now: Late), CancellationToken.None);
+            var result = outcome.Reject ?? ToolResult.Error("TEST", "unexpected");
+            history.AddRange([new() { Role = LlmRole.Assistant, ToolCalls = [outcome.Call] }, LlmMessage.ToolResultFor(outcome.Call, result.ToModelPayload()),
+                LlmMessage.Assistant(result.ErrorMessage!), LlmMessage.Assistant(result.ErrorMessage!)]);
+            var start = Math.Max(0, history.Count - 16);
+            while (!history[start].IsUserText) start++;
+            history = history[start..];
+        }
+        return outcome!;
+    }
+
+    private static LlmToolCall Drafts(string _) => new("c", "prepare_reservation", []);
+
+    private static readonly string[] LiveTurns = ["đặt chỗ cho toi o bai A, từ 5g den 7g toi nay, xe xang mau den", "xe xăng á", "51g-12345"];
+
+    // Live 02/12 23:30, R-A + R-B: with or without the glued turn, "từ 5g đến 7g" stays 17:00 (past → 17:00 tomorrow offered)
+    // and the two "A" lots are asked again even after the turn naming them left the 16-message history
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_later_bare_range_keeps_the_evening_and_the_shared_lot_question(bool glued)
+    {
+        string[] turns = [.. LiveTurns, .. glued ? ["từ 5g đến 7g17g đến 21h tối nay"] : Array.Empty<string>(), "từ 5g đến 7g", "từ 5g đến 7g"];
+        var outcome = await Live(TwoLotsA(Camry, Vf8), Drafts, turns);
+
+        var text = outcome.Reject!.ErrorMessage!;
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject.ErrorCode);
+        foreach (var expected in new[] { "QA Lot A", "Bãi xe nhiều tầng A", "xe 51G-123.45", "17:00 02/12/2026 đã qua", "17:00 03/12/2026" })
+            Assert.True(text.Contains(expected), text);
+        Assert.DoesNotContain("tên bãi hoặc khu vực", text);
+        Assert.Equal(120, outcome.Call.Arguments["duration_minutes"]?.GetValue<int>());
+    }
+
+    // Live 02/12 23:30, R-C: a lot that does not exist is said so with the open choice; naming one of them, even when the model
+    // looks the lot up instead, drafts it with the kept car and hours
+    [Fact]
+    public async Task A_lot_named_after_the_question_is_drafted_and_an_unknown_one_is_said()
+    {
+        LlmToolCall Model(string turn) => turn.StartsWith("bãi")
+            ? new("c", "get_parking_lots", new JsonObject { ["area_keyword"] = turn })
+            : Drafts(turn);
+        string[] turns = [.. LiveTurns, "từ 5g đến 7g", "17g đến 21h tối mai"];
+
+        var unknown = await Live(TwoLotsA(Camry, Vf8), Model, [.. turns, "bãi xe ngoài trời A"]);
+        var picked = await Live(TwoLotsA(Camry, Vf8), Model, [.. turns, "bãi xe ngoài trời A", "bãi xe nhiều tầng A"]);
+
+        Assert.Equal("prepare_reservation", unknown.Call.Name);
+        Assert.Contains("không tìm thấy bãi", unknown.Reject!.ErrorMessage);
+        Assert.Contains("QA Lot A", unknown.Reject.ErrorMessage);
+        Assert.Contains("từ 17:00 03/12/2026 đến 21:00 03/12/2026", unknown.Reject.ErrorMessage);
+        Assert.DoesNotContain("Bãi xe ngoài trời B", unknown.Reject.ErrorMessage);
+        Assert.Null(picked.Reject);
+        AssertDraft(picked.Call, "51G-123.45", "2026-12-03T17:00", 240);
+    }
+
     // Review C6: the directions guard must not turn a Parking outage into a 500
     [Fact]
     public async Task Missing_directions_skips_when_the_lots_cannot_be_loaded()

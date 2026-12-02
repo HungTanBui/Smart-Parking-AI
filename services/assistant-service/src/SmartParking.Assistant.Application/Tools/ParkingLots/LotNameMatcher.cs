@@ -61,7 +61,8 @@ public static partial class LotNameMatcher
             {
                 var name = Distinctive(lot.Name);
                 var hit = name.Where(said.Contains).ToList();
-                var accepted = hit.Count >= 2 || (hit.Count == 1 && (IsDistinctiveAlone(hit[0], name.Count) || NamesLotLetter(folded, name)));
+                var accepted = (hit.Count >= 2 || (hit.Count == 1 && (IsDistinctiveAlone(hit[0], name.Count) || NamesLotLetter(folded, name))))
+                               && !OtherLetter(folded, name, hit);
                 // A lone letter says nothing about how much of the name was meant: "bãi A" ties every lot with that letter
                 var coverage = name.Count == 0 || hit is [{ Length: 1 }] ? 0 : (double)hit.Count / name.Count;
                 return (lot, hits: accepted ? hit.Count : 0, coverage);
@@ -79,6 +80,11 @@ public static partial class LotNameMatcher
     /// short to count alone, so it counts only right after "bãi (xe)". Anywhere in the name: "QA Lot A 11020926" is a "bãi A" too, so
     /// "bãi A" names both lots and the user is asked which (QA 02/12: the model drafted the full one without asking).
     /// </summary>
+    // "bãi xe ngoài trời A" is not "Bãi xe ngoài trời B": another letter right after the name's words (live 02/12, R-C)
+    private static bool OtherLetter(string foldedMessage, IReadOnlyList<string> name, IReadOnlyList<string> hit) =>
+        name.Any(t => t.Length == 1) && hit.Any(word => word.Length > 1
+            && Regex.Match(foldedMessage, $@"\b{Regex.Escape(word)} (?<x>[a-z])\b") is { Success: true } after && !name.Contains(after.Groups["x"].Value));
+
     private static bool NamesLotLetter(string foldedMessage, IReadOnlyList<string> name) =>
         name.Any(letter => letter.Length == 1 && char.IsLetter(letter[0]) && Regex.IsMatch(foldedMessage, $@"\bbai (?:xe )?{letter}\b"));
 
