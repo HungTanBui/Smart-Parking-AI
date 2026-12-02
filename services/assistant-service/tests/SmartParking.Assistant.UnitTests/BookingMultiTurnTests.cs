@@ -6,6 +6,7 @@ using SmartParking.Assistant.Application.Common;
 using SmartParking.Assistant.Application.Llm;
 using SmartParking.Assistant.Application.Tools;
 using SmartParking.Assistant.Application.Tools.ParkingLots;
+using SmartParking.Assistant.Domain.ValueObjects;
 using SmartParking.Assistant.Infrastructure.Backend.Mock;
 using SmartParking.Assistant.Infrastructure.Configuration;
 
@@ -45,6 +46,9 @@ public class BookingMultiTurnTests
     [InlineData("từ 9h tối đến 6h", 540)]              // overnight: "tối" must not reach the end
     [InlineData("11h đến 1h chiều", 120)]
     [InlineData("51g-12345", null)]                    // a plate is not a time range
+    [InlineData("11h trưa đến 2h", 180)]               // review C3: was 900
+    [InlineData("10h đến 2h", 240)]
+    [InlineData("từ 9 giờ tối đến 2 giờ sáng", 300)]
     public void Reads_the_clock_ranges_Khoi_typed(string message, int? minutes) =>
         Assert.Equal(minutes, DurationMention.Find(message));
 
@@ -158,6 +162,104 @@ public class BookingMultiTurnTests
         if (resumed is not null) Assert.Equal(501, ToolGrounding.LotId(resumed.Arguments));
     }
 
+    // Review C1: never redo the old draft once the user dropped it, asks something, or names a lot
+    [Theory]
+    [InlineData("gửi 2 tiếng ở bãi B hết bao nhiêu", false)]
+    [InlineData("bãi B mở cửa lúc 6h không", false)]
+    [InlineData("xe điện sạc ở đâu", false)]
+    [InlineData("xe 51G-123.45 đang đỗ ở đâu", false)]
+    [InlineData("đặt bãi B lúc 8h tối", false)]
+    [InlineData("thôi khỏi", false)]
+    [InlineData("51g-12345", true)]
+    public void Does_not_redo_the_draft_for_a_question_a_new_lot_or_a_drop(string reply, bool resumes)
+    {
+        var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
+        var asked = ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?");
+        List<LlmMessage> justAsked =
+        [
+            LlmMessage.User(Turn1), new() { Role = LlmRole.Assistant, ToolCalls = [call] }, LlmMessage.ToolResultFor(call, asked.ToModelPayload()),
+            LlmMessage.Assistant("Bạn muốn đặt chỗ cho xe nào?")
+        ];
+        List<LlmMessage> dropped = [.. justAsked, LlmMessage.User("thôi khỏi"), LlmMessage.Assistant("Dạ vâng.")];
+
+        Assert.Equal(resumes, ToolCallRepair.UnfinishedReservation(Context(reply), justAsked) is not null);
+        Assert.Null(ToolCallRepair.UnfinishedReservation(Context(reply), dropped));   // the draft is no longer the previous turn
+    }
+
+    // Review C2: a draft already made, or a dropped one, does not lend its hours or fuel to the next booking
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_booking_does_not_take_the_hours_of_an_earlier_request(bool draftWasMade)
+    {
+        var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
+        var result = draftWasMade
+            ? ToolResult.Ok(new { draft_summary = "ok" })
+            : ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?");
+        const string next = "đặt bãi A cho xe 51G-123.45";
+        List<LlmMessage> history =
+        [
+            LlmMessage.User(Turn1), new() { Role = LlmRole.Assistant, ToolCalls = [call] }, LlmMessage.ToolResultFor(call, result.ToModelPayload()),
+            .. draftWasMade ? Array.Empty<LlmMessage>() : [LlmMessage.User("thôi khỏi"), LlmMessage.Assistant("Dạ vâng.")],
+            LlmMessage.User(next)
+        ];
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vios, Vf8)).RepairAsync(
+            new LlmToolCall("c2", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }), history, Context(next), CancellationToken.None);
+
+        Assert.Null(outcome.Call.Arguments["start_time"]);
+        Assert.Null(outcome.Call.Arguments["duration_minutes"]);
+    }
+
+    // QA run H: the model lists the vehicles instead of drafting; the plate sits in a long sentence
+    [Fact]
+    public async Task A_booking_sentence_answered_with_the_vehicle_list_becomes_the_draft()
+    {
+        const string message = "đặt chỗ ở bãi A, 51G-12345, 17g đến 21h tối nay";
+        Assert.Equal(["51G-12345"], PlateNumber.FindIn(message));
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vf8)).RepairAsync(new LlmToolCall("c1", "get_my_vehicles", []),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+        AssertDraft(outcome.Call, "51G-123.45", "2026-12-02T17:00", 240);
+    }
+
+    // QA runs I and F: "bãi A" names two lots → ask, even after the plate reply and when the model picked a listed lot
+    [Fact]
+    public async Task A_lot_letter_shared_by_two_lots_is_asked_back()
+    {
+        var qaLot = LotA with { Id = 777, Name = "QA Lot A 11020926" };
+        var backend = StubBackend.Over(Backend(Camry, Vf8),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, qaLot, LotB])));
+        var search = new LlmToolCall("s1", "get_parking_lots", new JsonObject { ["area_keyword"] = "A" });
+        var listed = (JsonObject)JsonNode.Parse("""{"status":"ok","data":{"lots":[{"lot_id":501},{"lot_id":777}]}}""")!;
+        List<LlmMessage> history =
+        [
+            LlmMessage.User("đặt chỗ cho toi o bai A, từ 5g den 7g toi nay"), LlmMessage.ToolResultFor(search, listed),
+            LlmMessage.Assistant("Bạn muốn đặt chỗ cho xe nào?"), LlmMessage.User("51g-12345")
+        ];
+
+        var outcome = await new ToolCallRepair(backend).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 777 }), history, Context("51g-12345"), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.AmbiguousLot, outcome.Reject?.ErrorCode);
+        Assert.Contains("QA Lot A", outcome.Reject!.ErrorMessage);
+        Assert.Contains("Bãi xe nhiều tầng A", outcome.Reject.ErrorMessage);
+    }
+
+    // Review C6: the directions guard must not turn a Parking outage into a 500
+    [Fact]
+    public async Task Missing_directions_skips_when_the_lots_cannot_be_loaded()
+    {
+        var backend = StubBackend.Over(Mock,
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromException<IReadOnlyList<ParkingLotInfo>>(new HttpRequestException("500"))));
+        const string message = "đi tới bãi An Khang bao xa";
+        var context = Context(message, new GeoPoint(10.85, 106.79));
+
+        Assert.Null(await new ToolCallRepair(backend).MissingDirectionsAsync(context, [LlmMessage.User(message)], CancellationToken.None));
+    }
+
     private static async Task<ToolCallRepair.Outcome> Repair(IParkingBackendClient backend, string args, params string[] userTurns)
     {
         var history = new List<LlmMessage>();
@@ -179,11 +281,12 @@ public class BookingMultiTurnTests
         Assert.Equal(minutes, args.GetInt("duration_minutes"));
     }
 
-    private static ToolContext Context(string message) => new()
+    private static ToolContext Context(string message, GeoPoint? location = null) => new()
     {
         ConversationId = "test",
         UserId = "user001",
         UserMessage = message,
+        Location = location,
         Now = Now,
         PendingActionTtl = TimeSpan.FromMinutes(15)
     };

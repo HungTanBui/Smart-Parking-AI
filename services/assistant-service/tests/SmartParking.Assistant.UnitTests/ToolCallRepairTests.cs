@@ -108,7 +108,6 @@ public class ToolCallRepairTests
     }
 
     [Theory]
-    [InlineData("đặt chỗ lúc 8 giờ sáng mai cho xe 51K-123.45")]   // no lot named
     [InlineData("đặt chỗ ở bãi số 3 giúp mình")]                    // a bare number is not a lot name
     [InlineData("Bãi #3 (Bãi đỗ Công viên Tao Đàn) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?")]   // ID written by the user
     public async Task Leaves_call_untouched_without_a_named_lot(string message)
@@ -117,9 +116,21 @@ public class ToolCallRepairTests
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
-        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
+        Assert.Same(call, outcome.Call);
         Assert.Null(outcome.Reject);
-        Assert.DoesNotContain("lot_id", outcome.Note ?? "");
+        Assert.Null(outcome.Note);
+    }
+
+    [Fact]
+    public async Task Without_a_named_lot_only_the_stated_time_is_filled_in()   // no lot named; review 02/12, C4
+    {
+        const string message = "đặt chỗ lúc 8 giờ sáng mai cho xe 51K-123.45";
+        var call = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45"}""");
+
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10), CancellationToken.None);
+
+        AssertKeptWithTime(call, outcome, "2026-10-17T08:00", null);
+        Assert.DoesNotContain("lot_id", outcome.Note);
     }
 
     [Fact]
@@ -381,9 +392,9 @@ public class ToolCallRepairTests
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng";
         var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90"}""");
 
-        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10), CancellationToken.None);
 
-        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
+        AssertKeptWithTime(call, outcome, "2026-10-17T09:00", 120);
         Assert.Null(outcome.Reject);
         Assert.True(outcome.PlateVerified);
     }
@@ -458,9 +469,9 @@ public class ToolCallRepairTests
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 88A-111.11";
         var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11"}""");
 
-        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10, userId: "user002"), CancellationToken.None);
 
-        AssertLotAndPlateKept(call, outcome);   // the time the user stated may now be filled in (QA 02/12)
+        AssertKeptWithTime(call, outcome, "2026-10-17T09:00", 120);
         Assert.Null(outcome.Reject);
         Assert.False(outcome.PlateVerified);
         Assert.Null(ToolGrounding.Check(call, [LlmMessage.User(message)], new HashSet<int> { 1 }));   // the tool runs → VEHICLE_NOT_OWNED with the list
@@ -579,10 +590,16 @@ public class ToolCallRepairTests
         Assert.Contains("Xe của tôi", outcome.Reject!.ErrorMessage);
     }
 
-    private static void AssertLotAndPlateKept(LlmToolCall call, ToolCallRepair.Outcome outcome)
+    private static readonly DateTimeOffset Friday10 = new(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
+
+    /// <summary>Lot and plate untouched; only the time the message states is filled in (the model left it out).</summary>
+    private static void AssertKeptWithTime(LlmToolCall call, ToolCallRepair.Outcome outcome, string start, int? minutes)
     {
+        var args = new ToolArguments(outcome.Call.Arguments);
         Assert.Equal(ToolGrounding.LotId(call.Arguments), ToolGrounding.LotId(outcome.Call.Arguments));
-        Assert.Equal(call.Arguments["plate_number"]?.ToString(), outcome.Call.Arguments["plate_number"]?.ToString());
+        Assert.Equal(call.Arguments["plate_number"]?.ToString(), args.GetString("plate_number"));
+        Assert.Equal(start, args.GetString("start_time"));
+        Assert.Equal(minutes, args.GetInt("duration_minutes"));
     }
 
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);

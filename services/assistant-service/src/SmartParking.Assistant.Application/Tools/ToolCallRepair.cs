@@ -40,7 +40,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private async Task<IReadOnlyList<ParkingLotInfo>?> LotsAsync(CancellationToken ct)
     {
         try { return await backend.GetParkingLotsAsync(ct); }
-        catch (Exception ex) when (ex is not BackendSessionExpiredException && !ct.IsCancellationRequested)
+        // A 4xx with the Backend's own reason (RATE_LIMITED...) still reaches the user through ApiExceptionHandler
+        catch (Exception ex) when (ex is not BackendSessionExpiredException and not BackendRejectedException && !ct.IsCancellationRequested)
         {
             logger?.LogWarning(ex, "Lot lookup failed while repairing a tool call");
             return null;
@@ -59,20 +60,60 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         TextSearch.Fold(message) is var folded && ElectricRegex.IsMatch(folded) ? true : PetrolRegex.IsMatch(folded) ? false : null;
 
     /// <summary>
-    /// The user answers what an unfinished draft asked ("xe xăng á", "51g-12345", "từ 5g đến 7g") but the model replies without a
-    /// tool call (QA 02/12: it copied its earlier question) → the last prepare_reservation again, so <see cref="RepairAsync"/> fills
-    /// it from the user's words. Null when the last draft succeeded or the message adds nothing to it.
+    /// The user answers or corrects the draft of the turn just before ("xe xăng á", "51g-12345", "từ 5g đến 7g") but the model replies
+    /// without a tool call (QA 02/12: it copied its question, or said "bạn cần đăng nhập" to a signed-in user) → that
+    /// prepare_reservation again, so <see cref="RepairAsync"/> rebuilds it from the user's words. Never after the user dropped it,
+    /// asked something, or named a lot (review 02/12, C1): "gửi 2 tiếng ở bãi B hết bao nhiêu" stays the model's answer.
     /// </summary>
-    public static LlmToolCall? UnfinishedReservation(ToolContext context, IReadOnlyList<LlmMessage> earlier)
+    /// <param name="earlier">The conversation before the current user message.</param>
+    public static LlmToolCall? UnfinishedReservation(ToolContext context, IReadOnlyList<LlmMessage> earlier) =>
+        FollowedDraft(context, earlier) is { } last
+            ? new LlmToolCall($"server-reservation-{last.Id}", last.Name, last.Arguments.DeepClone().AsObject())
+            : null;
+
+    /// <summary>The draft call of the previous turn when the current message only adds a car, a fuel or a time to it; else null.</summary>
+    private static LlmToolCall? FollowedDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier)
     {
-        if (earlier.LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["error_code"] is null
-            || earlier.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is not { } last)
-            return null;
+        var lastUser = earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i;
+        var previousTurn = earlier.Skip(lastUser).ToList();
+        if (!previousTurn.Any(m => m.ToolName == "prepare_reservation")) return null;
+
         var message = context.UserMessage;
-        var answers = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
-                      || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null;
-        return answers ? new LlmToolCall($"server-reservation-{last.Id}", last.Name, last.Arguments.DeepClone().AsObject()) : null;
+        var folded = TextSearch.Fold(message);
+        if (CancelRegex.IsMatch(folded) || QuestionRegex.IsMatch(folded) || NamesLotRegex.IsMatch(folded)) return null;
+        var adds = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
+                   || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null;
+        return adds ? previousTurn.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") : null;
     }
+
+    /// <summary>
+    /// Messages of the request being drafted: after the last draft the Backend accepted or the last time the user dropped a booking
+    /// (review 02/12, C2) – "gửi 3 tiếng ở bãi A hết bao nhiêu" asked before must not fill the next booking's duration.
+    /// </summary>
+    private static List<LlmMessage> CurrentRequest(IReadOnlyList<LlmMessage> history)
+    {
+        var from = 0;
+        for (var i = 0; i < history.Count; i++)
+            if ((history[i].ToolName == "prepare_reservation" && history[i].ToolResult?["error_code"] is null)
+                || (history[i].IsUserText && CancelRegex.IsMatch(TextSearch.Fold(history[i].Text))))
+                from = i + 1;
+        return history.Skip(from).ToList();
+    }
+
+    private static List<LlmMessage> BeforeCurrentMessage(IReadOnlyList<LlmMessage> history)
+    {
+        var current = history.LastOrDefault(m => m.IsUserText);
+        return history.TakeWhile(m => !ReferenceEquals(m, current)).ToList();
+    }
+
+    // "đặt chỗ", "giữ chỗ", "book": the user asks for a booking, not for their vehicle list
+    private static readonly Regex BookingRegex = new(@"\b(?:dat|giu)\s+(?:cho|truoc)\b|\bbook\b", RegexOptions.Compiled);
+    // "thôi", "huỷ", "khỏi", "bỏ qua", "không đặt": the booking is dropped ("thời gian" is not "thôi")
+    private static readonly Regex CancelRegex = new(@"\b(?:thoi(?!\s+gian)|huy|khoi|bo qua|khong dat)\b", RegexOptions.Compiled);
+    // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không": a question, not an answer to the draft
+    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio)\b", RegexOptions.Compiled);
+    // "bãi B", "đặt bãi B lúc 8h": a lot or a new booking, which the model handles
+    private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 
     private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
@@ -110,8 +151,17 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             return new(call with { Name = "find_my_car", Arguments = [] }, NoLots,
                 Note: "get_my_vehicles → find_my_car (user asks where the car is)");
 
-        // 1c. "Đi tới bãi X bao xa" but the model opens navigation → look up the route to answer km/minutes (eval v6: r081, r098).
         string? note = null;
+        // 1b'. "Đặt chỗ ở bãi A, 51G-12345, 17g đến 21h" (or "từ 5g đến 7g" after a draft) but the model lists the vehicles and
+        //      asks which car (QA 02/12, H and E) → the draft itself; the server fills lot, car and hours from the user's words.
+        var before = BeforeCurrentMessage(history);
+        var followed = FollowedDraft(context, before);
+        var folded = TextSearch.Fold(context.UserMessage);
+        if (call.Name == "get_my_vehicles" && context.UserId is not null
+            && (followed is not null || (BookingRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded))))
+            (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "get_my_vehicles → prepare_reservation (the user is booking)");
+
+        // 1c. "Đi tới bãi X bao xa" but the model opens navigation → look up the route to answer km/minutes (eval v6: r081, r098).
         if (call.Name == "start_navigation" && Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))
             (call, note) = (call with { Name = "get_directions" }, "start_navigation → get_directions (user asks how far, not to navigate)");
 
@@ -161,15 +211,17 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
         // 2d. A draft missing its time, or a start the model misread → the latest time the user stated, in this or an earlier turn.
         //     QA 02/12: "đặt chỗ bãi A từ 5g den 7g toi nay" then "xe xăng á" / "51g-12345" – the model dropped the hours and asked again.
+        //     A correction of the previous turn's draft ("từ 5g đến 7g") keeps what that draft had and the user did not change.
         if (fromNow is null && call.Name == "prepare_reservation")
         {
             var args = call.Arguments.DeepClone().AsObject();
+            foreach (var (key, value) in followed?.Arguments ?? [])
+                if (args[key] is null) args[key] = value?.DeepClone();
             var givenStart = new ToolArguments(args).GetDateTime("start_time");
-            var current = history.LastOrDefault(m => m.IsUserText);
-            var earlierStart = LatestUserValue(history.TakeWhile(m => !ReferenceEquals(m, current)).ToList(), m => DurationMention.FindStart(m, context.Now));
-            var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart) ?? (givenStart is null ? earlierStart : null);
+            var earlierStart = LatestUserValue(CurrentRequest(before), m => DurationMention.FindStart(m, context.Now));
+            var saidStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart ?? givenStart) ?? (givenStart is null ? earlierStart : null);
             if (saidStart is { } stated && stated != givenStart) args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
-            if (args["duration_minutes"] is null && LatestUserValue(history, DurationMention.Find) is { } earlierMinutes)
+            if (args["duration_minutes"] is null && LatestUserValue(CurrentRequest(history), DurationMention.Find) is { } earlierMinutes)
                 args["duration_minutes"] = earlierMinutes;
             if (!JsonNode.DeepEquals(args, call.Arguments))
                 (call, note) = (call with { Arguments = args },
@@ -242,7 +294,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                         : new(WithPlate(call, earlier), NoLots, Note: Join(note, $"plate_number '{plate}' → {earlier} (typed earlier, not registered)"));
                 var chosen = LatestRegisteredTyped(history, vehicles);
                 // "xe xăng á" names the car by its fuel (QA 02/12): one match → that car, several → ask only among them
-                if (chosen is null && vehicles.Count > 1 && LatestUserValue(history, ElectricMention) is { } electric
+                if (chosen is null && vehicles.Count > 1 && LatestUserValue(CurrentRequest(history), ElectricMention) is { } electric
                     && vehicles.Where(v => v.IsElectric == electric).ToList() is { Count: > 0 } sameFuel)
                 {
                     if (sameFuel.Count > 1)
@@ -261,15 +313,17 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         // 4. lot_id never looked up → the lot the user named. Including get_parking_lots: "bãi 24/24" → lot_id 2424 (eval v5, r072).
         //    A draft without any lot_id → the lot named in an earlier turn ("bãi A" in turn 1, the plate in turn 3, QA 02/12).
         var lotId = ToolGrounding.LotId(call.Arguments);
-        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots")
-            && (lotId is { } guessed ? !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed)
-                : call.Name == "prepare_reservation"))
+        //    A draft for a name several lots share ("bãi A": "Bãi xe nhiều tầng A", "QA Lot A") asks back even when the model picked one
+        //    the lookup listed (QA 02/12, I: after "51g-12345" it drafted a full lot the user never chose).
+        var unseen = lotId is { } guessed && !ToolGrounding.SeenLotIds(history).Contains(guessed) && !UserWroteLotId(context.UserMessage, guessed);
+        var draft = call.Name == "prepare_reservation" && (lotId is null || !UserWroteLotId(context.UserMessage, lotId.Value));
+        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && (unseen || draft))
         {
             if (await LotsAsync(ct) is not { } lots)
                 return new(call, NoLots, ToolResult.Error(LotsUnavailable, "mình chưa tra được danh sách bãi lúc này. Bạn thử lại sau ít phút nhé.",
                     "Không đoán bãi; nhờ người dùng thử lại sau."), $"lot_id {lotId}: lot lookup failed", plateVerified);
-            var mentioned = MentionedLots(history, lots);
-            if (mentioned.Count == 1)
+            var mentioned = MentionedLots(call.Name == "prepare_reservation" ? CurrentRequest(history) : history, lots);
+            if (mentioned.Count == 1 && (unseen || mentioned[0].Id != lotId))
             {
                 var lot = mentioned[0];
                 var args = call.Arguments.DeepClone().AsObject();
@@ -368,8 +422,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="ct">The token that cancels the lot lookup.</param>
     /// <returns>The missing directions call, or null without a backend lookup when no route is needed.</returns>
     public async Task<LlmToolCall?> MissingDirectionsAsync(ToolContext context, IReadOnlyList<LlmMessage> turn, CancellationToken ct) =>
-        Assistant.DirectionsGuard.NeedsDirections(context, turn)
-            ? Assistant.DirectionsGuard.MissingDirections(context, turn, await backend.GetParkingLotsAsync(ct))
+        Assistant.DirectionsGuard.NeedsDirections(context, turn) && await LotsAsync(ct) is { } lots
+            ? Assistant.DirectionsGuard.MissingDirections(context, turn, lots)
             : null;
 
     /// <summary>The latest user message naming a lot (this turn first, then earlier turns).</summary>

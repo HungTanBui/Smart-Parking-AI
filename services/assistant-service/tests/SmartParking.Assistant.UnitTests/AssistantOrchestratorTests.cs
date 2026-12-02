@@ -542,14 +542,7 @@ public class AssistantOrchestratorTests
     public async Task Khois_five_turn_booking_ends_in_the_right_draft()
     {
         using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
-        var backend = StubBackend.Over(BookingMultiTurnTests.Backend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vios, BookingMultiTurnTests.Vf8),
-            (nameof(IParkingBackendClient.ValidateReservationAsync), args =>
-            {
-                var r = (ReservationRequest)args![1]!;
-                return Task.FromResult(BackendResult<ReservationDraft>.Ok(new ReservationDraft(BookingMultiTurnTests.LotA, r.PlateNumber,
-                    r.StartTime, r.StartTime.AddMinutes(r.DurationMinutes), new FeeQuote(r.LotId, "A", r.DurationMinutes, 40000m, []))));
-            }));
-        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vios, BookingMultiTurnTests.Vf8));
         const string ask = "Bạn muốn đặt chỗ cho xe nào?";
         llm.Enqueue(
             QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text(ask),             // 1: two petrol cars → ask
@@ -580,5 +573,83 @@ public class AssistantOrchestratorTests
             Assert.Equal(new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7)), draft.StartTime);
             Assert.Equal(minutes, draft.DurationMinutes);
         }
+    }
+
+    /// <summary>Lots A/B, the given cars, and a Backend that accepts every draft as asked.</summary>
+    private static IParkingBackendClient DraftingBackend(params VehicleInfo[] vehicles) =>
+        StubBackend.Over(BookingMultiTurnTests.Backend(vehicles),
+            (nameof(IParkingBackendClient.ValidateReservationAsync), args =>
+            {
+                var r = (ReservationRequest)args![1]!;
+                return Task.FromResult(BackendResult<ReservationDraft>.Ok(new ReservationDraft(BookingMultiTurnTests.LotA, r.PlateNumber,
+                    r.StartTime, r.StartTime.AddMinutes(r.DurationMinutes), new FeeQuote(r.LotId, "A", r.DurationMinutes, 40000m, []))));
+            }));
+
+    private static Func<string, Task<AssistantTurnResult>> Chat(AssistantOrchestrator orch)
+    {
+        string? id = null;
+        return async message =>
+        {
+            var turn = await orch.ChatAsync(new ChatTurnInput(message, id, AssistantChannel.Text, null), CancellationToken.None);
+            id = turn.ConversationId;
+            return turn;
+        };
+    }
+
+    // Review C1/C7: after a failed draft, a question or a dropped booking keeps the model's answer and makes no draft
+    [Fact]
+    public async Task A_question_or_a_dropped_booking_is_not_turned_back_into_the_old_draft()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vios));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bạn muốn đặt chỗ cho xe nào?"),
+            QueueLlm.Text("Ô sạc xe điện ở tầng hầm B1."),
+            QueueLlm.Text("Dạ vâng."),
+            QueueLlm.Text("Gửi 2 tiếng ở bãi B hết 40.000đ."));
+        var say = Chat(orch);
+
+        Assert.Empty((await say(BookingMultiTurnTests.Turn1)).PendingActions);
+        var question = await say("xe điện sạc ở đâu");
+        await say("thôi khỏi");
+        var price = await say("gửi 2 tiếng ở bãi B hết bao nhiêu");   // may be priced by the server itself
+        var hours = await say("bãi B mở cửa lúc 6h không");
+
+        Assert.Empty(question.PendingActions);
+        Assert.Equal("Ô sạc xe điện ở tầng hầm B1.", question.Reply);
+        foreach (var turn in new[] { price, hours })
+        {
+            Assert.Empty(turn.PendingActions);
+            Assert.DoesNotContain("nháp", turn.Reply);
+        }
+    }
+
+    // QA run E: with a draft open, repeating or correcting it updates the draft; the vehicle list call and a text-only answer
+    // ("bạn cần đăng nhập") are turned into the draft; a reply naming a plate the user does not own is replaced
+    [Fact]
+    public async Task Repeating_or_correcting_an_open_draft_updates_it_and_made_up_plates_are_dropped()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("get_my_vehicles", "{}")), QueueLlm.Text("Đã soạn bản nháp."),
+            QueueLlm.Text("Bạn cần đăng nhập để đặt chỗ."), QueueLlm.Text("Đã cập nhật bản nháp."),
+            QueueLlm.Calls(("get_my_vehicles", "{}")), QueueLlm.Text("Đã cập nhật bản nháp."),
+            QueueLlm.Text("Bạn muốn đặt xe nào (30G-123.45 hay 51K-999.88)?"));
+        var say = Chat(orch);
+
+        var first = (await say(BookingMultiTurnTests.Turn1)).PendingActions.Single().Reservation!;
+        var repeated = (await say("51g-12345")).PendingActions.Single().Reservation!;
+        var corrected = (await say("từ 5g đến 8g")).PendingActions.Single().Reservation!;
+        var thanks = await say("cảm ơn nhé");
+
+        foreach (var draft in new[] { first, repeated, corrected })
+        {
+            Assert.Equal(501, draft.LotId);
+            Assert.Equal("51G-123.45", draft.PlateNumber);
+            Assert.Equal(new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7)), draft.StartTime);
+        }
+        Assert.Equal([120, 120, 180], new[] { first, repeated, corrected }.Select(d => d.DurationMinutes));
+        Assert.DoesNotContain("30G-123.45", thanks.Reply);
     }
 }

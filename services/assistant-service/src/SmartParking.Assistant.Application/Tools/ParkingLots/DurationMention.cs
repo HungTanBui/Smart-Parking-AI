@@ -88,8 +88,11 @@ internal static partial class DurationMention
     {
         var (ap, bp) = (m.Groups["ap"].Value, m.Groups["bp"].Value);
         if (int.Parse(m.Groups["a"].Value) < int.Parse(m.Groups["b"].Value)) (ap, bp) = (ap is "" ? bp : ap, bp is "" ? ap : bp);
-        return ClockMinutes(m.Groups["a"], m.Groups["am"], ap) is { } from && ClockMinutes(m.Groups["b"], m.Groups["bm"], bp) is { } to
-            ? (from, to) : null;
+        if (ClockMinutes(m.Groups["a"], m.Groups["am"], ap) is not { } from || ClockMinutes(m.Groups["b"], m.Groups["bm"], bp) is not { } to)
+            return null;
+        // "11h trưa đến 2h" = 11:00–14:00, not 02:00 next day (review 02/12, C3): a bare end under 12 is the next such hour after the start
+        if (bp is "" && to <= from && to < 12 * 60 && to + 12 * 60 > from) to += 12 * 60;
+        return (from, to);
     }
 
     public static int? Find(string? userMessage)

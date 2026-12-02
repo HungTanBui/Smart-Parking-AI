@@ -62,7 +62,9 @@ public static partial class LotNameMatcher
                 var name = Distinctive(lot.Name);
                 var hit = name.Where(said.Contains).ToList();
                 var accepted = hit.Count >= 2 || (hit.Count == 1 && (IsDistinctiveAlone(hit[0], name.Count) || NamesLotLetter(folded, name)));
-                return (lot, hits: accepted ? hit.Count : 0, coverage: name.Count == 0 ? 0 : (double)hit.Count / name.Count);
+                // A lone letter says nothing about how much of the name was meant: "bãi A" ties every lot with that letter
+                var coverage = name.Count == 0 || hit is [{ Length: 1 }] ? 0 : (double)hit.Count / name.Count;
+                return (lot, hits: accepted ? hit.Count : 0, coverage);
             })
             .Where(x => x.hits > 0)
             .ToList();
@@ -74,11 +76,11 @@ public static partial class LotNameMatcher
 
     /// <summary>
     /// Lots named by a letter ("Bãi xe nhiều tầng A", "Bãi xe ngoài trời B") are called "bãi A", "bãi xe B": a one-letter word is too
-    /// short to count alone, so it counts only right after "bãi (xe)" and only as the last word of the name.
+    /// short to count alone, so it counts only right after "bãi (xe)". Anywhere in the name: "QA Lot A 11020926" is a "bãi A" too, so
+    /// "bãi A" names both lots and the user is asked which (QA 02/12: the model drafted the full one without asking).
     /// </summary>
     private static bool NamesLotLetter(string foldedMessage, IReadOnlyList<string> name) =>
-        name is [.., { Length: 1 } letter] && char.IsLetter(letter[0])
-        && Regex.IsMatch(foldedMessage, $@"\bbai (?:xe )?{letter}\b");
+        name.Any(letter => letter.Length == 1 && char.IsLetter(letter[0]) && Regex.IsMatch(foldedMessage, $@"\bbai (?:xe )?{letter}\b"));
 
     // Numbers spelled in words count like bare numbers: "hai tiếng" doesn't name "Bãi Giữ Xe Hai Lục" (eval 11/10/2026, r083).
     private static readonly HashSet<string> NumberWords = ["mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin", "muoi"];

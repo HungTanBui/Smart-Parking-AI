@@ -93,6 +93,9 @@ public sealed class AssistantOrchestrator
             return ClaimedReason;
         var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
             .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)));
+        // QA 02/12 (E): "xe nào (30G-123.45 hay 51K-999.88)" – a plate neither the user nor a tool gave is made up
+        var known = string.Concat(sources.Select(PlateNumber.Normalize));
+        if (PlateNumber.FindIn(reply).Any(p => !known.Contains(PlateNumber.Normalize(p)))) return "named a plate no tool returned";
         return ReplyGuard.HasUngroundedContact(reply, sources) ? "gave a link or number no tool returned" : null;
     }
 
