@@ -258,6 +258,22 @@ public class ToolCallRepairTests
     [InlineData("thứ sáu 18h", "2026-10-23T18:00", "2026-10-16T18:00")]          // today, still ahead → today
     [InlineData("ngày 20/10 lúc 8h", "2026-10-20T08:00", "2026-10-20T08:00")]    // numeric date → left to the model
     public async Task Fixes_the_day_the_model_misread_keeping_its_time(string message, string given, string expected)
+        => await AssertStart(message, given, expected);
+
+    [Fact]
+    public async Task A_stay_from_now_until_tomorrow_morning_overrides_the_model_duration()
+    {
+        var now = new DateTimeOffset(2026, 12, 2, 14, 30, 0, TimeSpan.FromHours(7));
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 60, ["start_time"] = "2026-12-03T18:00" };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            [LlmMessage.User("baygio den 6h sangmai")], Context("baygio den 6h sangmai", now: now), CancellationToken.None);
+
+        Assert.Equal(928, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+        Assert.Equal("2026-12-03T18:00", new ToolArguments(outcome.Call.Arguments).GetString("start_time"));   // 3b must not run
+    }
+
+    private async Task AssertStart(string message, string given, string expected)
     {
         var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));   // Friday
         var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 180, ["start_time"] = given };

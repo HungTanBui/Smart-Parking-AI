@@ -216,9 +216,9 @@ public class SpotSuggestionTests
     [Theory]
     [InlineData("Gợi ý chỗ đỗ tối ưu cho mình")]
     [InlineData("chọn giúp mình một chỗ đỗ")]
-    public async Task A_slot_request_without_a_lot_asks_which_lot(string message)
+    public async Task A_slot_request_without_a_lot_picks_the_open_lot_with_most_free_spots(string message)
     {
-        // Arrange
+        // Arrange: no GPS; lot C has more free spots than lot A
         var context = new SmartParking.Assistant.Application.Tools.ToolContext
         {
             ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
@@ -229,9 +229,36 @@ public class SpotSuggestionTests
         var answer = await SpotSuggestion.AnswerAsync(message, null, context, backend, NullLogger.Instance, CancellationToken.None);
 
         // Assert
-        Assert.NotNull(answer);
-        Assert.Null(answer.Action);
-        Assert.Equal("Bạn muốn đỗ xe ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**. Bạn nhắn tên bãi giúp mình nhé.", answer.Reply);
+        Assert.NotNull(answer?.Action);
+        Assert.StartsWith("Bạn chưa chọn bãi nên mình chọn **Bãi xe ngầm C**, bãi đang mở còn nhiều chỗ trống nhất (80 chỗ).", answer.Reply);
+    }
+
+    [Fact]
+    public async Task A_slot_request_without_a_lot_asks_which_lot_when_none_has_a_free_spot()
+    {
+        // Arrange
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        var backend = System.Reflection.DispatchProxy.Create<IParkingBackendClient, FullLotsBackend>();
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync("Gợi ý chỗ đỗ tối ưu cho mình", null, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.Null(answer?.Action);
+        Assert.Equal("Bạn muốn đỗ xe ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**. Bạn nhắn tên bãi giúp mình nhé.", answer?.Reply);
+    }
+
+    public class FullLotsBackend : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            nameof(IParkingBackendClient.GetParkingLotsAsync) =>
+                Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA with { AvailableSpots = 0 }, LotC with { AvailableSpots = 0 }]),
+            _ => throw new InvalidOperationException($"{method?.Name} must not be called")
+        };
     }
 
     [Fact]
@@ -258,7 +285,7 @@ public class SpotSuggestionTests
     {
         protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method?.Name switch
         {
-            nameof(IParkingBackendClient.GetParkingLotsAsync) => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotC]),
+            nameof(IParkingBackendClient.GetParkingLotsAsync) => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotC with { AvailableSpots = 80 }]),
             nameof(IParkingBackendClient.GetLotSlotsAsync) => Task.FromResult<IReadOnlyList<LotSlot>>([At("B-A01", -30, -24), At("B-E07", -10, 14)]),
             _ => throw new InvalidOperationException($"{method?.Name} must not be called")
         };

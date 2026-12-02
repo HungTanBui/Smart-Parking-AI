@@ -16,7 +16,7 @@ internal static partial class DayMention
     [GeneratedRegex(@"\b(?:thu\s*(?<w>2|3|4|5|6|7|hai|bay|ba|tu|nam|sau)|(?<cn>chu\s*nhat|cn))\b(?:\s+(?<q>tuan\s+(?:sau|toi)|toi|nay))?")]
     private static partial Regex WeekdayRegex();
 
-    [GeneratedRegex(@"\b(?:(?<today>hom\s+nay|(?:sang|trua|chieu|toi|dem)\s+nay)|(?<tomorrow>ngay\s+mai|(?:sang|trua|chieu|toi|dem)\s+mai|mai\s+(?:sang|trua|chieu|toi|dem|luc|(?=\d)))|(?<after>ngay\s+kia|ngay\s+mot))\b")]
+    [GeneratedRegex(@"\b(?:(?<today>hom\s+nay|(?:sang|trua|chieu|toi|dem)\s+nay)|(?<tomorrow>ngay\s*mai|(?:sang|trua|chieu|toi|dem)\s*mai|mai\s+(?:sang|trua|chieu|toi|dem|luc|(?=\d)))|(?<after>ngay\s+kia|ngay\s+mot))\b")]
     private static partial Regex RelativeRegex();
 
     [GeneratedRegex(@"\b\d{1,2}\s*/\s*\d{1,2}\b|\bngay\s+\d{1,2}\b")]

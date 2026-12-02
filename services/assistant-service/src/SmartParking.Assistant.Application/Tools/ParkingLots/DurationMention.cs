@@ -40,6 +40,29 @@ internal static partial class DurationMention
         return day is null && start < vn ? start.AddDays(1) : start;
     }
 
+    // "(từ) bây giờ đến 6h sáng mai", typed without accents or spaces too: "baygio den 6h sangmai" (live test 02/12)
+    [GeneratedRegex(@"\b(?:bay\s*gio|bh|gio\s+luon)\b.*?\b(?:den|toi)\s*(?<b>\d{1,2})\s*(?:gio|h)(?:\s*(?<bm>[0-5]?\d))?(?:\s*(?<bp>sang|trua|chieu|toi|dem))?")]
+    private static partial Regex FromNowRegex();
+
+    /// <summary>
+    /// A stay from now until a stated clock time: "bây giờ đến 6h sáng mai" asked at 14:00 = (now, 960 min). The end is on the day the
+    /// user names, else the next time that clock comes round. Null when the message has no such phrase or the end is not after now.
+    /// </summary>
+    public static (DateTimeOffset Start, int Minutes)? FindFromNow(string? userMessage, DateTimeOffset now)
+    {
+        var m = FromNowRegex().Match(TextSearch.Fold(userMessage));
+        if (!m.Success || ClockMinutes(m.Groups["b"], m.Groups["bm"], m.Groups["bp"]) is not { } clock) return null;
+
+        var vn = now.ToVietnam();
+        var day = DayMention.Find(userMessage, now)?.Date;
+        var end = new DateTimeOffset((day ?? DateOnly.FromDateTime(vn.DateTime)).ToDateTime(TimeOnly.MinValue).AddMinutes(clock), vn.Offset);
+        if (day is null && end <= vn) end = end.AddDays(1);
+        // A couple of minutes ahead so the Backend never sees a start already in the past
+        var start = new DateTimeOffset(vn.Year, vn.Month, vn.Day, vn.Hour, vn.Minute, 0, vn.Offset).AddMinutes(2);
+        var minutes = (int)(end - start).TotalMinutes;
+        return minutes > 0 ? (start, minutes) : null;
+    }
+
     // A lone "N giờ" only as a stay: "gửi (xe máy) 3 giờ", "trong 2 giờ", "25 giờ hết bao nhiêu" (team audit 29/10); "lúc 3 giờ chiều" stays a clock time
     [GeneratedRegex(@"(?:\b(?:gui|do|trong)(?:\s+(?!luc\b)[a-z]+){0,3}\s+(?<sh>\d{1,3})\s*gio|\b(?<eh>\d{1,3})\s*gio(?=\s+(?:thi\s+)?(?:het|tinh|bao nhieu|mat)))\b(?!\s+(?:sang|trua|chieu|toi|dem|kem|\d))")]
     private static partial Regex StayHoursRegex();

@@ -99,8 +99,25 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
             return new(call with { Arguments = new JsonObject { ["lot_id"] = byId.Id } }, NoLots,
                 Note: $"area_keyword '{call.Arguments["area_keyword"]}' → lot_id {byId.Id}");
 
+        // 2b. "bây giờ đến 6h sáng mai mà" correcting a draft, but the model looks up directions (live test 02/12) → redo the last draft.
+        var fromNow = DurationMention.FindFromNow(context.UserMessage, context.Now);
+        if (fromNow is not null && call.Name is "get_directions" or "start_navigation"
+            && history.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is { } lastDraft)
+            (call, note) = (call with { Name = lastDraft.Name, Arguments = lastDraft.Arguments.DeepClone().AsObject() },
+                Join(note, $"{call.Name} → prepare_reservation (the user corrects the draft's time)"));
+
+        // 2c. "bây giờ đến 6h sáng mai" → start now, until that clock time ("baygio den 6h sangmai" became 18:00–19:00, 02/12).
+        if (fromNow is { } untilThen && call.Name is "prepare_reservation" or "estimate_parking_fee" && call.Arguments["duration_minutes"] is not null)
+        {
+            var args = call.Arguments.DeepClone().AsObject();
+            if (call.Name == "prepare_reservation") args["start_time"] = $"{untilThen.Start:yyyy-MM-dd'T'HH:mm}";
+            args["duration_minutes"] = untilThen.Minutes;
+            call = call with { Arguments = args };
+            note = Join(note, $"start {untilThen.Start:yyyy-MM-dd'T'HH:mm}, duration_minutes {untilThen.Minutes} (from now until the stated time)");
+        }
+
         // 3. Duration differs from the user's message ("1 tiếng rưỡi" → 150) → take the user's value.
-        if (call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
+        if (fromNow is null && call.Arguments["duration_minutes"] is not null && DurationMention.Find(context.UserMessage) is { } said
             && new ToolArguments(call.Arguments).GetInt("duration_minutes") is { } given && given != said)
         {
             var args = call.Arguments.DeepClone().AsObject();
@@ -110,7 +127,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend)
         }
 
         // 3b. Day differs from the one the user named ("8 giờ sáng thứ hai tới" → the next day) → that day, keeping the model's time.
-        if (call.Arguments["start_time"] is not null && DayMention.Find(context.UserMessage, context.Now) is { } day
+        if (fromNow is null && call.Arguments["start_time"] is not null && DayMention.Find(context.UserMessage, context.Now) is { } day
             && new ToolArguments(call.Arguments).GetDateTime("start_time") is { } start)
         {
             var wanted = new DateTimeOffset(day.Date.ToDateTime(TimeOnly.FromTimeSpan(start.TimeOfDay)), start.Offset);
