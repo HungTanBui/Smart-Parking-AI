@@ -645,6 +645,25 @@ public class SlotUpdaterTests
         Assert.Equal(1, settled.LotId?.Value);
     }
 
+    [Theory]
+    [InlineData("đổi sang 3 giờ chiều", 15, 0)]
+    [InlineData("tối 8h nhé", 20, 0)]
+    [InlineData("15h30", 15, 30)]
+    public void A_clock_only_ClockMention_reads_still_sets_the_start(string message, int hour, int minute)
+    {
+        var r = Apply(Base, message);
+
+        Assert.Equal(new TimeOnly(hour, minute), r.Start?.Value);
+        Assert.Equal(new DateOnly(2026, 12, 4), r.Date?.Value);
+    }
+
+    [Fact]
+    public void An_ambiguous_clock_is_not_written_and_an_end_ClockMention_reads_is()
+    {
+        Assert.Equal(new TimeOnly(17, 0), Apply(Base, "3 giờ").Start?.Value);
+        Assert.Equal(new TimeOnly(21, 0), Apply(Base, "ra lúc 9 giờ tối").End?.Value);
+    }
+
     [Fact]
     public void Row34_Describe_masks_plate_number()
     {

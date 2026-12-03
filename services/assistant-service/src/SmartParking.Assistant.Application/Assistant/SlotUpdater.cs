@@ -153,7 +153,8 @@ internal static class SlotUpdater
             return (s with { End = Put(s.End, askedEnd, user, turn), DurationMinutes = null }, true);
         // shortcut: "lúc " lets FindStart read a bare clock with its day and part-of-day rules; a dedicated parser if answers get richer
         var start = DurationMention.FindStart(message, now, s.StartAt)
-                    ?? (asked == AskedSlot.Start && DurationMention.FindEnd(message, bare: true) is not null ? DurationMention.FindStart("lúc " + message, now, s.StartAt) : null);
+                    ?? (asked == AskedSlot.Start && DurationMention.FindEnd(message, bare: true) is not null ? DurationMention.FindStart("lúc " + message, now, s.StartAt) : null)
+                    ?? ClockStart(message, now, s.Date?.Value);
         if (start is { } st)
         {
             var local = st.ToVietnam();
@@ -178,8 +179,11 @@ internal static class SlotUpdater
             return (s, true);
         }
 
-        if (DurationMention.FindEnd(message, s.Start?.Value) is { } end)
-            return (s with { End = Put(s.End, end, user, turn), DurationMinutes = null }, true);
+        // ClockMention (the grounding reader) also knows "ra lúc 5 giờ chiều"; an ambiguous "đến 5h" is left to the first reader
+        var end = DurationMention.FindEnd(message, s.Start?.Value)
+                  ?? (ClockMention.FindEnd(message) is { Ambiguous: false } clockEnd ? TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(clockEnd.Minutes % (24 * 60))) : null);
+        if (end is { } endClock)
+            return (s with { End = Put(s.End, endClock, user, turn), DurationMinutes = null }, true);
 
         if (DurationMention.Find(message) is { } minutes)
             return (s with { DurationMinutes = Put(s.DurationMinutes, minutes, user, turn), End = null }, true);
@@ -193,6 +197,20 @@ internal static class SlotUpdater
             timed = true;
         }
         return (s, timed);
+    }
+
+    /// <summary>
+    /// A start clock only ClockMention reads ("3 giờ chiều", "tối 8h", "15h"), on the day named, else the slot's day, else the next time
+    /// that clock comes round. An ambiguous one ("3 giờ") is not written: the repair asks back sáng/chiều.
+    /// </summary>
+    private static DateTimeOffset? ClockStart(string message, DateTimeOffset now, DateOnly? slotDate)
+    {
+        if (ClockMention.Find(message) is not { Ambiguous: false } clock) return null;
+        var vn = now.ToVietnam();
+        var named = DayMention.Find(message, now)?.Date;
+        var day = named ?? slotDate ?? DateOnly.FromDateTime(vn.DateTime);
+        var start = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue).AddMinutes(clock.Minutes), vn.Offset);
+        return named is null && start < vn ? start.AddDays(1) : start;
     }
 
     private static TaskSlots ApplyMonthly(TaskSlots s, string message, int turn)
