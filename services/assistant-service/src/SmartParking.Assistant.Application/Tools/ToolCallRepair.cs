@@ -20,8 +20,27 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     public const string BookingIdUnknown = "BOOKING_ID_UNKNOWN";
 
     /// <summary>The booking id appears in a tool result or a user message of the history (the model did not make it up).</summary>
+    /// Only an id field of a tool result (get_my_reservations, a created reservation) or "#5" / "mã 5" typed by the user counts:
+    /// a bare number is often an hour, a price or a lot id ("từ 5g đến 9g", review 03/12).
     private static bool BookingIdSeen(int id, IReadOnlyList<LlmMessage> history) =>
-        history.Any(m => (m.IsUserText ? m.Text : m.ToolResult?.ToJsonString()) is { } text && Regex.IsMatch(text, $@"(?<!\d){id}(?!\d)"));
+        history.Any(m => m.IsUserText
+            ? Regex.IsMatch(TextSearch.Fold(m.Text), $@"(?:#\s*|\bma\s+(?:dat\s+cho\s+)?#?\s*){id}(?!\d)")
+            : HasIdField(m.ToolResult, id));
+
+    // "lùi 1 tiếng", "sớm hơn 1 tiếng", "thêm 1 tiếng": a shift or an extension, which "1 tiếng" alone would misread as the length.
+    // Not "dời": it folds to "doi", as "đổi thành 9g" does
+    private static readonly Regex ShiftRegex = new(@"\b(?:lui|dich|som hon|muon hon|tre hon|keo dai|them)\b(?=.*\d)", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> IdFields = ["reservation_id", "reservationId", "id", "code"];
+
+    private static bool HasIdField(JsonNode? node, int id) => node switch
+    {
+        JsonObject obj => obj.Any(p => (IdFields.Contains(p.Key) && p.Value is JsonValue v
+                                        && (v.TryGetValue<int>(out var n) ? n == id : v.TryGetValue<string>(out var s) && s == id.ToString()))
+                                       || HasIdField(p.Value, id)),
+        JsonArray array => array.Any(item => HasIdField(item, id)),
+        _ => false
+    };
     private const int MaxCandidates = 4;
     private static readonly IReadOnlySet<int> NoLots = new HashSet<int>();
 
@@ -258,8 +277,14 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             && (bookingId is null || !BookingIdSeen(bookingId.Value, history)))
         {
             if (!CancelRegex.IsMatch(folded) && PreviousTurn(before).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is { } draftMade)
+            {
+                // Nothing the server can read ("lùi 1 tiếng"): ask, never rebuild the old draft as if it were the change (review 03/12)
+                if (ShiftRegex.IsMatch(folded) || (FollowedDraft(context, before) is null && !NamesLotRegex.IsMatch(folded)))
+                    return new(call, NoLots, ToolResult.Error("MISSING_FIELDS", "bạn muốn đổi bản nháp sang mấy giờ (hoặc bãi, xe nào)?",
+                        "Hỏi lại điều người dùng muốn đổi; không huỷ và không đoán mã đặt chỗ."), $"prepare_cancellation #{bookingId}: change not readable → ask back");
                 (call, note) = (call with { Name = "prepare_reservation", Arguments = draftMade.Arguments.DeepClone().AsObject() },
                     Join(note, $"prepare_cancellation #{bookingId} → prepare_reservation (the user changes the draft just made)"));
+            }
             else if (bookingId is not null)   // a missing id is the tool's own MISSING_RESERVATION_ID question
                 return new(call, NoLots, ToolResult.Error(BookingIdUnknown, "mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?",
                     "Không tự đoán mã đặt chỗ: gọi get_my_reservations rồi dùng đúng reservation_id trong kết quả."), $"reservation_id {bookingId}: never shown → ask back");

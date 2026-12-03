@@ -829,14 +829,44 @@ public class AssistantOrchestratorTests
         var say = Chat(orch);
 
         var first = await say(BookingMultiTurnTests.Turn1);
+        Assert.True(first.PendingActions.Count == 1, first.Reply);
         var draft = first.PendingActions.Single();
         var tapped = await orch.ResolvePendingActionAsync(first.ConversationId, draft.Id, true, CancellationToken.None);
         var again = await say("đặt lại");
 
         Assert.Equal(ActionResolutionStatus.Failed, tapped.Status);
-        Assert.Equal(PendingActionExecutor.PolicyNotAccepted, tapped.ErrorCode);
+        Assert.True(tapped.ErrorCode == PendingActionExecutor.PolicyNotAccepted, $"{tapped.Status}: {tapped.Message}");
         Assert.Contains("đồng ý chính sách", tapped.Message);
         Assert.Contains(tapped.Actions!, a => a.Type == "open_lot_policy" && a.LotCode == BookingMultiTurnTests.LotA.Code);
         Assert.Equal(draft.Id, again.PendingActions.Single().Id);
+    }
+
+    // Staff review 03/12 (S3): a draft whose start has passed is not kept, and an unknown lot gets no page promise
+    [Fact]
+    public async Task A_past_draft_is_not_kept_and_an_unknown_lot_gets_no_page_promise()
+    {
+        using var clock = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var lotsGone = false;
+        var drafting = DraftingBackend(BookingMultiTurnTests.Camry);
+        var backend = StubBackend.Over(drafting,
+            (nameof(IParkingBackendClient.CreateReservationAsync), _ => Task.FromResult(BackendResult<ReservationInfo>.Fail(
+                PendingActionExecutor.PolicyNotAccepted, "Vui lòng đọc và đồng ý chính sách bãi đỗ trước khi đặt chỗ."))),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => lotsGone
+                ? Task.FromResult<IReadOnlyList<ParkingLotInfo>>([])
+                : drafting.GetParkingLotsAsync(CancellationToken.None)));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"start_time":"2026-12-02T10:05","duration_minutes":60}""")), QueueLlm.Text("Bản nháp."));
+        var first = await Chat(orch)("đặt bãi A lúc 10h05 1 tiếng xe 51G-123.45");
+        Assert.True(first.PendingActions.Count == 1, first.Reply);
+        var draft = first.PendingActions.Single();
+
+        lotsGone = true;
+        using var later = VietnamTime.TravelTo(BookingMultiTurnTests.Now.AddMinutes(10));   // start 10:05 passed, draft TTL (15 min) not
+        var tapped = await orch.ResolvePendingActionAsync(first.ConversationId, draft.Id, true, CancellationToken.None);
+
+        Assert.True(tapped.ErrorCode == PendingActionExecutor.PolicyNotAccepted, $"{tapped.Status}: {tapped.Message}");
+        Assert.Null(tapped.PendingActions);
+        Assert.Empty(tapped.Actions!);
+        Assert.DoesNotContain("mở trang", tapped.Message);
     }
 }

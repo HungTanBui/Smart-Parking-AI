@@ -654,6 +654,21 @@ public class BookingMultiTurnTests
         Assert.Equal("prepare_cancellation", typed.Call.Name);
     }
 
+    // Staff review 03/12 (S2, S3): a bare number in the change ("9g") is not a seen booking id, and a change the server cannot read
+    // ("lùi 1 tiếng") is asked, not rebuilt as the old draft
+    [Fact]
+    public async Task A_number_in_the_hours_is_not_a_booking_id_and_an_unreadable_change_is_asked()
+    {
+        LlmToolCall Model(string id) => new("c", "prepare_cancellation", new JsonObject { ["reservation_id"] = int.Parse(id) });
+        var cancel = await new ToolCallRepair(Backend(Camry)).RepairAsync(Model("9"), [LlmMessage.User("huỷ từ 5g đến 9g")], Context("huỷ từ 5g đến 9g"), CancellationToken.None);
+        var shifted = await Live(TwoLotsA(Camry, Vf8), t => t.StartsWith("lùi") ? Model("123456") : Drafts(t),
+            "đặt chỗ bãi A tối mai từ 5g đến 7g", "bãi xe nhiều tầng A, xe 51G-123.45", "lùi 1 tiếng");
+
+        Assert.Equal(ToolCallRepair.BookingIdUnknown, cancel.Reject?.ErrorCode);
+        Assert.Equal("MISSING_FIELDS", shifted.Reject?.ErrorCode);
+        Assert.Contains("mấy giờ", shifted.Reject!.ErrorMessage);
+    }
+
     // Review 03/12 (8): the model drafting the lot answer itself, after the earlier turns left the history, keeps car and hours
     [Fact]
     public async Task A_lot_answer_drafted_by_the_model_keeps_the_asked_car_and_hours()
