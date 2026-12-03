@@ -87,20 +87,24 @@ public sealed class PrepareCancellationTool(IParkingBackendClient backend) : Ass
             return ToolResult.Error(preview.ErrorCode!, preview.ErrorMessage!);
 
         var quote = preview.Value!;
-        var r = quote.Reservation;
-        var summary =
-            $"Huỷ đặt chỗ #{r.Id} tại {r.LotName} (xe {r.PlateNumber}, bắt đầu {VietnamTime.Format(r.StartTime)}). " +
-            $"Hoàn tiền: {quote.RefundPercent}% ({Money.Format(quote.RefundAmount)}). {quote.Note}";
-
-        var pending = new PendingAction(PendingAction.NewId(), PendingActionKind.CancelReservation, userId, summary,
-            context.Now.Add(context.PendingActionTtl), ReservationId: r.Id);
+        var pending = CancellationDraft(quote, userId, context.Now.Add(context.PendingActionTtl));
 
         return ToolResult.AwaitingConfirmation(pending, new
         {
-            draft_summary = summary,
+            draft_summary = pending.Summary,
             refund_percent = quote.RefundPercent,
             refund_amount = Money.Format(quote.RefundAmount),
             instruction = "CHƯA huỷ. Tóm tắt và nhắc người dùng bấm 'Xác nhận' trên màn hình. Không được nói đã huỷ thành công."
         });
+    }
+
+    /// <summary>The cancellation draft of a quoted reservation; also offered when an unpaid hold blocks a new booking.</summary>
+    internal static PendingAction CancellationDraft(CancellationQuote quote, string userId, DateTimeOffset expiresAt)
+    {
+        var r = quote.Reservation;
+        var summary =
+            $"Huỷ đặt chỗ #{r.Id} tại {r.LotName} (xe {r.PlateNumber}, bắt đầu {VietnamTime.Format(r.StartTime)}). " +
+            $"Hoàn tiền: {quote.RefundPercent}% ({Money.Format(quote.RefundAmount)}). {quote.Note}";
+        return new PendingAction(PendingAction.NewId(), PendingActionKind.CancelReservation, userId, summary, expiresAt, ReservationId: r.Id);
     }
 }

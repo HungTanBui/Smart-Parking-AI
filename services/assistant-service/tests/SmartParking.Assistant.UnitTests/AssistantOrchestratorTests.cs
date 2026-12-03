@@ -865,6 +865,67 @@ public class AssistantOrchestratorTests
         Assert.Equal(draft.Id, again.PendingActions.Single().Id);
     }
 
+    // QA 02/12: Booking refuses a new booking while an unpaid hold exists; Navi names the hold, offers its payment card and a
+    // cancellation draft (never cancels by itself) and keeps the booking draft for "đặt lại"
+    [Fact]
+    public async Task An_unpaid_hold_is_named_with_pay_and_cancel_options_and_the_draft_is_kept()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var hold = new ReservationInfo(77, "51G-123.45", 501, "Bãi xe nhiều tầng A", "A-01", BookingMultiTurnTests.Now.AddHours(3),
+            BookingMultiTurnTests.Now.AddHours(5), BookingMultiTurnTests.Now.AddMinutes(10), ReservationStatus.PendingPayment, false, 40000m)
+            { Code = "RES-20261202-000009" };
+        var cancelled = 0;
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.CreateReservationAsync), _ => Task.FromResult(BackendResult<ReservationInfo>.Fail(
+                PendingActionExecutor.ActiveReservationExists, "Bạn đang có một lượt giữ chỗ chưa hoàn tất thanh toán. Vui lòng thanh toán hoặc hủy trước khi đặt lượt mới."))),
+            (nameof(IParkingBackendClient.GetUserReservationsAsync), _ => Task.FromResult<IReadOnlyList<ReservationInfo>>([hold])),
+            (nameof(IParkingBackendClient.PreviewCancellationAsync), _ => Task.FromResult(BackendResult<CancellationQuote>.Ok(
+                new CancellationQuote(hold, 0, 0m, "Lượt chưa thanh toán nên không có tiền hoàn.")))),
+            (nameof(IParkingBackendClient.CancelReservationAsync), _ => { cancelled++; return Task.FromResult(BackendResult<CancellationQuote>.Fail("X", "x")); }));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+        var say = Chat(orch);
+
+        var first = await say(BookingMultiTurnTests.Turn1);
+        Assert.True(first.PendingActions.Count == 1, first.Reply);
+        var draft = first.PendingActions.Single();
+        var tapped = await orch.ResolvePendingActionAsync(first.ConversationId, draft.Id, true, CancellationToken.None);
+        var again = await say("đặt lại");
+
+        Assert.Equal(ActionResolutionStatus.Failed, tapped.Status);
+        Assert.Equal(PendingActionExecutor.ActiveReservationExists, tapped.ErrorCode);
+        foreach (var part in new[] { "RES-20261202-000009", "Bãi xe nhiều tầng A", "40.000", "Xác nhận ở bản nháp huỷ", "đặt lại" })
+            Assert.Contains(part, tapped.Message);
+        Assert.Contains(tapped.Actions!, a => a.Type == "open_payment" && a.Detail == "RES-20261202-000009");
+        var cancelDraft = Assert.Single(tapped.PendingActions!);
+        Assert.Equal(PendingActionKind.CancelReservation, cancelDraft.Kind);
+        Assert.Equal(77, cancelDraft.ReservationId);
+        Assert.Equal(0, cancelled);
+        Assert.Contains(again.PendingActions, p => p.Id == draft.Id);
+    }
+
+    [Fact]
+    public async Task An_unpaid_hold_that_cannot_be_found_keeps_bookings_message_and_the_retry_hint()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        const string booking = "Bạn đang có một lượt giữ chỗ chưa hoàn tất thanh toán. Vui lòng thanh toán hoặc hủy trước khi đặt lượt mới.";
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.CreateReservationAsync), _ => Task.FromResult(BackendResult<ReservationInfo>.Fail(
+                PendingActionExecutor.ActiveReservationExists, booking))),
+            (nameof(IParkingBackendClient.GetUserReservationsAsync), _ => Task.FromResult<IReadOnlyList<ReservationInfo>>([])));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+
+        var first = await Chat(orch)(BookingMultiTurnTests.Turn1);
+        Assert.True(first.PendingActions.Count == 1, first.Reply);
+        var tapped = await orch.ResolvePendingActionAsync(first.ConversationId, first.PendingActions.Single().Id, true, CancellationToken.None);
+
+        Assert.Contains(booking, tapped.Message);
+        Assert.Contains("đặt lại", tapped.Message);
+        Assert.Empty(tapped.Actions!);
+        Assert.True(tapped.PendingActions is null or { Count: 0 });
+    }
+
     // Staff review 03/12 (S3): a draft whose start has passed is not kept, and an unknown lot gets no page promise
     [Fact]
     public async Task A_past_draft_is_not_kept_and_an_unknown_lot_gets_no_page_promise()

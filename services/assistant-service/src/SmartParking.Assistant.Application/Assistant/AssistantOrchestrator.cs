@@ -507,11 +507,20 @@ public sealed class AssistantOrchestrator
                     outcome.Message, outcome.ErrorCode, outcome.Actions);
                 conversation.HasConfirmedAction |= outcome.Success;
                 // Kept for after the user accepts the lot policy: "đặt lại" shows this draft again (Sprint 6 consent)
-                if (outcome.ErrorCode == PendingActionExecutor.PolicyNotAccepted && action.Reservation?.StartTime > VietnamTime.Now)
+                var freshExpiry = VietnamTime.Now.AddMinutes(_options.PendingActionTtlMinutes);
+                if (outcome.ErrorCode is PendingActionExecutor.PolicyNotAccepted or PendingActionExecutor.ActiveReservationExists
+                    && action.Reservation?.StartTime > VietnamTime.Now)
                 {
-                    var kept = action with { ExpiresAt = VietnamTime.Now.AddMinutes(_options.PendingActionTtlMinutes) };
+                    var kept = action with { ExpiresAt = freshExpiry };
                     conversation.AddPendingAction(kept, VietnamTime.Now);
-                    resolution = resolution with { PendingActions = [kept] };
+                    // An unpaid hold would refuse the kept draft again: it comes back with "đặt lại" once the hold is settled
+                    if (outcome.ErrorCode == PendingActionExecutor.PolicyNotAccepted) resolution = resolution with { PendingActions = [kept] };
+                }
+                if (outcome.Draft is { } followUp)
+                {
+                    var cancelHold = followUp with { ExpiresAt = freshExpiry };
+                    conversation.AddPendingAction(cancelHold, VietnamTime.Now);
+                    resolution = resolution with { PendingActions = [cancelHold] };
                 }
             }
 
