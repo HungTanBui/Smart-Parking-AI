@@ -13,10 +13,10 @@ internal static partial class DayMention
     /// <param name="TodayIfNotPast">A bare "thứ X" said on day X: today if the time hasn't passed yet, else next week.</param>
     public sealed record Day(DateOnly Date, bool TodayIfNotPast = false);
 
-    [GeneratedRegex(@"\b(?:thu\s*(?<w>2|3|4|5|6|7|hai|bay|ba|tu|nam|sau)|(?<cn>chu\s*nhat|cn))\b(?:\s+(?<q>tuan\s+(?:sau|toi)|toi|nay))?")]
+    [GeneratedRegex(@"\b(?:(?<vehicle>xe\s+)?thu\s*(?<w>2|3|4|5|6|7|hai|bay|ba|tu|nam|sau)|(?<cn>chu\s*nhat|cn))\b(?:\s+(?<q>tuan\s+(?:sau|toi)|toi|nay))?")]
     private static partial Regex WeekdayRegex();
 
-    [GeneratedRegex(@"\b(?:(?<today>hom\s+nay|(?:sang|trua|chieu|toi|dem)\s+nay)|(?<tomorrow>ngay\s*mai|(?:sang|trua|chieu|toi|dem)\s*mai|mai\s+(?:sang|trua|chieu|toi|dem|luc|(?=\d)))|(?<after>ngay\s+kia|ngay\s+mot))\b")]
+    [GeneratedRegex(@"\b(?:(?<today>hom\s+nay|(?:sang|trua|chieu|toi|dem)\s+nay)|(?<tomorrow>ngay\s*mai|(?:sa?ang|trua|chieu|toi|dem)\s*mai|mai\s+(?:sang|trua|chieu|toi|dem|luc|(?=\d))|tomorrow(?=\s+\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)\b))|(?<after>ngay\s+kia|ngay\s+mot))\b")]
     private static partial Regex RelativeRegex();
 
     [GeneratedRegex(@"\b\d{1,2}\s*/\s*\d{1,2}\b|\bngay\s+\d{1,2}\b")]
@@ -25,7 +25,7 @@ internal static partial class DayMention
     public static bool HasNumericDate(string? userMessage) => NumericDateRegex().IsMatch(TextSearch.Fold(userMessage));
 
     // Folding turns "tối" (evening) and "tới" (coming) both into "toi": "thứ sáu tối" is checked on the text with diacritics.
-    [GeneratedRegex(@"(?:thứ\s*\w+|chủ\s*nhật|\bcn)\s+tối", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(?:(?<vehicle>xe\s+)?thứ\s*\w+|chủ\s*nhật|cn)\s+tối", RegexOptions.IgnoreCase)]
     private static partial Regex WeekdayEveningRegex();
 
     private static readonly string[] WeekdayWords = ["", "", "hai", "ba", "tu", "nam", "sau", "bay"];
@@ -36,9 +36,10 @@ internal static partial class DayMention
         var today = DateOnly.FromDateTime(now.ToVietnam().DateTime);
         if (NumericDateRegex().IsMatch(text) && Numeric(text, today) is null) return null;
 
-        var evening = WeekdayEveningRegex().IsMatch((userMessage ?? "").Normalize());
+        var evening = WeekdayEveningRegex().Matches((userMessage ?? "").Normalize()).Any(m => !m.Groups["vehicle"].Success);
         var days = new List<Day>();
-        foreach (Match m in WeekdayRegex().Matches(text)) days.Add(Weekday(m, today, evening));
+        foreach (Match m in WeekdayRegex().Matches(text))
+            if (!m.Groups["vehicle"].Success) days.Add(Weekday(m, today, evening));
         foreach (Match m in RelativeRegex().Matches(text))
             days.Add(new(today.AddDays(m.Groups["today"].Success ? 0 : m.Groups["tomorrow"].Success ? 1 : 2)));
 

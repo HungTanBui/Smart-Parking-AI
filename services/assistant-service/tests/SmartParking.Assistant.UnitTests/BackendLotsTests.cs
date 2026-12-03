@@ -262,6 +262,24 @@ public class BackendLotsTests
     private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
+    [Theory]
+    [InlineData("2.20", true)]
+    [InlineData("null", false)]
+    [InlineData("0", false)]
+    public async Task Hybrid_maps_the_optional_height_limit_from_gateway_lots(string jsonValue, bool hasLimit)
+    {
+        var page = PageJson(1, 1, Lot1Guid, "lot-a", "Bãi xe nhiều tầng A")
+            .Replace("\"slots\":", $"\"heightLimitMeters\":{jsonValue},\"slots\":", StringComparison.Ordinal);
+        var handler = new SequencedHttp((req, _) => req.RequestUri!.AbsolutePath == "/api/v1/parking-lots"
+            ? Json(page)
+            : Json("", HttpStatusCode.NotFound));
+        var client = new HybridParkingBackendClient(new Factory(handler), new MutableToken(null), NullLogger<HybridParkingBackendClient>.Instance);
+
+        var lot = Assert.Single(await client.GetParkingLotsAsync(CancellationToken.None));
+
+        Assert.Equal(hasLimit ? 2.20m : null, lot.HeightLimitMeters);
+    }
+
     [Fact]
     public async Task Hybrid_loads_multi_page_parking_lots_and_throws_when_data_is_null()
     {
@@ -401,6 +419,86 @@ public class BackendLotsTests
         Assert.Equal(expectedStatus, res.Status);
         Assert.Equal(expectedPaid, res.IsPaid);
         Assert.Equal(hasHold, res.HoldExpiresAt is not null);
+    }
+
+    [Fact]
+    public async Task Hybrid_reads_one_recent_reservation_page_with_the_current_user_token()
+    {
+        var token = new MutableToken(null);
+        var handler = new SequencedHttp((req, _) => req.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/reservations/mine" => Json($$$"""
+                {"data":{"items":[{"id":"{{{ResGuid}}}","reservationCode":"RES-20261203-000001","parkingLotId":"{{{Lot1Guid}}}",
+                  "slotId":"{{{Lot2Guid}}}","slotCode":"A1","plateNumber":"51K-123.45","vehicleType":"car4",
+                  "startTime":"2026-12-03T08:00:00","endTime":"2026-12-03T10:00:00","holdExpiresAt":"2026-12-03T07:15:00",
+                  "remainingHoldSeconds":0,"status":"Cancelled","totalAmount":40000}],"page":1,"pageSize":5,"totalCount":102}}
+                """),
+            "/api/v1/reservations/active" => Json("""{"data":null}"""),
+            "/api/v1/parking-lots" => Json(PageJson(1, 1, Lot1Guid, "bai-xe-nguyen-hue", "Bãi NH")),
+            _ => Json("", HttpStatusCode.NotFound)
+        });
+        var client = new HybridParkingBackendClient(new Factory(handler), token, NullLogger<HybridParkingBackendClient>.Instance);
+
+        Assert.Empty(await client.GetRecentReservationsAsync("u1", 5, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        token.Current = "jwt";
+        var recent = Assert.Single(await client.GetRecentReservationsAsync("u1", 5, CancellationToken.None));
+
+        Assert.Equal("RES-20261203-000001", recent.Code);
+        Assert.Equal(ReservationStatus.Cancelled, recent.Status);
+        Assert.Null(recent.HoldExpiresAt);
+        var request = Assert.Single(handler.Requests, r => r.RequestUri!.AbsolutePath == "/api/v1/reservations/mine");
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("?page=1&pageSize=5", request.RequestUri!.Query);
+        Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
+        Assert.Equal("jwt", request.Headers.Authorization.Parameter);
+
+        Assert.Empty(await client.GetUserReservationsAsync("u1", CancellationToken.None));
+        Assert.Single(handler.Requests, r => r.RequestUri!.AbsolutePath == "/api/v1/reservations/active");
+    }
+
+    [Fact]
+    public async Task Hybrid_searches_only_the_current_users_reservations_and_ignores_partial_code_matches()
+    {
+        const string code = "RES-20261203-000001";
+        var token = new MutableToken(null);
+        var handler = new SequencedHttp((req, _) =>
+        {
+            var uri = req.RequestUri!;
+            if (uri.AbsolutePath == "/api/v1/parking-lots")
+                return Json(PageJson(1, 1, Lot1Guid, "bai-xe-nguyen-hue", "Bãi NH"));
+            if (uri.AbsolutePath != "/api/v1/reservations/mine") return Json("", HttpStatusCode.NotFound);
+            if (uri.Query.Contains("%26", StringComparison.Ordinal)) return Json("""{"data":{"items":[],"totalPages":0}}""");
+
+            var secondPage = uri.Query.StartsWith("?page=2&", StringComparison.Ordinal);
+            var returnedCode = secondPage && req.Headers.Authorization?.Parameter == "driver-token" ? code : code + "0";
+            return Json($$$"""
+                {"data":{"items":[{"id":"{{{ResGuid}}}","reservationCode":"{{{returnedCode}}}","parkingLotId":"{{{Lot1Guid}}}",
+                  "slotId":"{{{Lot2Guid}}}","slotCode":"A1","plateNumber":"51K-123.45","vehicleType":"car4",
+                  "startTime":"2026-12-03T08:00:00","endTime":"2026-12-03T10:00:00","holdExpiresAt":"2026-12-03T07:15:00",
+                  "remainingHoldSeconds":0,"status":"Cancelled","totalAmount":40000}],"totalPages":2}}
+                """);
+        });
+        var client = new HybridParkingBackendClient(new Factory(handler), token, NullLogger<HybridParkingBackendClient>.Instance);
+
+        Assert.Null(await client.FindReservationByCodeAsync("driver", code, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+
+        token.Current = "driver-token";
+        var mine = await client.FindReservationByCodeAsync("driver", code.ToLowerInvariant(), CancellationToken.None);
+        Assert.Equal(code, mine!.Code);
+        Assert.Equal(ReservationStatus.Cancelled, mine.Status);
+        var ownSearches = handler.Requests.Where(r => r.RequestUri!.AbsolutePath == "/api/v1/reservations/mine").ToList();
+        Assert.Equal([$"?page=1&pageSize=50&search={code}", $"?page=2&pageSize=50&search={code}"], ownSearches.Select(r => r.RequestUri!.Query));
+        Assert.All(ownSearches, r => Assert.Equal("Bearer", r.Headers.Authorization?.Scheme));
+        Assert.All(ownSearches, r => Assert.Equal("driver-token", r.Headers.Authorization?.Parameter));
+
+        token.Current = "other-token";
+        Assert.Null(await client.FindReservationByCodeAsync("other", code, CancellationToken.None));
+        Assert.Null(await client.FindReservationByCodeAsync("other", code + "&status=all", CancellationToken.None));
+        Assert.EndsWith($"&search={code}%26STATUS%3DALL", handler.Requests[^1].RequestUri!.Query);
+        Assert.DoesNotContain(handler.Requests, r => r.RequestUri!.AbsolutePath == "/api/v1/reservations/active");
     }
 
     [Fact]

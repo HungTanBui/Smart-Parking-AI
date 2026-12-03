@@ -1,4 +1,4 @@
-﻿using SmartParking.Assistant.Application.Tools.ParkingLots;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
 
 namespace SmartParking.Assistant.UnitTests;
 
@@ -26,6 +26,23 @@ public class FromNowMentionTests
     [InlineData("gửi 2 tiếng")]
     public void Ignores_messages_without_a_from_now_range(string message) =>
         Assert.Null(DurationMention.FindFromNow(message, Now));
+
+    [Fact]
+    public void FindStart_ignores_from_now_phrases_including_unaccented_sang_and_g_clock()
+    {
+        var lateNight = new DateTimeOffset(2026, 12, 4, 2, 3, 0, TimeSpan.FromHours(7));
+        const string msg = "xe điện, bãi gần nhấc, bây giờ đến 9h sang";
+
+        Assert.Null(DurationMention.FindStart(msg, lateNight));
+        var stay = DurationMention.FindFromNow(msg, lateNight);
+        Assert.NotNull(stay);
+        Assert.Equal("2026-12-04T02:05", $"{stay.Value.Start:yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal(415, stay.Value.Minutes);
+
+        var withG = DurationMention.FindFromNow("bây giờ đến 9g sáng", lateNight);
+        Assert.NotNull(withG);
+        Assert.Equal(415, withG.Value.Minutes);
+    }
 
     [Fact]
     public void Reads_tomorrow_typed_without_a_space() =>

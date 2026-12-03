@@ -10,7 +10,8 @@ internal sealed record BackendPage<T>(List<T> Items, int Page, int TotalPages);
 internal sealed record BackendLot(
     Guid Id, string Code, string Name, string Address, string? Description, double Latitude, double Longitude,
     string Status, bool IsActive, bool Is24Hours, string? OpenTime, string? CloseTime, string? ContactPhone,
-    bool IsCovered, List<string>? Amenities, List<string>? SupportedVehicleTypes, BackendSlotStats? Slots);
+    bool IsCovered, List<string>? Amenities, List<string>? SupportedVehicleTypes, BackendSlotStats? Slots,
+    decimal? HeightLimitMeters = null);
 
 internal sealed record BackendSlotStats(int Total, int Available);
 
@@ -96,6 +97,8 @@ internal static class BackendLotMapper
             HasElevator: amenities.Contains("Elevator"))   // what the lot lists, never assumed for a known lot
         {
             SpotsUnknown = lot.Slots is not { Total: > 0 },   // a lot created without its slot layout yet has nothing to count
+            HeightLimitMeters = lot.HeightLimitMeters is > 0 ? lot.HeightLimitMeters : null,
+            OperatingHoursKnown = lot.Is24Hours || (TimeOnly.TryParse(lot.OpenTime, out _) && TimeOnly.TryParse(lot.CloseTime, out _)),
             PriceNote = pricing is null ? "chưa có bảng giá" : PriceNote(pricing, dynamic),
             // No tariff: say so, or the lot view reads HourlyRate 0 as "free overnight" (live test 22/10/2026, lot B)
             OvernightNote = pricing is null ? "chưa có bảng giá" : OvernightNote(pricing),

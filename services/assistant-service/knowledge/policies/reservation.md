@@ -2,10 +2,10 @@
 docKey: policy.reservation
 topic: reservation
 title: Giữ chỗ và đặt chỗ trước
-version: 1
+version: 2
 effectiveFrom: 2026-11-15
 lotId:
-source: BE da8b6be CreatePendingReservationCommandValidator.cs:16,19,37-50; CreatePendingReservationCommandHandler.cs:81-108,176; CancelReservationCommand.cs:113
+source: BE da8b6be CreatePendingReservationCommandValidator.cs:16,19,37-50; CreatePendingReservationCommandHandler.cs:81-108,176; CancelReservationCommand.cs:113; BE b418fac7 ReservationRepository.cs GetActiveConfirmedForPlateAsync
 ---
 
 ## Ai được đặt chỗ
@@ -22,3 +22,6 @@ Mỗi tài khoản chỉ có một lượt đang chờ thanh toán tại một t
 
 ## Vào bãi
 Khi xe vào, hệ thống khớp với lượt đặt sớm nhất 15 phút trước giờ bắt đầu.
+
+## Đến trễ bao lâu thì mất chỗ đã đặt?
+Nếu lượt đặt đã được xác nhận, bạn vẫn có thể dùng lượt đó khi đến trễ, miễn là đến đúng bãi, dùng đúng biển số và chưa qua giờ kết thúc ghi trên đơn. Sau giờ kết thúc, lượt đặt đã hết giờ. Mốc 15 phút giữ chỗ chờ thanh toán áp dụng khi lượt đặt chưa thanh toán.

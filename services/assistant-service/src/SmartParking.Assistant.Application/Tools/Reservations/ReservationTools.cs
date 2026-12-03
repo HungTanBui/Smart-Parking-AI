@@ -84,7 +84,11 @@ public sealed class PrepareCancellationTool(IParkingBackendClient backend) : Ass
         var userId = context.RequireUserId();
         var preview = await backend.PreviewCancellationAsync(userId, reservationId, ct);
         if (!preview.Success)
-            return ToolResult.Error(preview.ErrorCode!, preview.ErrorMessage!);
+        {
+            return preview.ErrorCode == "RESERVATION_NOT_CANCELLABLE"
+                ? new ToolResult { Success = false, ErrorCode = preview.ErrorCode, ErrorMessage = preview.ErrorMessage, Actions = [AssistantAction.OpenBookings()] }
+                : ToolResult.Error(preview.ErrorCode!, preview.ErrorMessage!);
+        }
 
         var quote = preview.Value!;
         var pending = CancellationDraft(quote, userId, context.Now.Add(context.PendingActionTtl));

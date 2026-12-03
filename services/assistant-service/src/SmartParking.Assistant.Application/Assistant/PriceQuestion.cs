@@ -57,11 +57,13 @@ public static partial class PriceQuestion
     /// <param name="ct">The token that cancels backend requests.</param>
     /// <returns>The price answer, or null when the question cannot be answered here.</returns>
     public static async Task<ServerAnswer?> AnswerAsync(string message, string? previousReply, IParkingBackendClient backend,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, bool inBookingFlow = false)
     {
         var folded = TextSearch.Fold(message);
         if (AboutBooking().IsMatch(folded) || AboutOwnStay().IsMatch(folded)) return null;
         var comparison = AskedComparison().IsMatch(folded);
+        // During an active reservation flow, bare time/duration replies ("từ bây giờ đến 6h sáng") fill the booking draft, not a fee quote.
+        if (inBookingFlow && !comparison && !AskedPrice().IsMatch(folded)) return null;
         // "bây giờ đến 6h sáng mai" states both the start and the length (live test 02/12)
         var fromNow = DurationMention.FindFromNow(message, now);
         var minutes = fromNow?.Minutes ?? DurationMention.Find(message);
@@ -87,7 +89,7 @@ public static partial class PriceQuestion
             ? lots.Where(l => l.IsOpenNow && l.PriceNote is not (null or "chưa có bảng giá")).OrderByDescending(l => l.AvailableSpots).Take(MaxComparedLots).ToList()
             : lots;
         var more = tooManyToList && shown.Count > 0 ? $"\nĐây là {shown.Count} bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé." : "";
-        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now) ?? (lengthFollowUp ? StartOf(previousReply!, now) : null);
+        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now) ?? (followUp ? StartOf(previousReply!, now) : null);
         var start = statedStart ?? now;
 
         if (comparison)
