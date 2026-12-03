@@ -1,0 +1,169 @@
+{
+ "summary": {
+  "correct_accepted": 10,
+  "wrong_accepted": 0,
+  "review_correct": 0,
+  "review_wrong": 1,
+  "not_read": 3,
+  "total": 14,
+  "read_correctly": 10,
+  "auto_accept_precision": 1.0,
+  "p50_ms": 265
+ },
+ "results": [
+  {
+   "file": "lamborghini_51F88838.jpeg",
+   "expected": "51F-888.38",
+   "plate": "51F-888.38",
+   "candidate": "51F-888.38",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 2364,
+   "layout": ""
+  },
+  {
+   "file": "corolla_blue_2line_29A06131.jpg",
+   "expected": "29A-061.31",
+   "plate": "29A-061.31",
+   "candidate": "29A-061.31",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 221,
+   "layout": ""
+  },
+  {
+   "file": "bmw_51G99999.jpg",
+   "expected": "51G-999.99",
+   "plate": "51G-999.99",
+   "candidate": "51G-999.99",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 243,
+   "layout": ""
+  },
+  {
+   "file": "camry_30V5759.png",
+   "expected": "30V-5759",
+   "plate": "30V-5759",
+   "candidate": "30V-5759",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 488,
+   "layout": ""
+  },
+  {
+   "file": "mercedes_30E92291.jpg",
+   "expected": "30E-922.91",
+   "plate": "30E-922.91",
+   "candidate": "30E-922.91",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 392,
+   "layout": ""
+  },
+  {
+   "file": "vinfast_phone_27F22227_1.jpg",
+   "expected": "27F-222.27",
+   "plate": null,
+   "candidate": null,
+   "status": "low",
+   "outcome": "not_read",
+   "fallback": false,
+   "ms": 203,
+   "layout": ""
+  },
+  {
+   "file": "vinfast_phone_27F22227_2.jpg",
+   "expected": "27F-222.27",
+   "plate": "27F-222.27",
+   "candidate": "27F-222.27",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 256,
+   "layout": ""
+  },
+  {
+   "file": "vinfast_phone_27F22227_3.jpg",
+   "expected": "27F-222.27",
+   "plate": null,
+   "candidate": "52FF-222.27",
+   "status": "low",
+   "outcome": "review_wrong",
+   "fallback": false,
+   "ms": 346,
+   "layout": ""
+  },
+  {
+   "file": "vinfast_phone_27F22227_4.jpg",
+   "expected": "27F-222.27",
+   "plate": null,
+   "candidate": null,
+   "status": "low",
+   "outcome": "not_read",
+   "fallback": false,
+   "ms": 275,
+   "layout": ""
+  },
+  {
+   "file": "vinfast_phone_27F22227_5.jpg",
+   "expected": "27F-222.27",
+   "plate": null,
+   "candidate": null,
+   "status": "low",
+   "outcome": "not_read",
+   "fallback": false,
+   "ms": 275,
+   "layout": ""
+  },
+  {
+   "file": "hyundai_phone_30F55775_1.jpg",
+   "expected": "30F-557.75",
+   "plate": "30F-557.75",
+   "candidate": "30F-557.75",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 244,
+   "layout": ""
+  },
+  {
+   "file": "hyundai_phone_30F55775_2.jpg",
+   "expected": "30F-557.75",
+   "plate": "30F-557.75",
+   "candidate": "30F-557.75",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 444,
+   "layout": ""
+  },
+  {
+   "file": "i10_phone_yellow_2line_30E48588_1.jpg",
+   "expected": "30E-485.88",
+   "plate": "30E-485.88",
+   "candidate": "30E-485.88",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 198,
+   "layout": ""
+  },
+  {
+   "file": "i10_phone_yellow_2line_30E48588_2.jpg",
+   "expected": "30E-485.88",
+   "plate": "30E-485.88",
+   "candidate": "30E-485.88",
+   "status": "high",
+   "outcome": "correct_accepted",
+   "fallback": false,
+   "ms": 224,
+   "layout": ""
+  }
+ ]
+}

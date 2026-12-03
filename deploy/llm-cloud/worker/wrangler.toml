@@ -1,0 +1,14 @@
+name = "smartparking-llm-gateway"
+main = "src/index.js"
+compatibility_date = "2025-09-01"
+
+# Không phải bí mật. Bí mật (LLM_API_KEY, KAGGLE_API_TOKEN, NGROK_AUTHTOKEN) đặt bằng setup.bat / npx wrangler secret put <tên>
+[vars]
+UPSTREAM = "https://pranker-brunch-booting.ngrok-free.dev"
+KAGGLE_KERNEL = "khiominhk19fptuhcm/smartparking-llm-server"
+MODEL_NAME = "smartparking-qwen-v7-step260"
+
+# Lưu thời điểm bật notebook gần nhất (chống bật trùng nhiều phiên GPU).
+[[kv_namespaces]]
+binding = "WAKE_STATE"
+id = "ab27499ce3bc4381988022bbf4b5005e"

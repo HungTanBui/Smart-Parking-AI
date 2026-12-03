@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Assistant use cases + outbound ports (interfaces). Depends only on Domain and Microsoft.Extensions abstractions,
+       and knows NOTHING about ASP.NET Core, HttpClient, Ollama or the real Backend. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartParking.Assistant.Domain\SmartParking.Assistant.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmartParking.Assistant.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Landmark directory generated from OpenStreetMap by tools/landmarks/build_landmarks.py -->
+    <EmbeddedResource Include="Tools\ParkingLots\Data\Landmarks.json" LogicalName="Landmarks.json" />
+    <EmbeddedResource Include="..\..\knowledge\policies\*.md" LogicalName="Policies.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Without the corpus the policy tool silently falls back to "not supported"; fail the build instead (e.g. a Docker image missing knowledge/). -->
+  <Target Name="RequirePolicyCorpus" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <PolicyDoc Include="..\..\knowledge\policies\*.md" />
+    </ItemGroup>
+    <Error Condition="'@(PolicyDoc)' == ''" Text="No policy documents found in services/assistant-service/knowledge/policies – copy that folder into the build." />
+  </Target>
+
+</Project>

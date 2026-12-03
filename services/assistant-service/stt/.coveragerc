@@ -1,0 +1,15 @@
+# Độ phủ test của bộ công cụ STT:  python -m pytest --cov --cov-report=term-missing
+# Đo các script đo / ghi âm, không đo chính thư mục tests. Ngưỡng tối thiểu 90%.
+[run]
+source = .
+omit =
+    tests/*
+
+[report]
+fail_under = 90
+show_missing = true
+skip_empty = true
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise SystemExit\(main\(\)\)

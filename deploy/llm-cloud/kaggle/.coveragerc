@@ -1,0 +1,10 @@
+# Độ phủ test của bộ sinh notebook:  cd deploy/llm-cloud/kaggle && python -m pytest tests --cov --cov-report=term-missing
+[run]
+source = .
+omit = tests/*
+branch = false
+
+[report]
+fail_under = 90
+show_missing = true
+skip_empty = true

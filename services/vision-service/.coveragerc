@@ -1,0 +1,25 @@
+# Độ phủ test của vision-service:  python -m pytest --cov --cov-report=term-missing
+# Đo cả service (app/) lẫn công cụ dataset/ và script đo chất lượng eval/. Ngưỡng tối thiểu 90%.
+[run]
+source =
+    app
+    dataset
+    eval
+branch = false
+# Đường dẫn tương đối (app/...) để SonarQube (kể cả chạy trong Docker) khớp file với báo cáo.
+relative_files = true
+
+[report]
+fail_under = 90
+show_missing = true
+skip_empty = true
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise SystemExit\(main\(\)\)
+
+[xml]
+output = coverage.xml
+
+[html]
+directory = CoverageReport

@@ -1,0 +1,106 @@
+{
+ "Gemini": {
+  "summary": {
+   "passed": 8,
+   "total": 8,
+   "accuracy": 100.0,
+   "latency_p50_ms": 3446,
+   "latency_p95_ms": 8099
+  },
+  "cases": [
+   {
+    "id": "nearby-basic",
+    "ok": true,
+    "problems": [],
+    "ms": 3089,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Gợi ý cho bạn các bãi đỗ ô tô còn trống gần đây:\n\n*   **Bãi gửi xe 20k/Chiếc** (Cách 0,6 km): Còn **9 chỗ** trống, 20.000đ/giờ.\n*   **Bãi xe an toàn quốc** (Cách 0,8 km): Còn **35 chỗ** trống, 15.000đ/giờ.\n*   **Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2** (Cách 1,0 km): Còn **18 chỗ** trống, 20.000đ/giờ (có "
+   },
+   {
+    "id": "fee-estimate",
+    "ok": true,
+    "problems": [],
+    "ms": 3710,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Gửi xe 3 tiếng tại **Bãi giữ xe ô tô Tân Hòa 2**, phí ước tính khoảng **41.250đ** (đã áp dụng miễn phí 15 phút đầu). \n\n*Lưu ý: Phí chính thức sẽ tính theo thời gian ra vào thực tế.*"
+   },
+   {
+    "id": "policy-hold",
+    "ok": true,
+    "problems": [],
+    "ms": 2480,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Sau khi đặt chỗ, hệ thống sẽ giữ chỗ cho bạn trong **15 phút** để chờ thanh toán. Nếu quá 15 phút mà chưa thanh toán, hệ thống sẽ tự động hủy và nhả chỗ."
+   },
+   {
+    "id": "find-car",
+    "ok": true,
+    "problems": [],
+    "ms": 2772,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Xe của bạn (biển số **51K-123.45**) đang đỗ tại:\n- **Bãi đỗ Vincom Center Đồng Khởi**\n- Vị trí: Tầng hầm B1, ô **B1-A02**\n- Giờ vào: 09:02 02/10/2026\n- Phí tạm tính: **45.000đ**"
+   },
+   {
+    "id": "reserve-full-info",
+    "ok": true,
+    "problems": [],
+    "ms": 3488,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Tôi đã soạn bản nháp đặt chỗ cho bạn:\n- **Bãi:** Bãi Gửi Giữ Xe Ô Tô Hoàng Quân 2\n- **Xe:** 51K-123.45\n- **Thời gian:** 08:00 – 10:00 ngày 03/10/2026\n- **Phí ước tính:** 40.000đ\n\nVui lòng bấm **Xác nhận** trên màn hình để hoàn tất đặt chỗ nhé!"
+   },
+   {
+    "id": "cancel-reservation",
+    "ok": true,
+    "problems": [],
+    "ms": 3405,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.5-flash-lite"
+    ],
+    "reply": "Tôi đã chuẩn bị bản nháp huỷ đặt chỗ **#2** tại **Nhà xe Sân bay Tân Sơn Nhất** (xe 30A-678.90). Mức hoàn tiền dự kiến là **75.000đ** (100%). \n\nBạn vui lòng bấm nút **\"Xác nhận\"** trên màn hình để hoàn tất việc huỷ nhé!"
+   },
+   {
+    "id": "hard-brand-to-plate",
+    "ok": true,
+    "problems": [],
+    "ms": 5506,
+    "models": [
+     "gemini:gemini-3.5-flash-lite",
+     "gemini:gemini-3.1-flash-lite",
+     "gemini:gemini-3.1-flash-lite"
+    ],
+    "reply": "Tôi đã soạn bản nháp đặt chỗ cho bạn tại **Bãi Giữ Xe An Khang**:\n\n*   **Xe:** VinFast VF 8 (51K-123.45)\n*   **Thời gian:** 09:00 – 10:00 ngày 03/10/2026\n*   **Phí ước tính:** 15.000đ\n\nVui lòng kiểm tra thông tin và bấm **\"Xác nhận\"** trên màn hình để hoàn tất đặt chỗ nhé! 🚗"
+   },
+   {
+    "id": "hard-multi-intent",
+    "ok": true,
+    "problems": [],
+    "ms": 8099,
+    "models": [
+     "gemini:gemini-3.1-flash-lite",
+     "gemini:gemini-3.1-flash-lite",
+     "gemini:gemini-3.1-flash-lite"
+    ],
+    "reply": "Bãi đỗ gần bạn nhất là **Bãi gửi xe 20k/Chiếc** (cách 0,6 km), hiện còn 9 chỗ trống.\n\nVới thời gian gửi 2 tiếng, phí dự kiến là **35.000đ** (đã bao gồm 15 phút miễn phí đầu tiên).\n\nBạn có muốn mình chỉ đường đến bãi này không?"
+   }
+  ]
+ }
+}

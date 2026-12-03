@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STT Recorder</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5f6b7a; --border: #dfe3e8;
+    --accent: #1f6feb; --accent-text: #ffffff; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --text: #e6e9ee; --muted: #95a0ad; --border: #2a313a;
+      --accent: #4c8dff; --accent-text: #0b0e12; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  select, input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); padding: 7px 12px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  #sentence { font-size: 22px; line-height: 1.4; margin: 6px 0 14px; min-height: 2.8em; }
+  #counter { color: var(--muted); font-size: 13px; }
+  .mic-wrap { display: flex; gap: 16px; align-items: center; }
+  #mic { width: 84px; height: 84px; border-radius: 50%; font-size: 15px; font-weight: 600; background: var(--accent); color: var(--accent-text); border: none; flex: none; }
+  #mic.recording { background: var(--bad); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.06); } }
+  #status { color: var(--muted); font-size: 14px; }
+  #interim { font-style: italic; color: var(--muted); min-height: 1.5em; margin-top: 8px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .grid button { padding: 4px 8px; font-size: 13px; min-width: 44px; }
+  .grid button.done { border-color: var(--ok); color: var(--ok); }
+  .grid button.current { outline: 2px solid var(--accent); }
+  .note { font-size: 13px; color: var(--muted); }
+  .warn { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--ok); }
+  audio { width: 100%; margin-top: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ghi âm bộ câu đo STT</h1>
+  <p class="sub">Đọc từng câu tự nhiên như đang nói với trợ lý bãi xe. Bấm nút để bắt đầu, bấm lần nữa để dừng.
+    Cùng lúc trang lưu file âm thanh và chữ mà trình duyệt nghe được (Web Speech API).</p>
+
+  <div class="panel">
+    <div class="row">
+      <label>Tên người đọc (không dấu)<input id="speaker" type="text" placeholder="vd: khoi" maxlength="24"></label>
+      <label>Điều kiện
+        <select id="condition">
+          <option value="quiet">Phòng yên tĩnh</option>
+          <option value="noisy">Ồn (quạt, đường phố, quán)</option>
+          <option value="far">Để điện thoại/laptop xa ~1 m</option>
+        </select>
+      </label>
+      <button id="start">Bắt đầu</button>
+    </div>
+    <p class="note">Bản ghi chỉ lưu trên máy này (thư mục <code>stt/recordings/real/</code>, không đưa lên git). Chỉ ghi âm
+      người đã đồng ý; muốn xoá thì xoá thư mục của mình.</p>
+    <p id="support" class="note"></p>
+  </div>
+
+  <div class="panel" id="work" hidden>
+    <div id="counter"></div>
+    <div id="sentence"></div>
+    <div class="mic-wrap">
+      <button id="mic" aria-label="Ghi âm">Ghi</button>
+      <div>
+        <div id="status">Sẵn sàng</div>
+        <div id="interim"></div>
+      </div>
+    </div>
+    <audio id="playback" controls hidden></audio>
+    <div class="row" style="margin-top:10px">
+      <button id="prev">◀ Câu trước</button>
+      <button id="next">Câu sau ▶</button>
+    </div>
+  </div>
+
+  <div class="panel" id="progress" hidden>
+    <div class="note" style="margin-bottom:8px">Câu đã ghi có viền xanh – bấm để ghi lại.</div>
+    <div class="grid" id="grid"></div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const TARGET_RATE = 16000;
+let sentences = [], recorded = new Set(), index = 0, folder = "";
+let rec = null;   // the recording session in progress
+
+$("support").textContent = SR
+  ? "Trình duyệt có Web Speech API – sẽ đo luôn engine \"browser\"."
+  : "Trình duyệt này không có Web Speech API (nên dùng Chrome/Edge) – vẫn ghi âm được, chỉ thiếu engine \"browser\".";
+
+fetch("sentences.json").then(r => r.json()).then(d => { sentences = d.sentences; });
+
+$("start").onclick = async () => {
+  const name = $("speaker").value.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/đ/g, "d").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!name) { $("speaker").focus(); return; }
+  folder = `${name}-${$("condition").value}`;
+  const status = await fetch(`api/status?folder=${folder}`).then(r => r.json());
+  recorded = new Set(status.recorded || []);
+  const firstTodo = sentences.findIndex(s => !recorded.has(s.id));
+  index = firstTodo < 0 ? 0 : firstTodo;
+  $("work").hidden = $("progress").hidden = false;
+  render();
+};
+
+function render() {
+  const s = sentences[index];
+  $("counter").textContent = `Câu ${index + 1}/${sentences.length} · thư mục ${folder} · đã ghi ${recorded.size}`;
+  $("sentence").textContent = s.text;
+  $("prev").disabled = index === 0;
+  $("next").disabled = index === sentences.length - 1;
+  $("grid").innerHTML = "";
+  sentences.forEach((x, i) => {
+    const b = document.createElement("button");
+    b.textContent = x.id;
+    b.className = (recorded.has(x.id) ? "done " : "") + (i === index ? "current" : "");
+    b.onclick = () => { if (!rec) { index = i; render(); } };
+    $("grid").appendChild(b);
+  });
+}
+
+$("prev").onclick = () => { if (!rec && index > 0) { index--; render(); } };
+$("next").onclick = () => { if (!rec && index < sentences.length - 1) { index++; render(); } };
+$("mic").onclick = () => rec ? stop() : start();
+
+async function start() {
+  $("playback").hidden = true;
+  $("interim").textContent = "";
+  let stream;
+  try {
+    // Same settings a real web app would use: echo cancellation, noise suppression, auto gain.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    $("status").innerHTML = `<span class="bad">Không mở được micro: ${e.message}</span>`;
+    return;
+  }
+  const ctx = new AudioContext({ sampleRate: TARGET_RATE });
+  const source = ctx.createMediaStreamSource(stream);
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  node.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  source.connect(node); node.connect(ctx.destination);
+
+  rec = { stream, ctx, node, chunks, sentenceId: sentences[index].id, finals: [], recognition: null, srDone: null };
+  if (SR) {
+    const r = new SR();
+    r.lang = "vi-VN"; r.continuous = true; r.interimResults = true;
+    const session = rec;
+    session.srDone = new Promise(resolve => { r.onend = () => resolve(); r.onerror = () => resolve(); });
+    r.onresult = e => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) session.finals.push(e.results[i][0].transcript);
+        else interim += e.results[i][0].transcript;
+      }
+      session.lastResultAt = performance.now();
+      $("interim").textContent = (session.finals.join(" ") + " " + interim).trim();
+    };
+    r.start();
+    rec.recognition = r;
+  }
+  $("mic").classList.add("recording"); $("mic").textContent = "Dừng";
+  $("status").textContent = "Đang ghi… đọc câu phía trên";
+}
+
+async function stop() {
+  const session = rec;
+  $("mic").disabled = true;
+  $("status").textContent = "Đang lưu…";
+  const stoppedAt = performance.now();
+  session.node.disconnect();
+  session.stream.getTracks().forEach(t => t.stop());
+  const rate = session.ctx.sampleRate;
+  await session.ctx.close();
+
+  let transcript = null, latency = null;
+  if (session.recognition) {
+    session.recognition.stop();
+    await Promise.race([session.srDone, new Promise(r => setTimeout(r, 5000))]);
+    transcript = session.finals.join(" ").trim();
+    // Perceived latency: from tapping Stop to the final result (if the result came before Stop → 0).
+    latency = Math.max(0, Math.round((session.lastResultAt || stoppedAt) - stoppedAt));
+  }
+
+  const wav = encodeWav(resample(concat(session.chunks), rate, TARGET_RATE), TARGET_RATE);
+  try {
+    const res = await fetch("api/recordings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder, id: session.sentenceId, wavBase64: await toBase64(wav),
+        browserTranscript: transcript, browserLatencyMs: latency, userAgent: navigator.userAgent })
+    });
+    if (!res.ok) throw new Error((await res.json()).error || res.status);
+    recorded.add(session.sentenceId);
+    $("status").innerHTML = `<span class="ok">Đã lưu ${session.sentenceId}</span>` +
+      (transcript !== null ? ` · trình duyệt nghe: “${transcript || "(trống)"}”` : "");
+    $("playback").src = URL.createObjectURL(wav); $("playback").hidden = false;
+    const nextTodo = sentences.findIndex((s, i) => i > index && !recorded.has(s.id));
+    if (nextTodo >= 0) index = nextTodo;
+  } catch (e) {
+    $("status").innerHTML = `<span class="bad">Lưu thất bại: ${e.message}</span>`;
+  } finally {
+    rec = null;
+    $("mic").disabled = false; $("mic").classList.remove("recording"); $("mic").textContent = "Ghi";
+    render();
+  }
+}
+
+function concat(chunks) {
+  const out = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let offset = 0;
+  for (const c of chunks) { out.set(c, offset); offset += c.length; }
+  return out;
+}
+
+function resample(samples, from, to) {
+  if (from === to) return samples;
+  const out = new Float32Array(Math.floor(samples.length * to / from));
+  for (let i = 0; i < out.length; i++) {
+    const pos = i * from / to, i0 = Math.floor(pos), frac = pos - i0;
+    out[i] = samples[i0] * (1 - frac) + (samples[i0 + 1] ?? samples[i0]) * frac;
+  }
+  return out;
+}
+
+function encodeWav(samples, rate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buffer);
+  const text = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  text(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); text(8, "WAVE");
+  text(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, "data"); v.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 0x7fff, true));
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function toBase64(blob) {
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.readAsDataURL(blob);
+  });
+}
+</script>
+</body>
+</html>

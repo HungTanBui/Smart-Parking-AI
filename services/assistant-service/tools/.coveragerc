@@ -1,0 +1,14 @@
+# Độ phủ test của công cụ dựng dữ liệu:  cd services/assistant-service/tools && python -m pytest tests --cov --cov-report=term-missing
+[run]
+source = landmarks, mockdata
+omit = tests/*
+branch = false
+
+[report]
+fail_under = 90
+show_missing = true
+skip_empty = true
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise SystemExit\(main\(\)\)

@@ -1,0 +1,64 @@
+# Imports the fine-tuned model (GGUF downloaded from the Kaggle notebook) into Ollama running in Docker.
+#
+#   1. Copy the GGUF file into this folder and rename it to smartparking.gguf (.gguf files are in .gitignore):
+#        models/smartparking.gguf
+#   2. docker compose up -d
+#   3. docker compose exec ollama ollama create smartparking-qwen-v3 -f /models/Modelfile
+#   4. The model name must match LOCAL_LLM_MODEL in .env (default smartparking-qwen-v7-step260).
+#
+# TEMPLATE is Qwen2.5's official chat template (from `ollama show qwen2.5:7b --modelfile`) → the model gets prompts
+# and the <tool_call> format IDENTICAL to training. The base qwen2.5:7b model is not needed.
+# Running Ollama on the host (no Docker)? Use services/assistant-service/llm/finetune/import_to_ollama.ps1.
+FROM ./smartparking.gguf
+TEMPLATE """{{- if .Messages }}
+{{- if or .System .Tools }}<|im_start|>system
+{{- if .System }}
+{{ .System }}
+{{- end }}
+{{- if .Tools }}
+
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{{- range .Tools }}
+{"type": "function", "function": {{ .Function }}}
+{{- end }}
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+{{- end }}<|im_end|>
+{{ end }}
+{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 -}}
+{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ if .Content }}{{ .Content }}
+{{- else if .ToolCalls }}<tool_call>
+{{ range .ToolCalls }}{"name": "{{ .Function.Name }}", "arguments": {{ .Function.Arguments }}}
+{{ end }}</tool_call>
+{{- end }}{{ if not $last }}<|im_end|>
+{{ end }}
+{{- else if eq .Role "tool" }}<|im_start|>user
+<tool_response>
+{{ .Content }}
+</tool_response><|im_end|>
+{{ end }}
+{{- if and (ne .Role "assistant") $last }}<|im_start|>assistant
+{{ end }}
+{{- end }}
+{{- else }}
+{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{ if .Prompt }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ end }}{{ .Response }}{{ if .Response }}<|im_end|>{{ end }}"""
+SYSTEM You are Qwen, created by Alibaba Cloud. You are a helpful assistant.
+PARAMETER num_ctx 4096
+PARAMETER temperature 0.2

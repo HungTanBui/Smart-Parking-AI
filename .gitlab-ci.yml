@@ -1,0 +1,163 @@
+# GitLab CI/CD – smart-parking-ai
+# Chứa 2 service độc lập:
+#   assistant-service : .NET 10 Minimal API
+#     solution   : services/assistant-service/SmartParking.Assistant.slnx
+#     entry      : services/assistant-service/src/SmartParking.Assistant.Api/
+#     unit tests : services/assistant-service/tests/SmartParking.Assistant.UnitTests/
+#     int. tests : services/assistant-service/tests/SmartParking.Assistant.IntegrationTests/
+#
+#   vision-service    : Python 3.12 + FastAPI + ONNX Runtime
+#     tests      : services/vision-service/tests/
+#
+# Stages: build → test
+# Trigger: push lên main/develop + Merge Request
+# Smart trigger: mỗi job chỉ chạy khi file trong service đó thay đổi
+
+stages:
+  - build
+  - test
+
+# ══════════════════════════════════════════════════════════════════
+# ASSISTANT SERVICE (.NET 10)
+# ══════════════════════════════════════════════════════════════════
+.dotnet: &dotnet
+  image: mcr.microsoft.com/dotnet/sdk:10.0
+  cache:
+    key:
+      files:
+        - services/assistant-service/src/**/*.csproj
+        - services/assistant-service/tests/**/*.csproj
+    paths:
+      - .nuget/
+  variables:
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+    DOTNET_NOLOGO: "true"
+    NUGET_PACKAGES: "$CI_PROJECT_DIR/.nuget"
+
+assistant:build:
+  <<: *dotnet
+  stage: build
+  script:
+    - echo "==> Restore assistant-service"
+    - dotnet restore
+        services/assistant-service/src/SmartParking.Assistant.Api/SmartParking.Assistant.Api.csproj
+    - echo "==> Build Release"
+    - dotnet build
+        services/assistant-service/src/SmartParking.Assistant.Api/SmartParking.Assistant.Api.csproj
+        -c Release --no-restore
+  artifacts:
+    paths:
+      - services/assistant-service/src/**/bin/Release/
+      - services/assistant-service/src/**/obj/Release/
+    expire_in: 1 hour
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - services/assistant-service/**/*
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH =~ /^develop$/'
+
+assistant:test:
+  <<: *dotnet
+  stage: test
+  script:
+    - mkdir -p test-results
+    - echo "==> Unit tests"
+    - dotnet restore
+        services/assistant-service/tests/SmartParking.Assistant.UnitTests/SmartParking.Assistant.UnitTests.csproj
+    - dotnet test
+        services/assistant-service/tests/SmartParking.Assistant.UnitTests/SmartParking.Assistant.UnitTests.csproj
+        -c Release
+        --logger "junit;LogFilePath=$CI_PROJECT_DIR/test-results/junit-assistant-unit.xml"
+    - echo "==> Integration tests"
+    - dotnet restore
+        services/assistant-service/tests/SmartParking.Assistant.IntegrationTests/SmartParking.Assistant.IntegrationTests.csproj
+    - dotnet test
+        services/assistant-service/tests/SmartParking.Assistant.IntegrationTests/SmartParking.Assistant.IntegrationTests.csproj
+        -c Release
+        --logger "junit;LogFilePath=$CI_PROJECT_DIR/test-results/junit-assistant-integration.xml"
+  artifacts:
+    when: always
+    reports:
+      junit:
+        - "test-results/junit-assistant-unit.xml"
+        - "test-results/junit-assistant-integration.xml"
+    expire_in: 7 days
+  needs:
+    - assistant:build
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - services/assistant-service/**/*
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH =~ /^develop$/'
+
+# ══════════════════════════════════════════════════════════════════
+# VISION SERVICE (Python 3.12)
+# ══════════════════════════════════════════════════════════════════
+.python: &python
+  image: python:3.12-slim
+  cache:
+    key:
+      files:
+        - services/vision-service/requirements.txt
+        - services/vision-service/requirements-dev.txt
+    paths:
+      - .pip_cache/
+  variables:
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip_cache"
+
+vision:build:
+  <<: *python
+  stage: build
+  script:
+    # Từ Sprint 5 service chạy bằng ONNX Runtime; EasyOCR / PyTorch chỉ còn trong requirements-ml.txt (train).
+    - echo "==> Install runtime dependencies (ONNX Runtime, no PyTorch)"
+    - pip install --cache-dir "$PIP_CACHE_DIR"
+        -r services/vision-service/requirements.txt
+    - echo "==> Kiểm tra import"
+    - python -c "import fastapi, onnxruntime, cv2; print('Import OK')"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - services/vision-service/**/*
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH =~ /^develop$/'
+
+vision:test:
+  <<: *python
+  stage: test
+  script:
+    # ultralytics (trong requirements-dev) kéo theo opencv-python bản có giao diện → cần thư viện hệ thống trên image slim.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libgl1 libglib2.0-0 libxcb1 > /dev/null
+    - echo "==> Install runtime + dev dependencies"
+    - pip install --cache-dir "$PIP_CACHE_DIR"
+        -r services/vision-service/requirements.txt
+        -r services/vision-service/requirements-dev.txt
+        --extra-index-url https://download.pytorch.org/whl/cpu
+    - echo "==> Run pytest + coverage (.coveragerc: app, dataset, eval)"
+    - cd services/vision-service
+    - python -m pytest tests/ -v
+        --junitxml="$CI_PROJECT_DIR/test-results/junit-vision.xml"
+        --tb=short
+        --cov --cov-report=term --cov-report=xml
+  # Hiện % coverage trên MR (dòng TOTAL của pytest-cov)
+  coverage: '/^TOTAL.*\s+(\d+(?:\.\d+)?%)$/'
+  artifacts:
+    when: always
+    paths:
+      - services/vision-service/coverage.xml
+    reports:
+      junit: "test-results/junit-vision.xml"
+      coverage_report:
+        coverage_format: cobertura
+        path: services/vision-service/coverage.xml
+    expire_in: 7 days
+  needs:
+    - vision:build
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - services/vision-service/**/*
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH =~ /^develop$/'

@@ -1,0 +1,40 @@
+{
+ "PUCPR": {
+  "tp": 1896,
+  "tn": 2002,
+  "fp": 51,
+  "fn": 452,
+  "accuracy": 0.8857,
+  "recall": 0.8075,
+  "precision": 0.9738
+ },
+ "UFPR04": {
+  "tp": 452,
+  "tn": 663,
+  "fp": 2,
+  "fn": 2,
+  "accuracy": 0.9964,
+  "recall": 0.9956,
+  "precision": 0.9956
+ },
+ "UFPR05": {
+  "tp": 1102,
+  "tn": 670,
+  "fp": 1,
+  "fn": 9,
+  "accuracy": 0.9944,
+  "recall": 0.9919,
+  "precision": 0.9991
+ },
+ "Tất cả": {
+  "tp": 3450,
+  "tn": 3335,
+  "fp": 54,
+  "fn": 463,
+  "accuracy": 0.9292,
+  "recall": 0.8817,
+  "precision": 0.9846
+ },
+ "images": 135,
+ "p50_ms": 152
+}
