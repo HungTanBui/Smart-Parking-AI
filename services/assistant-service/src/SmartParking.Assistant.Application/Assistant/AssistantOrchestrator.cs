@@ -198,10 +198,11 @@ public sealed class AssistantOrchestrator
             var request = BuildRequest(context, working, _tools);
 
             var profileAnswer = ProfileQuestion.Answer(input.Message, context);
+            var previousReply = conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text;
             var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
-                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct)
-                  ?? await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
+                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct, previousReply)
+                  ?? await ServerAnswerAsync(input.Message, previousReply, context, ct);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
             // A typed "xác nhận" never executes a draft: say so without the model and show the open drafts again

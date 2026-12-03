@@ -62,6 +62,27 @@ public class AccountQuestionTests
     public async Task Unread_notifications_are_counted_without_their_content(string message) =>
         Assert.Equal("Bạn có **2** thông báo chưa đọc, bạn xem trong mục Thông báo nhé.", (await Ask(message))!.Reply);
 
+    // QA r3 B-MY-07: "đủ trả 1 tiếng không" is balance against the fee, answered here instead of a booking draft
+    [Theory]
+    [InlineData("vậy đủ trả 1 tiếng ở bãi xe Alpha không?", null, 30_000, "chưa đủ, còn thiếu **10.000đ**")]
+    [InlineData("có đủ tiền gửi 2 tiếng không", "Gửi xe 3 tiếng ở Bãi xe Alpha khoảng **40.000đ**.", 15_000, "đủ để trả.")]
+    [InlineData("có đủ tiền gửi 2 tiếng không", null, 15_000, "Bạn định gửi 2 tiếng ở bãi nào")]
+    public async Task Affordability_compares_the_balance_with_the_estimated_fee(string message, string? previousReply, int fee, string expected)
+    {
+        var alpha = new ParkingLotInfo(1, "lot-1", "Bãi xe Alpha", "1 Đường X", 10.77, 106.70, 50, 20, 20_000, 50_000, "24/7", true, false, false, false);
+        var backend = StubBackend.Over(Mock,
+            (nameof(IParkingBackendClient.GetWalletBalanceAsync), _ => Task.FromResult(20_000m)),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([alpha])),
+            (nameof(IParkingBackendClient.EstimateFeeAsync), args =>
+                Task.FromResult(BackendResult<FeeQuote>.Ok(new FeeQuote(1, alpha.Name, (int)args![2]!, fee, [])))));
+
+        var answer = await AccountQuestion.AnswerAsync(message, Context("user001"), backend, NullLogger.Instance, CancellationToken.None, previousReply);
+
+        Assert.Contains(expected, answer!.Reply);
+        Assert.Contains("20.000đ", answer.Reply);
+        Assert.Equal(AccountQuestion.HistoryNote, answer.HistoryNote);
+    }
+
     [Fact]
     public async Task A_guest_is_asked_to_sign_in() =>
         Assert.Equal("Bạn cần đăng nhập để mình xem số dư ví của bạn nhé.", (await Ask("số dư ví", userId: null))!.Reply);
