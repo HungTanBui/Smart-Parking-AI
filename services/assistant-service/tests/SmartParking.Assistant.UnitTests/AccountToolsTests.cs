@@ -239,4 +239,23 @@ public class AccountToolsTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tool.InvokeAsync(Args("{}"), Context(userId: null), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Get_my_reservations_reads_a_typed_code_and_past_wording()
+    {
+        var tool = new GetMyReservationsTool(NewMock());
+        static ToolContext Asking(string message) => new()
+        {
+            ConversationId = "c1", UserId = "user001", UserMessage = message, Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(15)
+        };
+
+        var unknown = await tool.InvokeAsync(Args("{}"), Asking("cho mình xem đặt chỗ RES-20261299-000000"), CancellationToken.None);
+        Assert.False(unknown.Success);
+        Assert.Equal("RESERVATION_NOT_FOUND", unknown.ErrorCode);
+        Assert.Contains("không tìm thấy", unknown.ErrorMessage);
+
+        var recent = (await tool.InvokeAsync(Args("{}"), Asking("liệt kê vài đặt chỗ gần đây của tôi"), CancellationToken.None)).ToModelPayload()["data"]!;
+        Assert.Equal("all", recent["scope"]!.GetValue<string>());
+        Assert.Equal(2, recent["total"]!.GetValue<int>());
+    }
 }
