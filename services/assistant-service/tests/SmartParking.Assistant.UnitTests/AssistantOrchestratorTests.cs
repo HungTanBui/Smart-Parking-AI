@@ -611,7 +611,7 @@ public partial class AssistantOrchestratorTests
         using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
         var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vios));
         llm.Enqueue(
-            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bạn muốn đặt chỗ cho xe nào?"),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),   // the server asks which car: no second model round (N-33)
             QueueLlm.Text("Ô sạc xe điện ở tầng hầm B1."),
             QueueLlm.Text("Dạ vâng."),
             QueueLlm.Text("Gửi 2 tiếng ở bãi B hết 40.000đ."));
@@ -667,7 +667,7 @@ public partial class AssistantOrchestratorTests
     {
         using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
         var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
-        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Rất tiếc, mình cần bạn chọn xe để đặt chỗ."));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")));
         var say = Chat(orch);
 
         var asked = await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
@@ -678,7 +678,75 @@ public partial class AssistantOrchestratorTests
         Assert.Contains("17:00", asked.Reply);
         Assert.Contains("dừng đặt chỗ", dropped.Reply);
         Assert.Empty(dropped.PendingActions);
-        Assert.Equal(2, llm.Requests.Count);   // the drop never reached the model
+        Assert.Single(llm.Requests);   // the question ended turn 1 (N-33) and the drop never reached the model
+    }
+
+    // N-33 (live 03/12): after the server asked which car, a second round let the model copy a listed plate into a draft
+    [Fact]
+    public async Task A_car_question_ends_the_turn_before_the_model_picks_a_listed_plate()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51K-999.88"}""")));
+
+        var asked = await Chat(orch)("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
+
+        Assert.Empty(asked.PendingActions);
+        Assert.Contains("51K-999.88", asked.Reply);   // the plate is offered as a choice, not drafted
+        Assert.Single(llm.Requests);
+    }
+
+    // N-33 (live 03/12): the plate answering the car question went to find_my_car in every round instead of the draft
+    [Fact]
+    public async Task A_plate_answering_the_car_question_drafts_even_when_the_model_looks_for_the_car()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            QueueLlm.Calls(("find_my_car", "{}")), QueueLlm.Text("Mình đã soạn bản nháp."));
+        var say = Chat(orch);
+
+        await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
+        var drafted = await say("xe 51K-999.88");
+
+        Assert.Equal("51K-999.88", drafted.PendingActions.Single().Reservation!.PlateNumber);
+    }
+
+    [Fact]
+    public async Task Asking_where_the_car_is_after_a_car_question_still_finds_the_car()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            QueueLlm.Calls(("find_my_car", "{}")), QueueLlm.Text("Xe của bạn chưa gửi ở bãi nào."));
+        var say = Chat(orch);
+
+        await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
+        var found = await say("xe mình đang gửi ở bãi nào");
+
+        Assert.Empty(found.PendingActions);
+        Assert.Equal("Xe của bạn chưa gửi ở bãi nào.", found.Reply);
+    }
+
+    // N-33 review: an unknown booking id is not a question to end on; its next step has the model list the bookings first
+    [Fact]
+    public async Task An_unknown_booking_id_lets_the_model_list_the_bookings_in_the_same_turn()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_cancellation", """{"reservation_id":123456}""")),
+            QueueLlm.Calls(("get_my_reservations", "{}")),
+            QueueLlm.Text("Bạn muốn huỷ đặt chỗ nào trong danh sách trên?"));
+
+        var turn = await Chat(orch)("huỷ đặt chỗ của tôi");
+
+        Assert.Equal(3, llm.Requests.Count);
+        Assert.Equal("Bạn muốn huỷ đặt chỗ nào trong danh sách trên?", turn.Reply);
     }
 
     // N-13: a reply the server put in place of the model's (slot question, empty answer) is written to history once, not twice
