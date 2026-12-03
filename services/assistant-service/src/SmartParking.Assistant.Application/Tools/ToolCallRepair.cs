@@ -346,6 +346,53 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 Join(note, $"estimate_parking_fee → compare_parking_plans({stay.Unit}={stay.Count}) (a regular stay)"));
         }
 
+        // 1f. The months/plan/car said in an earlier turn left the 16-message window or the model dropped them.
+        int? slotLot = null;
+        if (slots is { Flow: TaskFlow.MonthlyPass } && call.Name is "get_monthly_pass_quote" or "prepare_monthly_pass")
+        {
+            var args = call.Arguments.DeepClone().AsObject();
+            var read = new ToolArguments(args);
+            var changed = new List<string>();
+
+            void ApplyInt(string key, Slot<int>? slot)
+            {
+                if (slot is null) return;
+                var cur = read.GetInt(key);
+                if (slot.Source == SlotSource.Model ? cur is null : cur != slot.Value)
+                {
+                    args[key] = slot.Value;
+                    changed.Add(key);
+                }
+            }
+
+            ApplyInt("lot_id", slots.LotId);
+            ApplyInt("months", slots.Months);
+            if (slots.PlanType is { } planSlot)
+            {
+                var cur = read.GetString("plan_type");
+                if (planSlot.Source == SlotSource.Model ? string.IsNullOrWhiteSpace(cur) : cur != planSlot.Value)
+                {
+                    args["plan_type"] = planSlot.Value;
+                    changed.Add("plan_type");
+                }
+            }
+            if (call.Name == "prepare_monthly_pass" && slots.Plate is { } plateSlot)
+            {
+                var cur = read.GetString("plate_number");
+                if (plateSlot.Source == SlotSource.Model ? string.IsNullOrWhiteSpace(cur) : !PlateNumber.AreEqual(cur, plateSlot.Value))
+                {
+                    args["plate_number"] = plateSlot.Value;
+                    changed.Add("plate_number");
+                }
+            }
+            if (changed.Count > 0)
+            {
+                call = call with { Arguments = args };
+                note = Join(note, $"monthly pass args from the session slots: {string.Join(", ", changed)}");
+            }
+            if (slots.LotId is { Source: not SlotSource.Model } trustedLot) slotLot = trustedLot.Value;
+        }
+
         // 2. "Bãi #28 (lot name)" (the web "Ask the assistant" button) put the whole phrase into area_keyword (model v5) → look up by lot_id.
         if (call.Name == "get_parking_lots" && call.Arguments["lot_id"] is null
             && Regex.Match(new ToolArguments(call.Arguments).GetString("area_keyword") ?? "", @"#\s*(\d+)") is { Success: true } idMatch
@@ -586,7 +633,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         IReadOnlySet<int> grounded = NoLots;
         ToolResult? askLot = null;
         ParkingLotInfo? namedLot = null;
-        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && (unseen || draft))
+        if ((ToolGrounding.LotTools.Contains(call.Name) || call.Name == "get_parking_lots") && (unseen || draft)
+            && !(slotLot is { } sl && ToolGrounding.LotId(call.Arguments) == sl))
         {
             if (await LotsAsync(ct) is not { } lots)
                 return new(call, NoLots, ToolResult.Error(LotsUnavailable, "mình chưa tra được danh sách bãi lúc này. Bạn thử lại sau ít phút nhé.",
@@ -635,7 +683,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         }
 
         if (call.Name != "prepare_reservation")
-            return askLot is not null ? new(call, NoLots, askLot, note) : new(call, grounded, Note: note, PlateVerified: plateVerified);
+        {
+            if (askLot is not null) return new(call, NoLots, askLot, note);
+            if (slotLot is { } s && ToolGrounding.LotId(call.Arguments) == s) grounded = new HashSet<int>(grounded) { s };
+            return new(call, grounded, Note: note, PlateVerified: plateVerified);
+        }
         if (BookingQuestion(call, context, askLot, askVehicle, namedLot, plateVerified) is { } ask)
             return new(call, NoLots, ask, note, plateVerified);
         return new(call, grounded, Note: note, PlateVerified: plateVerified);
