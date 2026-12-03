@@ -307,6 +307,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 || (PreviousTurn(before).Any(m => m.ToolName == "prepare_reservation") && LotNameAttemptRegex.IsMatch(folded)
                     && !QuestionRegex.IsMatch(folded) && !IsDropOnly(context.UserMessage))))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "get_my_vehicles → prepare_reservation (the user is booking)");
+        // D-CM-04 (live 03/12): "thôi đặt lại bãi xe nhiều tầng A" after a draft listed the bookings ("đặt lại" read as "booked before")
+        if (call.Name == "get_my_reservations" && context.UserId is not null && !draftedThisTurn
+            && PreviousTurn(before).Any(m => m.ToolName == "prepare_reservation") && LotNameAttemptRegex.IsMatch(folded)
+            && MovesLotRegex.IsMatch(folded) && !QuestionRegex.IsMatch(folded) && !IsDropOnly(context.UserMessage))
+            (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "get_my_reservations → prepare_reservation (the user moves the draft)");
         // Convert lot lookups during a booking turn to prepare_reservation unless the user asked to browse or asked travel distance.
         if (call.Name is "get_parking_lots" or "search_nearby_parking_lots" && context.UserId is not null && !draftedThisTurn
             && (followed is not null || (IsBookingRequest(folded) && !BrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))

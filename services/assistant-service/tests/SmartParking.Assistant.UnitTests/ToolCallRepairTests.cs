@@ -648,6 +648,35 @@ public class ToolCallRepairTests
         Assert.Equal(expected, outcome.Call.Name);
     }
 
+    // D-CM-04 (live 03/12): "thôi đặt lại bãi …" after a draft – the model listed the bookings instead of moving the draft.
+    [Theory]
+    [InlineData("thôi đặt lại bãi An Khang", "prepare_reservation")]
+    [InlineData("lịch đặt của tôi", "get_my_reservations")]
+    public async Task Moving_the_draft_is_not_a_bookings_lookup(string message, string expected)
+    {
+        var draft = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45","start_time":"2026-12-04T19:00","duration_minutes":120}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("đặt bãi Tao Đàn tối mai 19h-21h xe 51K-123.45"),
+            LlmMessage.ToolResultFor(draft, (JsonObject)JsonNode.Parse("""{"success":true}""")!),
+            LlmMessage.User(message)
+        };
+
+        var outcome = await _repair.RepairAsync(Call("get_my_reservations", """{"scope":"upcoming"}"""), history, Context(message), CancellationToken.None);
+
+        Assert.Equal(expected, outcome.Call.Name);
+        if (expected == "prepare_reservation") Assert.Equal(7, ToolGrounding.LotId(outcome.Call.Arguments));
+    }
+
+    [Fact]
+    public async Task Rebooking_a_lot_without_a_draft_keeps_the_bookings_lookup()
+    {
+        const string message = "thôi đặt lại bãi An Khang";
+        var outcome = await _repair.RepairAsync(Call("get_my_reservations", """{"scope":"all"}"""), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal("get_my_reservations", outcome.Call.Name);
+    }
+
     // N-35 (live 03/12, D-CM-03): after "which car?" the user answered only the time; the model picked a car from the list itself.
     [Theory]
     [InlineData("8 giờ nhé")]
