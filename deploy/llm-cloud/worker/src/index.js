@@ -1,18 +1,27 @@
 // Cổng vào model trợ lý Smart Parking: URL cố định cho cả nhóm.
 //   assistant → Worker (kiểm tra LLM_API_KEY) → ngrok → notebook Kaggle GPU (Ollama)
+//   or, with WAKE_PROVIDER = "runpod": → RunPod proxy → hourly rented pod (Ollama)
 // Model đang tắt → Worker bật notebook qua Kaggle API và trả ngay một câu "đang khởi động" đúng chuẩn OpenAI,
 // nên assistant hiện nó như một tin nhắn bình thường (không phải sửa code assistant). Notebook tự tắt khi rảnh.
 
 const KAGGLE_API = "https://api.kaggle.com/v1/kernels.KernelsApiService/";
 const IN_PROGRESS = ["QUEUED", "RUNNING", "NEW_SCRIPT"];
 const WAKE_COOLDOWN_MS = 3 * 60 * 1000;
+// WAKE_PROVIDER = "runpod": an hourly rented RunPod pod instead of the Kaggle notebook (plan 2026-12-03). The Worker
+// starts the pod on a chat and its cron stops it after IDLE_MINUTES without one, so the RunPod key never enters the pod.
+const RUNPOD_API = "https://api.runpod.io/v2";
+const POD_BUSY = ["PROVISIONING", "STARTING", "RUNNING"];
+const ACTIVITY_WRITE_MS = 2 * 60 * 1000;   // Workers KV free tier: 1000 writes a day
+const onRunpod = (env) => env.WAKE_PROVIDER === "runpod";
+const wake = (env) => (onRunpod(env) ? wakePod(env) : wakeNotebook(env));
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (url.pathname === "/" || url.pathname === "/status") {
-      return json({ service: "smartparking-llm-gateway", upstream: await upstreamUp(env), kaggle: await kaggleStatus(env) });
+      const machine = onRunpod(env) ? { pod: await podStatus(env) } : { kaggle: await kaggleStatus(env) };
+      return json({ service: "smartparking-llm-gateway", upstream: await upstreamUp(env), ...machine });
     }
 
     // Notebook vừa được Worker bật đổi mã khởi động lấy khoá (Kaggle không cho lần chạy bật bằng API đọc Secrets).
@@ -29,7 +38,7 @@ export default {
 
     // Bật model trước (ví dụ trước buổi demo):  POST /wake  kèm Authorization: Bearer <LLM_API_KEY>
     if (url.pathname === "/wake" && request.method === "POST") {
-      return json(await upstreamUp(env) ? { state: "ready" } : await wakeNotebook(env));
+      return json(await upstreamUp(env) ? { state: "ready" } : await wake(env));
     }
 
     let upstream = null;
@@ -47,6 +56,7 @@ export default {
       upstream = null;
     }
     if (upstream && !isOffline(upstream)) {
+      if (onRunpod(env) && url.pathname.endsWith("/chat/completions")) await touchActivity(env);
       return new Response(upstream.body, {
         status: upstream.status,
         headers: { "Content-Type": upstream.headers.get("Content-Type") || "application/json" },
@@ -55,13 +65,19 @@ export default {
 
     // Chỉ tin nhắn chat mới bật notebook – health check (GET /models) mà bật thì mở trang status cũng tốn GPU.
     if (!url.pathname.endsWith("/chat/completions")) return json({ error: "model offline" }, 503);
-    return json(chatReply(env.MODEL_NAME, wakeMessage(await wakeNotebook(env))));
+    return json(chatReply(env.MODEL_NAME, wakeMessage(await wake(env))));
+  },
+
+  // Cron (wrangler.toml [triggers]): stop the rented pod once nobody has chatted for IDLE_MINUTES.
+  async scheduled(_event, env) {
+    if (onRunpod(env)) await stopIdlePod(env);
   },
 };
 
 // ngrok trả lỗi riêng (ERR_NGROK_3200 khi tunnel tắt, 8012 khi tunnel còn mà proxy chết) kèm header ngrok-error-code.
+// The RunPod proxy answers 404 for a stopped pod and 524 when it times out.
 function isOffline(response) {
-  return response.headers.has("ngrok-error-code") || [502, 503, 504].includes(response.status);
+  return response.headers.has("ngrok-error-code") || [404, 502, 503, 504, 524].includes(response.status);
 }
 
 async function upstreamUp(env) {
@@ -141,6 +157,57 @@ async function wakeNotebook(env) {
   } catch (e) {
     return { state: "error", detail: e.message };
   }
+}
+
+async function runpod(path, env, body) {
+  return fetch(RUNPOD_API + path, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${env.RUNPOD_API_KEY.trim()}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+async function podStatus(env) {
+  try {
+    const r = await runpod(`/pods/${env.RUNPOD_POD_ID}`, env);
+    if (!r.ok) return `ERROR: RunPod GET pod → HTTP ${r.status}`;
+    return (await r.json()).status || "UNKNOWN";
+  } catch (e) {
+    return `ERROR: ${e.message}`;
+  }
+}
+
+// Running or booting → wait; stopped → start the same pod (its network volume keeps the model, so no new download).
+async function wakePod(env) {
+  const status = await podStatus(env);
+  if (POD_BUSY.includes(status)) return { state: "starting", status };
+  if (status.startsWith("ERROR:")) return { state: "error", detail: status };
+  const lastWake = Number((await env.WAKE_STATE.get("lastWake")) || 0);
+  if (Date.now() - lastWake < WAKE_COOLDOWN_MS) return { state: "starting", status };
+  try {
+    const r = await runpod(`/pods/${env.RUNPOD_POD_ID}/action`, env, { action: "start" });
+    // 409 with a code: the account's GPU limit, or no GPU free on the pod's machine – retrying unchanged does not help
+    if (!r.ok) return { state: "error", detail: `RunPod start → HTTP ${r.status} ${(await r.json().catch(() => ({}))).code || ""}`.trim() };
+    const now = String(Date.now());
+    await env.WAKE_STATE.put("lastWake", now);
+    await env.WAKE_STATE.put("lastChat", now);   // the idle clock starts at the wake, not at the last chat before it
+    return { state: "started", status };
+  } catch (e) {
+    return { state: "error", detail: e.message };
+  }
+}
+
+async function touchActivity(env) {
+  const last = Number((await env.WAKE_STATE.get("lastChat")) || 0);
+  if (Date.now() - last >= ACTIVITY_WRITE_MS) await env.WAKE_STATE.put("lastChat", String(Date.now()));
+}
+
+async function stopIdlePod(env) {
+  const last = Number((await env.WAKE_STATE.get("lastChat")) || 0);
+  if (Date.now() - last < Number(env.IDLE_MINUTES || 30) * 60 * 1000) return "busy";
+  if (!POD_BUSY.includes(await podStatus(env))) return "already stopped";
+  const r = await runpod(`/pods/${env.RUNPOD_POD_ID}/action`, env, { action: "stop" });
+  return r.ok ? "stopped" : `stop failed: HTTP ${r.status}`;
 }
 
 function wakeMessage(wake) {

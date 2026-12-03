@@ -238,3 +238,96 @@ test("other methods on /wake are proxied like any path", async () => {
   assert.equal(response.status, 200);
   assert.equal(calls[0].url, "https://tunnel.test/wake");
 });
+
+// ───────────────────────── RunPod (WAKE_PROVIDER = "runpod") ─────────────────────────
+
+const podEnv = (overrides = {}) =>
+  makeEnv({ WAKE_PROVIDER: "runpod", RUNPOD_API_KEY: " rp-key ", RUNPOD_POD_ID: "pod1", UPSTREAM: "https://pod1-8000.proxy.runpod.net", ...overrides });
+
+/** RunPod giả: trạng thái pod, kết quả action; proxy của pod tắt (404) hoặc bật. */
+function podRoutes({ status = "EXITED", action = 200, actionBody = {}, proxy = 404 } = {}) {
+  return (url, init) => {
+    if (url.startsWith("https://pod1-8000.proxy.runpod.net")) return json(proxy === 200 ? { choices: [] } : { error: "no pod" }, proxy);
+    if (url === "https://api.runpod.io/v2/pods/pod1") return json({ id: "pod1", status });
+    if (url === "https://api.runpod.io/v2/pods/pod1/action") return json(actionBody, action);
+    throw new Error(`route lạ ${url} ${init.method}`);
+  };
+}
+
+const actions = () => calls.filter((c) => c.url.endsWith("/action")).map((c) => JSON.parse(c.init.body).action);
+
+test("runpod: status shows the pod state instead of Kaggle", async () => {
+  routes = podRoutes({ status: "RUNNING", proxy: 200 });
+  const body = await (await worker.fetch(req("/status"), podEnv())).json();
+  assert.deepEqual(body, { service: "smartparking-llm-gateway", upstream: true, pod: "RUNNING" });
+  assert.equal(calls.find((c) => c.url.endsWith("/pods/pod1")).init.headers.Authorization, "Bearer rp-key");
+});
+
+test("runpod: a chat to a stopped pod starts it once and answers that the model is starting", async () => {
+  routes = podRoutes();
+  const env = podEnv();
+  const first = await (await worker.fetch(req("/v1/chat/completions", { method: "POST", body: "{}" }), env)).json();
+  assert.match(first.id, /^chatcmpl-wake-/);
+  assert.match(first.choices[0].message.content, /đang được khởi động/);
+  await worker.fetch(req("/v1/chat/completions", { method: "POST", body: "{}" }), env);   // within the cooldown
+  assert.deepEqual(actions(), ["start"]);
+});
+
+test("runpod: a booting pod is waited for, never started again", async () => {
+  routes = podRoutes({ status: "STARTING" });
+  const body = await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json();
+  assert.deepEqual(body, { state: "starting", status: "STARTING" });
+  assert.deepEqual(actions(), []);
+});
+
+test("runpod: a refused start (no GPU, account limit) and an unreadable pod are errors", async () => {
+  routes = podRoutes({ action: 409, actionBody: { code: "GPU_CONCURRENCY_EXCEEDED" } });
+  assert.deepEqual(await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json(),
+    { state: "error", detail: "RunPod start → HTTP 409 GPU_CONCURRENCY_EXCEEDED" });
+
+  routes = (url) => (url.includes("proxy.runpod.net") ? json({}, 404) : json({}, 401));
+  const unreadable = await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json();
+  assert.deepEqual(unreadable, { state: "error", detail: "ERROR: RunPod GET pod → HTTP 401" });
+
+  routes = (url) => {
+    if (url.includes("proxy.runpod.net")) return json({}, 404);
+    throw new Error("network down");
+  };
+  assert.deepEqual(await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json(),
+    { state: "error", detail: "ERROR: network down" });
+});
+
+test("runpod: a start request that throws is an error", async () => {
+  routes = (url) => {
+    if (url.includes("proxy.runpod.net")) return json({}, 404);
+    if (url.endsWith("/action")) throw new Error("reset");
+    return json({ status: "EXITED" });
+  };
+  assert.deepEqual(await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json(), { state: "error", detail: "reset" });
+});
+
+test("runpod: the cron stops the pod only after IDLE_MINUTES without a chat", async () => {
+  routes = podRoutes({ status: "RUNNING", proxy: 200 });
+  const env = podEnv({ IDLE_MINUTES: "30" });
+  await worker.fetch(req("/v1/chat/completions", { method: "POST", body: "{}" }), env);   // a real chat marks activity
+  await worker.scheduled({}, env);
+  assert.deepEqual(actions(), []);
+
+  await env.WAKE_STATE.put("lastChat", String(Date.now() - 31 * 60 * 1000));
+  await worker.scheduled({}, env);
+  assert.deepEqual(actions(), ["stop"]);
+});
+
+test("runpod: the cron leaves a stopped pod alone and does nothing on Kaggle", async () => {
+  routes = podRoutes({ status: "EXITED" });
+  await worker.scheduled({}, podEnv());
+  assert.deepEqual(actions(), []);
+  await worker.scheduled({}, makeEnv());
+  assert.equal(calls.length, 1);   // only the pod lookup of the first call
+});
+
+test("runpod: a failed stop is reported, not thrown", async () => {
+  routes = podRoutes({ status: "RUNNING", action: 500 });
+  await worker.scheduled({}, podEnv());
+  assert.deepEqual(actions(), ["stop"]);
+});
