@@ -525,7 +525,9 @@ public class AssistantOrchestratorTests
     public async Task A_reply_never_claims_a_draft_that_was_not_made()   // live run 28/11
     {
         var (orch, llm, _, _) = BuildOrchestrator();
-        llm.Enqueue(QueueLlm.Text("Vé tháng 6 tháng là 12.000.000đ. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất."));
+        const string claim = "Vé tháng 6 tháng là 12.000.000đ. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất.";
+        // The first tool-less answer to a question the policies cover is sent back with the policy tool result (B-PO-05)
+        llm.Enqueue(QueueLlm.Text(claim), QueueLlm.Text(claim));
 
         var turn = await orch.ChatAsync(new ChatTurnInput("vé tháng bao nhiêu", null, AssistantChannel.Text, null), CancellationToken.None);
 
@@ -922,5 +924,45 @@ public class AssistantOrchestratorTests
         Assert.Empty(nonBooking.PendingActions);
         Assert.Empty(nonBooking.ToolCalls);
         Assert.Equal("Dạ, mức giá niêm yết theo giờ của bãi ạ.", nonBooking.Reply);
+    }
+
+    [Fact]
+    public async Task Policy_question_answered_without_the_policy_tool_is_routed_to_it()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Text("Mình chỉ hỗ trợ các vấn đề về bãi đỗ xe."),
+            QueueLlm.Text("Xe được vào sớm nhất 15 phút trước giờ bắt đầu."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("được đến sớm bao nhiêu phút trước giờ đặt", null, AssistantChannel.Text, null),
+            CancellationToken.None);
+
+        Assert.Equal(["get_parking_policies"], res.ToolCalls.Select(c => c.Name));
+        Assert.NotNull(res.ToolCalls[0].Repair);
+        Assert.Contains("15 phút", res.Reply);
+        var rawJson = new System.Text.Json.JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+        Assert.Contains(llm.Requests[1].Messages, m =>
+            m.Role == LlmRole.Tool
+            && m.ToolName == "get_parking_policies"
+            && (m.ToolResult?.ToJsonString(rawJson) ?? "").Contains("15 phút trước giờ bắt đầu"));
+    }
+
+    [Fact]
+    public async Task Question_the_policies_do_not_cover_keeps_the_model_reply()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Chiều nay mình không biết thời tiết."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("Chiều nay trời có mưa không?", null, AssistantChannel.Text, null),
+            CancellationToken.None);
+
+        Assert.Empty(res.ToolCalls);
+        Assert.Equal("Chiều nay mình không biết thời tiết.", res.Reply);
+        Assert.Single(llm.Requests);
     }
 }

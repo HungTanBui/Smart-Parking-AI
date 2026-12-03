@@ -282,6 +282,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không", "xe điện của mình là xe nào": a question, not an answer to the draft
     // ("xe nào cũng được", "đặt đi nào" use "nào" as a particle)
     private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio|(?<!\bdi\s)nao(?!\s+cung)|gi)\b", RegexOptions.Compiled);
+    internal static bool IsQuestion(string? message) => QuestionRegex.IsMatch(TextSearch.Fold(message));
     // "bãi B", "đặt bãi B lúc 8h": a lot or a new booking, which the model handles
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 

@@ -259,6 +259,25 @@ public sealed class AssistantOrchestrator
                         toolCalls = [resumed];
                     }
 
+                    // QA r3 B-PO-05: the model refused a policy question the corpus answers without calling the policy tool
+                    if (toolCalls.Count == 0 && round == 0 && round < _options.MaxToolRoundsPerTurn - 1
+                        && ToolCallRepair.IsQuestion(input.Message)
+                        && _tools.GetAvailable(context.IsAuthenticated).Any(t => t.Name == "get_parking_policies"))
+                    {
+                        var policyCall = new LlmToolCall("server-policies", "get_parking_policies", new JsonObject());
+                        var toolStopwatch = Stopwatch.StartNew();
+                        var policies = await _tools.InvokeAsync(policyCall, context, ct);
+                        if (policies.Success)   // POLICY_NOT_FOUND: the corpus has no answer, so the model's own reply stands
+                        {
+                            const string note = "server called get_parking_policies: the model answered a policy question without the policy tool";
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", note, conversation.Id);
+                            working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [policyCall] };   // drop the ungrounded answer
+                            result.Collect(policyCall, policies, toolStopwatch.ElapsedMilliseconds, note);
+                            working.Add(LlmMessage.ToolResultFor(policyCall, policies.ToModelPayload()));
+                            continue;
+                        }
+                    }
+
                     if (toolCalls.Count == 0)
                     {
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
