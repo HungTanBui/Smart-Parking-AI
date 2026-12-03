@@ -20,6 +20,7 @@ public class DidYouMeanTests
     [InlineData("bãi Ladmark 81 còn chỗ không", "Bãi đỗ Landmark 81")]       // typo
     [InlineData("bãi gần Chợ Bến Thàng", "Chợ Bến Thành")]
     [InlineData("đưa cho tôi Ván Bài Đỗ", "bãi đỗ")]                          // Khôi 28/11: never read as a price question
+    [InlineData("đặt chổ lúc 8 giờ mai", "đặt chỗ")]
     [InlineData("bãi ở 72 Lê Thánh Tôn còn chỗ không", "Bãi đỗ Vincom Center Đồng Khởi")]   // an address is always confirmed
     public void Asks_back(string message, string expected)
     {
@@ -39,6 +40,8 @@ public class DidYouMeanTests
     [InlineData("giá bãi đó bao nhiêu")]
     [InlineData("chào bạn, hôm nay trời đẹp")]
     [InlineData("đặt chỗ lúc 3 giờ chiều mai 2 tiếng")]
+    [InlineData("ok bấm xác nhận rồi đó, đặt cho tôi đi")]
+    [InlineData("đặt cho mình ở bãi Tao Đàn")]
     public void Lets_exact_text_through(string message) => Assert.Null(DidYouMean.Find(message, Lots));
 
     [Fact]

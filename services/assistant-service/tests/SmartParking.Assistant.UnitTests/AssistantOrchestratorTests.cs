@@ -869,4 +869,28 @@ public class AssistantOrchestratorTests
         Assert.Empty(tapped.Actions!);
         Assert.DoesNotContain("mở trang", tapped.Message);
     }
+
+    [Fact]
+    public async Task Guest_sign_in_hints_run_before_did_you_mean_while_signed_in_users_still_get_asked()
+    {
+        var (orch, llm, _, user) = BuildOrchestrator(BookingMultiTurnTests.Backend(), userId: null);
+
+        var booking = await orch.ChatAsync(new ChatTurnInput("dat cho bai nhieu tang a toi mai 7g-9g", null, AssistantChannel.Text, null), CancellationToken.None);
+        var signIn = await orch.ChatAsync(new ChatTurnInput("đăng nhập ở đâu vậy", null, AssistantChannel.Text, null), CancellationToken.None);
+        var plate = await orch.ChatAsync(new ChatTurnInput("xe của tôi là biển số gì", null, AssistantChannel.Text, null), CancellationToken.None);
+        var pass = await orch.ChatAsync(new ChatTurnInput("gói vé tháng của tôi hết hạn khi nào", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal(GuestBooking.Reply, booking.Reply);
+        Assert.True(booking.ReplyIsSynthetic);
+        Assert.Empty(booking.Actions);
+        Assert.Equal(GuestBooking.SignInReply, signIn.Reply);
+        Assert.True(signIn.ReplyIsSynthetic);
+        Assert.Equal(GuestBooking.AccountReply, plate.Reply);
+        Assert.Equal(GuestBooking.AccountReply, pass.Reply);
+
+        user.UserId = "user001";
+        var signedIn = await orch.ChatAsync(new ChatTurnInput("dat cho bai nhieu tang a toi mai 7g-9g", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.StartsWith("Ý bạn là **Bãi xe nhiều tầng A", signedIn.Reply);
+        Assert.Empty(llm.Requests);
+    }
 }

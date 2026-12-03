@@ -159,6 +159,9 @@ public sealed class AssistantOrchestrator
                     case true when single is not null: input = input with { Message = single }; break;
                     case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
                 }
+            // Guests cannot book or view personal data, so the sign-in hint beats a did-you-mean prompt
+            if (GuestBooking.Answer(input.Message, _currentUser.IsAuthenticated) is { } guestAnswer)
+                return Synthetic(conversation, guestAnswer, stopwatch);
             // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
             if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
             {
@@ -187,7 +190,7 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            var profileAnswer = ProfileQuestion.Answer(input.Message, context) ?? GuestBooking.Answer(input.Message, context);
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
             var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
                 : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct)

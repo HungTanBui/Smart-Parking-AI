@@ -34,7 +34,7 @@ public static partial class DidYouMean
     private static partial Regex LotCue();
 
     // Real phrases that fold like an intent phrase: never a misspelling of it
-    private static readonly string[] CorrectLookalikes = ["bãi đó"];
+    private static readonly string[] CorrectLookalikes = ["bãi đó", "đặt cho"];
 
     [GeneratedRegex(@"[\p{L}\p{N}/]+")]
     private static partial Regex WordRegex();
