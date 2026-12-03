@@ -30,6 +30,9 @@ public sealed class Conversation(string id, string? userId)
     /// <summary>The sentences the open "Ý bạn là …?" offered: sending one of them (chip or yes) is never asked again.</summary>
     public IReadOnlyList<string> OfferedCorrections { get; set; } = [];
 
+    /// <summary>What the user is drafting (slot design 03/12). Only the orchestrator assigns it: with the history, or inside <see cref="Gate"/>.</summary>
+    public TaskSlots Slots { get; set; } = new();
+
     /// <summary>Serialises requests of the same conversation (two tabs must not overwrite each other's history).</summary>
     public SemaphoreSlim Gate { get; } = new(1, 1);
 

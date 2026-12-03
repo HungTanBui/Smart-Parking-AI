@@ -153,7 +153,7 @@ public class BookingMultiTurnTests
     [InlineData("gọi điện thoại cho mình", null)]
     [InlineData("đặt bãi A", null)]
     public void Reads_the_fuel_the_user_names(string message, bool? electric) =>
-        Assert.Equal(electric, ToolCallRepair.ElectricMention(message));
+        Assert.Equal(electric, BookingPhrases.ElectricMention(message));
 
     [Theory]
     [InlineData("xe xăng á", true)]

@@ -83,8 +83,10 @@ public sealed class AssistantOrchestrator
     /// <param name="turnStart">Index of the user message in <paramref name="working"/>; earlier messages belong to previous turns.</param>
     /// <param name="conversation">The conversation, whose <see cref="Conversation.HasConfirmedAction"/> allows a success claim.</param>
     /// <param name="draftOpen">Whether a draft is pending on screen, in which case a success claim is always premature.</param>
+    /// <param name="slots">This turn's session slots: their verified plate stays known after the turn that named it left the history (design S1b).</param>
     /// <returns>A short reason when the reply must be replaced, or null when it is safe to send.</returns>
-    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
+    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen,
+        TaskSlots slots)
     {
         if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
         if (ReplyGuard.QuotesPrompt(reply, SystemPromptBuilder.BuildStatic(context))) return "quoted the system prompt";
@@ -96,7 +98,8 @@ public sealed class AssistantOrchestrator
         var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
             .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))
             // review G-b: the open draft's car stays known after its tool result leaves the 30-message history
-            .Concat(conversation.PendingActions.Values.Select(a => a.Summary));
+            .Concat(conversation.PendingActions.Values.Select(a => a.Summary))
+            .Concat(slots is { PlateVerified: true, Plate: { } plate } ? [plate.Value] : []);
         // QA 02/12 (E): "xe nào (30G-123.45 hay 51K-999.88)" – a plate neither the user nor a tool gave is made up
         var known = string.Concat(sources.Select(PlateNumber.Normalize));
         if (PlateNumber.FindIn(reply).Any(p => !known.Contains(PlateNumber.Normalize(p)))) return "named a plate no tool returned";
@@ -226,6 +229,7 @@ public sealed class AssistantOrchestrator
             var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages);
             var directionsChecked = false;
             var turnResults = new List<ToolResult>();
+            var slotTurn = await NextSlotsAsync(conversation.Slots, input.Message, context, working, ct);
 
             try
             {
@@ -301,7 +305,7 @@ public sealed class AssistantOrchestrator
                     foreach (var original in toolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
-                        var repair = await _repair.RepairAsync(original, working, context, ct);
+                        var repair = await _repair.RepairAsync(original, working, context, ct, slotTurn.Slots, slotTurn.Vehicles);
                         var call = repair.Call;
                         if (repair.Note is not null)
                         {
@@ -310,12 +314,13 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified, repair.TimesFromSlots)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         if (!toolResult.Success) lastError = toolResult;
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                         roundResults.Add(toolResult);
+                        slotTurn = ShadowSlots(slotTurn, call, toolResult, repair.PlateVerified, conversation.Id);
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
@@ -364,7 +369,7 @@ public sealed class AssistantOrchestrator
                 }
 
                 var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
-                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)
+                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen, slotTurn.Slots) is { } reason)
                 {
                     _logger.LogWarning("Reply replaced ({Reason}). Conversation {ConversationId}: {Fingerprint}",
                         reason, conversation.Id, ReplyGuard.Fingerprint(reply));
@@ -402,6 +407,7 @@ public sealed class AssistantOrchestrator
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
+            CommitSlots(conversation, slotTurn.Slots);
             SupersedeReplacedDrafts(conversation, result.PendingActions, correction);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);
@@ -442,6 +448,59 @@ public sealed class AssistantOrchestrator
                         && fresh.Reservation.StartTime < r.StartTime.AddMinutes(r.DurationMinutes))));
             foreach (var old in replaced.Select(o => o.Id).ToList()) conversation.Supersede(old);
         }
+    }
+
+    /// <summary>The slots of this turn with the lists they were read against, kept until the turn commits.</summary>
+    private sealed record SlotTurn(TaskSlots Slots, IReadOnlyList<ParkingLotInfo>? Lots, IReadOnlyList<VehicleInfo>? Vehicles);
+
+    /// <summary>
+    /// Slots after the user's message, on a copy committed only with the history (design 4.2, S2). Shadow mode (step 2): nothing reads
+    /// them yet, so a failure is logged and the turn goes on with the committed slots. Guests get no slots (design 8).
+    /// </summary>
+    private async Task<SlotTurn> NextSlotsAsync(TaskSlots committed, string message, ToolContext context, IReadOnlyList<LlmMessage> history, CancellationToken ct)
+    {
+        if (context.UserId is not { } userId) return new(committed, null, null);
+        try
+        {
+            // Lots are cached for a few seconds by the Backend client and were just read by the did-you-mean check; vehicles are not cached
+            var lots = await _backend.GetParkingLotsAsync(ct);
+            var vehicles = SlotUpdater.MayNameVehicle(committed, message) ? await _backend.GetUserVehiclesAsync(userId, ct) : null;
+            return new(SlotUpdater.Apply(committed, message, context.Now, lots, vehicles, history), lots, vehicles);
+        }
+        // Shadow mode must not change a turn: even an expired session is left to the calls that answer the user
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Slots not updated this turn. Conversation {ConversationId}", context.ConversationId);
+            return new(committed with { Turn = committed.Turn + 1 }, null, null);
+        }
+    }
+
+    /// <summary>Logs where the repaired call differs from the slots (shadow exit criteria, design 6), then records what the tool did.</summary>
+    private SlotTurn ShadowSlots(SlotTurn turn, LlmToolCall call, ToolResult result, bool plateVerified, string conversationId)
+    {
+        try
+        {
+            // Exit criterion of S1: a lot or plate the slots hold that grounding still refused because its turn left the history
+            if (result.ErrorCode is ToolGrounding.LotNotLookedUp or ToolGrounding.PlateNotVerified)
+                _logger.LogInformation("Slots shadow grounding: {Code} while slots hold lot={Lot}({LotSource}) plateVerified={Verified}. Conversation {ConversationId} turn {Turn}",
+                    result.ErrorCode, turn.Slots.LotId?.Value, turn.Slots.LotId?.Source, turn.Slots.PlateVerified, conversationId, turn.Slots.Turn);
+            if (SlotUpdater.Differences(turn.Slots, call) is { Count: > 0 } diffs)
+                _logger.LogInformation("Slots shadow differs: {Differences}. Conversation {ConversationId} turn {Turn}",
+                    string.Join("; ", diffs), conversationId, turn.Slots.Turn);
+            return turn with { Slots = SlotUpdater.FromToolResult(turn.Slots, call, result, plateVerified, turn.Lots, turn.Vehicles) };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Slots not updated from {Tool}. Conversation {ConversationId}", call.Name, conversationId);
+            return turn;
+        }
+    }
+
+    private void CommitSlots(Conversation conversation, TaskSlots slots)
+    {
+        conversation.Slots = slots;
+        if (slots.Flow != TaskFlow.None || slots.LotId is not null || slots.Plate is not null)
+            _logger.LogInformation("Slots: {Slots}. Conversation {ConversationId}", SlotUpdater.Describe(slots), conversation.Id);
     }
 
     private static AssistantTurnResult Synthetic(Conversation conversation, string reply, Stopwatch stopwatch) =>
@@ -549,6 +608,8 @@ public sealed class AssistantOrchestrator
                     resolution = resolution with { PendingActions = [cancelHold] };
                 }
             }
+
+            conversation.Slots = SlotUpdater.Resolved(conversation.Slots, actionId, confirm, resolution.Status == ActionResolutionStatus.Completed, resolution.ErrorCode);
 
             // Write to history so the model knows the real outcome on the next chat turn.
             var history = new List<LlmMessage>(conversation.Messages)

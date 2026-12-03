@@ -32,6 +32,8 @@ internal static partial class DurationMention
     // Two messages typed fast arrive as one ("từ 5g đến 7g17g đến 21h tối nay", live 02/12): the last range is the one meant
     private static Match LastRange(string folded) => ClockRangeRegex().Matches(folded) is { Count: > 0 } all ? all[^1] : Match.Empty;
 
+    internal static bool HasClockRange(string? msg) => LastRange(Folded(msg)).Success;
+
     // "tối nay", "chiều mai": a part of day said apart from the hours, which then holds for a bare start ("5g đến 7g ... tối nay").
     // Read with diacritics: "tôi nay", "tới nay" and "tối hôm qua" are not it; unaccented "toi nay" is how Khôi types "tối nay"
     [GeneratedRegex(@"(?<!\p{L})(?<p>sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem)\s+(?:nay|mai|hôm nay|hom nay)(?!\p{L})")]
@@ -117,6 +119,33 @@ internal static partial class DurationMention
         var start = new DateTimeOffset(vn.Year, vn.Month, vn.Day, vn.Hour, vn.Minute, 0, vn.Offset).AddMinutes(2);
         var minutes = (int)(end - start).TotalMinutes;
         return minutes > 0 ? (start, minutes) : null;
+    }
+
+    // "đến 10h", "tới 9 giờ tối", or (when bare) a standalone clock "9h nhé"; read with diacritics so unaccented "toi 9h" ("tối" vs "tới") is ignored.
+    [GeneratedRegex(@"(?:(?<pfx>(?<!\p{L})(?:đến|den|tới)\s*)|^\s*(?:(?:à|a|ừ|u|ok|thì|thi)\s+)?)(?<b>\d{1,2})\s*(?:giờ|gio|h|g)(?:\s*(?<bm>[0-5]?\d)(?!\d))?(?:\s+(?<bp>sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem))?(?!\p{L}|\d)(?(pfx)|(?:\s+(?:nhé|nhe|nha|thôi|thoi|nhá|ạ|a)){0,2}\s*[.!]?\s*$)")]
+    private static partial Regex EndClockRegex();
+
+    /// <summary>The end clock the user states alone ("à đến 10h thôi", "tới 9 giờ tối"); null when none, or when the message is a
+    /// clock range / "bây giờ đến …" (Find and FindFromNow read those).</summary>
+    /// <param name="start">The stay's start, so a bare end under 12 is read as the next such hour after it (start 17:00 + "đến 10h" = 22:00).</param>
+    /// <param name="bare">The server just asked for the end ("gửi đến mấy giờ?"): a bare clock "9h" / "9 giờ" / "9g30" is the end too.</param>
+    public static TimeOnly? FindEnd(string? userMessage, TimeOnly? start = null, bool bare = false)
+    {
+        var folded = Folded(userMessage);
+        if (LastRange(folded).Success || FromNowRegex().IsMatch(folded)) return null;
+
+        var lower = ColonClockRegex().Replace((userMessage ?? "").Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant(), "$1h$2");
+        var m = EndClockRegex().Match(lower);
+        if (!m.Success || (!bare && !m.Groups["pfx"].Success)) return null;
+
+        var part = m.Groups["bp"].Success ? TextSearch.Fold(m.Groups["bp"].Value) : PartOfDay(userMessage);
+        if (ClockMinutes(m.Groups["b"], m.Groups["bm"], part) is not { } end) return null;
+        if (part is "" && start is { } s)
+        {
+            var from = s.Hour * 60 + s.Minute;
+            if (end <= from && end < 12 * 60 && end + 12 * 60 > from) end += 12 * 60;
+        }
+        return TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(end % (24 * 60)));
     }
 
     // A lone "N giờ" only as a stay: "gửi (xe máy) 3 giờ", "trong 2 giờ", "25 giờ hết bao nhiêu" (team audit 29/10); "lúc 3 giờ chiều" stays a clock time
