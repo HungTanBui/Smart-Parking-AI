@@ -60,6 +60,23 @@ public class ReservationToolsTests
     }
 
     [Fact]
+    public async Task Prepare_reservation_missing_fields_uses_user_facing_message_and_sets_next_step()
+    {
+        var tool = new PrepareReservationTool(NewMock());
+
+        var result = await tool.InvokeAsync(
+            Args("""{"lot_id":1,"plate_number":"51K-123.45","start_time":"2030-01-01T10:00"}"""),
+            Context(), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("MISSING_FIELDS", result.ErrorCode);
+        Assert.Contains("thời lượng", result.ErrorMessage);
+        Assert.DoesNotContain("Hãy hỏi", result.ErrorMessage);
+        Assert.DoesNotContain("Còn thiếu", result.ErrorMessage);
+        Assert.False(string.IsNullOrWhiteSpace(result.NextStep));
+    }
+
+    [Fact]
     public async Task Prepare_reservation_requires_authenticated_user()
     {
         var tool = new PrepareReservationTool(NewMock());

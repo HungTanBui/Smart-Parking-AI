@@ -114,7 +114,7 @@ public static partial class ReplyGuard
     // Folded, punctuation-trimmed message that only says "confirm" – or claims the button was pressed anywhere in it
     // "huỷ đi" is left out: with a draft open it usually means "drop the draft". A confirmation that changes the draft
     // ("đồng ý nhưng đổi sang 9h") goes to the model.
-    [GeneratedRegex(@"^(?:ok|oke|okay|yes|confirm|xac nhan|dong y|chot|dat di|dat luon|lam di|thuc hien di)(?:\s+(?:di|luon|nhe|nha|nhe ban|roi|ban oi))*$" +
+    [GeneratedRegex(@"^(?:ok|oke|okay|yes|confirm|xac nhan|dong y|chot|dat di|dat luon|dat lai|lam di|thuc hien di)(?:\s+(?:di|luon|nhe|nha|nhe ban|roi|ban oi))*$" +
                     @"|^(?:xac nhan|dong y)\b(?![^?]*(?:\bdoi\b|\bsua\b|\bnhung\b|\d))[^?]{0,60}$|\bda bam (?:nut )?xac nhan\b")]
     private static partial Regex TextConfirmation();
 
@@ -186,6 +186,39 @@ public static partial class ReplyGuard
         roundResults.Count > 0 && roundResults.All(r => r.ErrorCode == ToolRegistry.NotAvailable)
             ? string.Join(" ", roundResults.Select(r => r.ErrorMessage).Distinct())
             : null;
+
+    private static readonly HashSet<string> QuestionCodes =
+    [
+        ToolCallRepair.VehicleChoiceNeeded, ToolCallRepair.AmbiguousLot, ToolCallRepair.PlateDidYouMean,
+        "START_IN_PAST", "MISSING_FIELDS", ToolCallRepair.BookingIdUnknown, "VEHICLE_NOT_OWNED"
+    ];
+
+    /// <summary>
+    /// The turn only asked the user to pick a car, a lot or a valid time → that question word for word (null otherwise). Live run
+    /// 02/12: the model reworded it as "Rất tiếc, …" though nothing failed, and dropped the slots the question repeats back.
+    /// </summary>
+    /// <param name="turnResults">Every tool result of the turn: only when all of them asked has the model no data of its own to say.</param>
+    public static string? QuestionReply(IReadOnlyList<ToolResult> turnResults) =>
+        turnResults.Count > 0 && turnResults.All(r => !r.Success && QuestionCodes.Contains(r.ErrorCode ?? ""))
+            ? string.Join(" ", turnResults.Select(r => ToolCallRepair.Capitalize(r.ErrorMessage ?? "")).Distinct())
+            : null;
+
+    [GeneratedRegex(@"(?<self>(?:Navi,\s*)?trợ lý(?: AI)?(?: ảo)? của )?(?<![\w@./-])Smart ?Parking(?![\w@]|[./-]\w)", RegexOptions.IgnoreCase)]
+    private static partial Regex OldBrand();
+
+    /// <summary>The fine-tuned model still calls itself "trợ lý AI của Smart Parking" (QA 02/12); the product is SPACEIN.</summary>
+    public static string WithBrand(string reply) =>
+        OldBrand().Replace(reply, m => m.Groups["self"].Success ? "Navi, trợ lý của SPACEIN" : "SPACEIN");
+
+    // "bãi " right before a name that itself starts with "Bãi" (bold or not); the name keeps its own word
+    [GeneratedRegex(@"(?<!\w)(?i:bãi)\s+(?=\**Bãi(?!\w))")]
+    private static partial Regex DoubledLotWord();
+
+    /// <summary>
+    /// Lot names already start with "Bãi" ("Bãi xe nhiều tầng A"): a template or the model saying "bãi {name}" reads
+    /// "bãi Bãi xe nhiều tầng A" (N-12). Every chat reply and button outcome passes here, so no template needs its own check.
+    /// </summary>
+    public static string WithoutDoubledLotWord(string reply) => DoubledLotWord().Replace(reply, "");
 
     private static readonly Dictionary<string, string> TravelModeWords = new()
     {

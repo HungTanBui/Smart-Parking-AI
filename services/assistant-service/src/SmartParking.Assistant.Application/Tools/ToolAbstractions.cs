@@ -120,6 +120,13 @@ public sealed record AssistantAction(string Type, string Label, string? Url = nu
     public static AssistantAction OpenPayment(ReservationInfo reservation) =>
         new("open_payment", "Thanh toán", Url: null, reservation.LotId) { Detail = reservation.Code ?? reservation.Id.ToString() };
 
+    /// <summary>
+    /// The frontend opens the lot's booking page (/booking?lotId=<see cref="LotCode"/>), where the user reads and accepts the lot policy
+    /// themselves. Never a URL and never an acceptance: the page and the consent stay the frontend's.
+    /// </summary>
+    public static AssistantAction OpenLotPolicy(ParkingLotInfo lot) =>
+        new("open_lot_policy", $"Xem và đồng ý chính sách {lot.Name}", Url: null, lot.Id) { LotCode = lot.Code };
+
     /// <summary>A chip that sends <paramref name="value"/> as the user's next message when tapped ("Ý bạn là …?" answers).</summary>
     public static AssistantAction QuickReply(string label, string value) => new("quick_reply", label) { Detail = value };
 

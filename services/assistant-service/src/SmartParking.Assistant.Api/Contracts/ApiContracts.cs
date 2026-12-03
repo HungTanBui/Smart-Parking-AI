@@ -96,7 +96,8 @@ public sealed class ChatResponseData
         SpeechId = speechId,
         ConversationId = conversationId,
         Reply = resolution.Message,
-        Actions = resolution.Actions ?? []
+        Actions = resolution.Actions ?? [],
+        PendingActions = resolution.PendingActions?.Select(PendingActionDto.From).ToList()
     };
 }
 

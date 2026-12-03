@@ -28,12 +28,14 @@ public class PriceQuestionTests
                 Task.FromResult(estimate?.Invoke((int)args![0]!) ?? BackendResult<FeeQuote>.Fail("NO_TARIFF", "Chưa có bảng giá"))));
 
     [Fact]
-    public async Task Returns_null_when_no_lots_or_ambiguous_lot_or_too_many_lots_for_comparison()
+    public async Task Returns_null_when_no_lots_or_ambiguous_lot_and_caps_a_long_comparison()
     {
         Assert.Null(await PriceQuestion.AnswerAsync("bảng giá", null, WithLots([]), Morning, CancellationToken.None));
 
+        // Too many lots: compared on the 5 open lots with the most free spots instead of a hand-off to the model (live test 02/12)
         var tooMany = Enumerable.Range(1, 6).Select(i => Lot(i, $"Bãi {i}", "20.000đ/giờ")).ToList();
-        Assert.Null(await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, WithLots(tooMany), Morning, CancellationToken.None));
+        var compared = await PriceQuestion.AnswerAsync("so sánh giá các bãi", null, WithLots(tooMany), Morning, CancellationToken.None);
+        Assert.EndsWith("Đây là 5 bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé.", compared!.Reply);
 
         var duplicate = new[] { Lot(1, "Bãi xe 24/24 A", "20.000đ"), Lot(2, "Bãi xe 24/24 B", "25.000đ") };
         Assert.Null(await PriceQuestion.AnswerAsync("giá bãi 24/24", null, WithLots(duplicate), Morning, CancellationToken.None));
@@ -142,4 +144,86 @@ public class PriceQuestionTests
     [InlineData("xe đang gửi bao nhiêu tiền")]
     public async Task Booking_and_own_stay_messages_return_null(string message) =>
         Assert.Null(await PriceQuestion.AnswerAsync(message, null, NewMock(), Morning, CancellationToken.None));
+
+    [Theory]
+    [InlineData("đặt bãi đó 14h đến 16h chiều mai xe 51K-999.88")]
+    [InlineData("vậy đặt bãi đó 10h đến 12h sáng mai")]
+    [InlineData("cho mình hỏi giá gửi xe bãi nhiều tầng A, còn chỗ không, nếu còn thì đặt luôn tối mai 19h-21h xe 51K-111.11, à với lại ví mình còn bao nhiêu")]
+    [InlineData("bãi đó 14h đến 16h chiều mai")]
+    [InlineData("giá bãi nhiều tầng A bao nhiêu, đặt luôn 19h-21h tối mai")]
+    public async Task Booking_and_combined_price_booking_messages_return_null(string message)
+    {
+        var lotA = Lot(1, "Bãi xe nhiều tầng A", "20.000đ/giờ");
+        var backend = WithLots([lotA], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, lotA.Name, 120, 40_000, ["40.000đ"])));
+        const string previousReply = "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.";
+
+        Assert.Null(await PriceQuestion.AnswerAsync(message, previousReply, backend, Morning, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("bãi nào đắt nhất")]
+    [InlineData("gửi 2 tiếng ở Bãi xe Alpha")]
+    [InlineData("đỗ 2 tiếng ở Bãi xe Alpha")]
+    public async Task Price_comparisons_and_stay_estimates_still_answer(string message)
+    {
+        var alpha = Lot(1, "Bãi xe Alpha", "20.000đ/giờ");
+        var beta = Lot(2, "Bãi xe Beta", "30.000đ/giờ");
+        var backend = WithLots([alpha, beta], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, $"Bãi {id}", 120, id == 1 ? 40_000 : 60_000, ["40.000đ"])));
+
+        Assert.NotNull(await PriceQuestion.AnswerAsync(message, null, backend, Morning, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Follow_up_naming_another_lot_keeps_the_price_topic()
+    {
+        var lotA = Lot(1, "Bãi xe nhiều tầng A", "20.000đ/giờ");
+        var lotC = Lot(3, "Bãi xe ngầm C", "25.000đ/giờ");
+        var backend = WithLots([lotA, lotC], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, $"Bãi {id}", 120, id == 1 ? 40_000 : 50_000, ["50.000đ"])));
+
+        var tariffFollowUp = await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ. Bạn cho mình biết định gửi bao lâu, mình tính luôn số tiền cụ thể nhé!",
+            backend, Morning, CancellationToken.None);
+        Assert.StartsWith("Bảng giá Bãi xe ngầm C: 25.000đ/giờ.", tariffFollowUp!.Reply);
+
+        var quoteFollowUp = await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Gửi xe 2 tiếng ở Bãi xe nhiều tầng A khoảng **40.000đ**: 40.000đ.",
+            backend, Morning, CancellationToken.None);
+        Assert.StartsWith("Gửi xe 2 tiếng ở Bãi xe ngầm C khoảng **50.000đ**", quoteFollowUp!.Reply);
+
+        Assert.Null(await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Ở Bãi xe nhiều tầng A, **Tầng G** còn nhiều chỗ trống nhất: 12/12 chỗ.",
+            backend, Morning, CancellationToken.None));
+        Assert.Null(await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C địa chỉ ở đâu?",
+            "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.",
+            backend, Morning, CancellationToken.None));
+    }
+
+    // QA r3 B-FE-09: a new length after a fee reply is priced for the same lot and start, never drafted as a booking
+    [Theory]
+    [InlineData("vậy 1 tiếng thôi?", 60)]
+    [InlineData("5 tiếng thì sao?", 300)]
+    public async Task A_new_length_after_a_fee_reply_is_priced_for_the_same_lot_and_start(string message, int minutes)
+    {
+        var lotD = Lot(4, "Bãi xe ngoài trời D", "30.000đ cho 90 phút đầu");
+        var asked = new List<(int Minutes, DateTimeOffset Start)>();
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotD])),
+            (nameof(IParkingBackendClient.EstimateFeeAsync), args =>
+            {
+                asked.Add(((int)args![2]!, (DateTimeOffset)args[1]!));
+                return Task.FromResult(BackendResult<FeeQuote>.Ok(new FeeQuote(4, lotD.Name, (int)args[2]!, 30_000, ["30.000đ cho 90 phút đầu"])));
+            }));
+        const string previousReply = "Gửi xe 2 tiếng từ 10:00 21/11 ở Bãi xe ngoài trời D khoảng **40.000đ**: 30.000đ cho 90 phút đầu + 10.000đ.";
+
+        var answer = await PriceQuestion.AnswerAsync(message, previousReply, backend, Morning, CancellationToken.None);
+
+        Assert.StartsWith($"Gửi xe {PriceQuestion.Stay(minutes)} từ 10:00 21/11 ở Bãi xe ngoài trời D khoảng **30.000đ**", answer!.Reply);
+        Assert.Equal((minutes, new DateTimeOffset(2026, 11, 21, 10, 0, 0, TimeSpan.FromHours(7))), Assert.Single(asked));
+        // Without an earlier fee reply the length alone stays with the model
+        Assert.Null(await PriceQuestion.AnswerAsync(message, "Số dư ví của bạn hiện là **20.000đ**.", backend, Morning, CancellationToken.None));
+    }
 }

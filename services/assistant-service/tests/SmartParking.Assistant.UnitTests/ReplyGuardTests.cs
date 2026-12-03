@@ -153,4 +153,26 @@ public class ReplyGuardTests
     [InlineData("two_wheeler", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.")]
     public void A_route_reply_names_the_travel_mode_that_was_looked_up(string mode, string reply, string expected) =>
         Assert.Equal(expected, ReplyGuard.WithTravelMode(reply, mode));
+
+    [Theory]
+    [InlineData("MISSING_FIELDS", "mình đã ghi nhận Bãi A, xe 51G-123.45. Bạn muốn gửi đến mấy giờ?", "Mình đã ghi nhận Bãi A, xe 51G-123.45. Bạn muốn gửi đến mấy giờ?")]
+    [InlineData(ToolCallRepair.BookingIdUnknown, "mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?", "Mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?")]
+    [InlineData("VEHICLE_NOT_OWNED", "biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.", "Biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.")]
+    public void Question_reply_returns_server_text_for_missing_fields_unknown_booking_and_unowned_vehicle(string code, string message, string expected)
+    {
+        var error = ToolResult.Error(code, message);
+
+        Assert.Equal(expected, ReplyGuard.QuestionReply([error]));
+        Assert.Null(ReplyGuard.QuestionReply([ToolResult.Ok(new { lots = 1 }), error]));
+    }
+
+    // N-12: lot names already start with "Bãi"; other "bãi" words stay
+    [Theory]
+    [InlineData("Chưa đặt được chỗ: bãi Bãi xe nhiều tầng A yêu cầu bạn đồng ý.", "Chưa đặt được chỗ: Bãi xe nhiều tầng A yêu cầu bạn đồng ý.")]
+    [InlineData("Gợi ý ở bãi **Bãi xe ngoài trời B**.", "Gợi ý ở **Bãi xe ngoài trời B**.")]
+    [InlineData("Bãi Bãi xe ngầm C còn 5 chỗ.", "Bãi xe ngầm C còn 5 chỗ.")]
+    [InlineData("Bãi QA Lot A còn chỗ, bãi bên cạnh đã đầy.", "Bãi QA Lot A còn chỗ, bãi bên cạnh đã đầy.")]
+    [InlineData("Phí ra bãi Bãixe là sai chính tả.", "Phí ra bãi Bãixe là sai chính tả.")]
+    public void A_lot_word_before_a_name_starting_with_it_is_said_once(string reply, string expected) =>
+        Assert.Equal(expected, ReplyGuard.WithoutDoubledLotWord(reply));
 }

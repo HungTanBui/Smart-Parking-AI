@@ -21,16 +21,33 @@ public static partial class PriceQuestion
     private static partial Regex AskedComparison();
 
     // The user's own account or a stay already under way – not a tariff question
-    [GeneratedRegex(@"\b(?:cua (?:toi|minh|tui)|so du|tai khoan|da gui|dang gui|hoa don)\b")]
+    [GeneratedRegex(@"\b(?:cua (?:toi|minh|tui)|so du|tai khoan|da gui|dang gui|hoa don|vi (?:dien tu )?(?:cua )?(?:toi|minh|tui|em) (?:con|co))\b")]
     private static partial Regex AboutOwnStay();
 
+    // Ignore "do" right after "bai" because folded "bãi đó" ("that lot") is not the verb "đỗ"
     // "gui 13 tieng o bai B" – a stay without any price word; a booking ("dat cho 2 tieng") stays with the booking flow
-    [GeneratedRegex(@"\b(?:gui|do)\b")]
+    [GeneratedRegex(@"\b(?:gui|(?<!\bbai\s+)do)\b")]
     private static partial Regex StatesStay();
 
     // folded "đặt" is also "đắt", so only booking phrases count
-    [GeneratedRegex(@"\b(?:dat (?:cho|truoc|giup|ho|ve)|giu (?:cho|giup)|book|huy|xac nhan)\b")]
+    [GeneratedRegex(@"\b(?:dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe|(?:o|tai) bai|(?:tu )?\d{1,2}\s*(?:h|g|gio))|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|huy|xac nhan)\b")]
     private static partial Regex AboutBooking();
+
+    // Follow-up naming another lot after a price reply keeps the price topic instead of falling through
+    [GeneratedRegex(@"^(?:(?:the |vay )?con\s+.+|.+\s+(?:thi )?sao)$")]
+    private static partial Regex PriceFollowUp();
+
+    // Other topics in a follow-up must not be answered with a price
+    [GeneratedRegex(@"\b(?:dia chi|o dau|nam o dau|vi tri|bao xa|bao lau|duong|cao|met|chieu cao|cho trong|bao nhieu cho|may cho|con cho|tang nao|tang may|sac|mo cua|may gio|dien thoai|sdt|hotline|quy dinh|ve thang)\b")]
+    private static partial Regex OtherTopic();
+
+    private static bool IsPriceReply(string? previousReply) =>
+        previousReply is not null && (
+            previousReply.StartsWith("Bảng giá ", StringComparison.Ordinal) ||
+            previousReply.StartsWith("Gửi xe ", StringComparison.Ordinal) ||
+            previousReply.Contains("đang cùng bảng giá", StringComparison.Ordinal) ||
+            previousReply.Contains("chưa có bảng giá", StringComparison.Ordinal) ||
+            previousReply.Contains("ước tính theo bảng giá", StringComparison.Ordinal));
 
     /// <summary>Answers tariff, stay cost, and price comparison questions using backend prices.</summary>
     /// <param name="message">The current user message.</param>
@@ -43,26 +60,52 @@ public static partial class PriceQuestion
         DateTimeOffset now, CancellationToken ct)
     {
         var folded = TextSearch.Fold(message);
+        if (AboutBooking().IsMatch(folded) || AboutOwnStay().IsMatch(folded)) return null;
         var comparison = AskedComparison().IsMatch(folded);
-        var minutes = DurationMention.Find(message);
-        var statedStay = minutes is not null && StatesStay().IsMatch(folded) && !AboutBooking().IsMatch(folded);
-        if (!(comparison || statedStay || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
+        // "bây giờ đến 6h sáng mai" states both the start and the length (live test 02/12)
+        var fromNow = DurationMention.FindFromNow(message, now);
+        var minutes = fromNow?.Minutes ?? DurationMention.Find(message);
+        var statedStay = minutes is not null && (fromNow is not null || StatesStay().IsMatch(folded));
+        var trimmed = folded.Trim().TrimEnd('?', '.', '!', ',').Trim();
+        var followUp = !comparison && !statedStay && !AskedPrice().IsMatch(folded)
+            && IsPriceReply(previousReply) && PriceFollowUp().IsMatch(trimmed) && !OtherTopic().IsMatch(folded);
+        // QA r3 B-FE-09: "vậy 1 tiếng thôi?" / "5 tiếng thì sao?" after a fee reply is the same fee question, not a booking:
+        // only a new length (a start or clock range here is a booking step), same lot and start as that reply
+        var lengthFollowUp = !comparison && !statedStay && minutes is not null && fromNow is null
+            && previousReply?.StartsWith("Gửi xe ", StringComparison.Ordinal) == true
+            && DurationMention.FindStart(message, now) is null && !OtherTopic().IsMatch(folded);
+        followUp |= lengthFollowUp;
+        if (!(comparison || statedStay || AskedPrice().IsMatch(folded) || followUp)) return null;
 
         var lots = await backend.GetParkingLotsAsync(ct);
         if (lots.Count == 0) return null;
         // The cap only limits listing every lot; a question naming one lot is answered whatever the number of lots
+        // Too many lots to list: the open priced lots with the most free spots, never a hand-off to the model
+        // (live test 02/12: the model read "Bảng giá các bãi" as an area named "Bảng giá")
         var tooManyToList = lots.Count > MaxComparedLots;
-        var statedStart = DurationMention.FindStart(message, now);
+        var shown = tooManyToList
+            ? lots.Where(l => l.IsOpenNow && l.PriceNote is not (null or "chưa có bảng giá")).OrderByDescending(l => l.AvailableSpots).Take(MaxComparedLots).ToList()
+            : lots;
+        var more = tooManyToList && shown.Count > 0 ? $"\nĐây là {shown.Count} bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé." : "";
+        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now) ?? (lengthFollowUp ? StartOf(previousReply!, now) : null);
         var start = statedStart ?? now;
 
         if (comparison)
-            return tooManyToList ? null : new ServerAnswer(await CompareAsync(lots, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct));
+            return shown.Count == 0 ? null : new ServerAnswer(await CompareAsync(shown, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct) + more);
 
         var named = LotNameMatcher.FindMentioned(message, lots);
+        if (followUp)
+        {
+            if (named.Count != 1 && !(lengthFollowUp && named.Count == 0)) return null;
+            // Reuse the prior estimate's duration when the user asks "còn bãi X thì sao?" after a stay estimate
+            if (minutes is null && previousReply!.StartsWith("Gửi xe ", StringComparison.Ordinal)
+                && previousReply.IndexOf(" ở ", StringComparison.Ordinal) is var at and > 0)
+                minutes = DurationMention.Find(previousReply[..at]);
+        }
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
-            return tooManyToList ? null
-                : new ServerAnswer(minutes is { } any ? await CompareAsync(lots, any, start, now, statedStart is not null, backend, ct) : AllTariffs(lots));
+            return shown.Count == 0 ? null
+                : new ServerAnswer((minutes is { } any ? await CompareAsync(shown, any, start, now, statedStart is not null, backend, ct) : AllTariffs(shown)) + more);
         if (mentioned is not [var lot]) return null;
         if (lot.PriceNote is null or "chưa có bảng giá")
             return new ServerAnswer($"{lot.Name} chưa có bảng giá trên hệ thống nên mình chưa báo giá được. Bạn hỏi giúp mình bãi khác nhé.");
@@ -97,6 +140,20 @@ public static partial class PriceQuestion
     /// <summary>"3 tiếng", "1 tiếng 30 phút", "45 phút".</summary>
     internal static string Stay(int minutes) =>
         minutes < 60 ? $"{minutes} phút" : $"{minutes / 60} tiếng" + (minutes % 60 > 0 ? $" {minutes % 60} phút" : "");
+
+    // Inverse of Clock inside a "Gửi xe … từ 21:00 05/12 ở …" reply
+    [GeneratedRegex(@"^Gửi xe [^*]*? từ (?<h>\d\d):(?<m>\d\d)(?: (?<d>\d\d)/(?<mo>\d\d))? ở ")]
+    private static partial Regex ReplyStart();
+
+    /// <summary>The start a previous fee reply stated; null when it was priced from now.</summary>
+    private static DateTimeOffset? StartOf(string previousReply, DateTimeOffset now)
+    {
+        if (ReplyStart().Match(previousReply) is not { Success: true } m) return null;
+        var vn = now.ToVietnam();
+        var date = m.Groups["d"].Success ? new DateTime(vn.Year, int.Parse(m.Groups["mo"].Value), int.Parse(m.Groups["d"].Value)) : vn.Date;
+        if (date < vn.Date) date = date.AddYears(1);   // "02/01" said in late December
+        return new DateTimeOffset(date.AddHours(int.Parse(m.Groups["h"].Value)).AddMinutes(int.Parse(m.Groups["m"].Value)), vn.Offset);
+    }
 
     /// <summary>"21:00", with the date when the stay starts on another day than today.</summary>
     private static string Clock(DateTimeOffset start, DateTimeOffset now)

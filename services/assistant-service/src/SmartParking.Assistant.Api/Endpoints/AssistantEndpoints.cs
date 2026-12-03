@@ -189,6 +189,10 @@ public static class AssistantEndpoints
             ActionResolutionStatus.Unauthorized => Fail(resolution.Message, ErrorCodes.Unauthorized, StatusCodes.Status401Unauthorized),
             ActionResolutionStatus.NotFound => Fail(resolution.Message, ErrorCodes.ActionNotFound, StatusCodes.Status404NotFound),
             ActionResolutionStatus.Expired => Fail(resolution.Message, ErrorCodes.ActionExpired, StatusCodes.Status400BadRequest),
+            // A failure the user can act on (POLICY_NOT_ACCEPTED: open the lot page, then confirm the kept draft) carries its buttons in data
+            _ when resolution.Actions is { Count: > 0 } || resolution.PendingActions is { Count: > 0 } => Results.Json(
+                new ApiResponse<ChatResponseData> { Success = false, Message = resolution.Message, ErrorCode = resolution.ErrorCode ?? ErrorCodes.ActionFailed, Data = data },
+                statusCode: StatusCodes.Status400BadRequest),
             _ => Fail(resolution.Message, resolution.ErrorCode ?? ErrorCodes.ActionFailed, StatusCodes.Status400BadRequest)
         };
     }

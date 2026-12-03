@@ -55,4 +55,5 @@ public sealed class AssistantTurnResult
 
 public enum ActionResolutionStatus { Completed, Rejected, Failed, NotFound, Expired, Unauthorized }
 
-public sealed record ActionResolution(ActionResolutionStatus Status, string Message, string? ErrorCode = null, IReadOnlyList<AssistantAction>? Actions = null);
+public sealed record ActionResolution(ActionResolutionStatus Status, string Message, string? ErrorCode = null, IReadOnlyList<AssistantAction>? Actions = null,
+    IReadOnlyList<PendingAction>? PendingActions = null);
