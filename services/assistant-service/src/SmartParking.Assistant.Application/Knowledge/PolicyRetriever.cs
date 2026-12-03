@@ -13,6 +13,8 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
     private static readonly HashSet<string> Topics = ["reservation", "cancellation", "pricing", "grace_period", "overnight", "payment", "monthly_fee", "security", "privacy"];
     // Matched after diacritics are folded, so words like "cho" (= "chỗ", a slot) must stay searchable; the same goes for "ve" (vé), "the" (thẻ) and "bao" (bảo). "toi" stays a stopword: "tôi" (I) is far more common in questions than "tối" (night).
     private static readonly HashSet<string> Stopwords = ["la", "va", "cua", "co", "khong", "ko", "thi", "toi", "minh", "ban", "duoc", "nhu", "nao", "gi", "nhieu", "o", "a", "nhe", "vay", "de", "khi", "neu", "mot", "cac", "nhung", "voi", "tai", "den", "xe", "bi", "ai"];
+    // Policy sections are short and all repeat their document title, so strong length normalisation lets one-line sections outrank the rule.
+    private const double LengthNormalisation = 0.3;
     public PolicyRetriever() : this(PolicyCorpus.LoadEmbedded()) { }
     public bool HasCorpus => chunks.Count > 0;
 
@@ -57,7 +59,7 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
             if (frequency == 0) return 0d;
             var documentFrequency = documents.Count(doc => doc.Contains(term));
             var idf = Math.Log(1 + (documents.Length - documentFrequency + 0.5) / (documentFrequency + 0.5));
-            return idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * d.Length / averageLength));
+            return idf * frequency * 2.2 / (frequency + 1.2 * (1 - LengthNormalisation + LengthNormalisation * d.Length / averageLength));
         })).ToArray();
         var hits = candidates.Select((chunk, i) => (chunk, score: scores[i])).Where(x => x.score > 0)
             .OrderByDescending(x => x.score).Take(Math.Max(0, max)).Select(x => x.chunk).ToArray();
