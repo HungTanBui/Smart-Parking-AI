@@ -33,7 +33,10 @@ public sealed class PrepareReservationTool(IParkingBackendClient backend) : Assi
         if (start is null) missing.Add("giờ bắt đầu");
         if (duration is null) missing.Add("thời lượng");
         if (missing.Count > 0)
-            return ToolResult.Error("MISSING_FIELDS", $"Còn thiếu: {string.Join(", ", missing)}. Hãy hỏi người dùng.");
+            // Keep ErrorMessage natural for users because the model echoes it; model instruction belongs in NextStep.
+            return ToolResult.Error("MISSING_FIELDS",
+                $"mình cần thêm {string.Join(", ", missing)} để soạn bản nháp, bạn cho mình biết nhé?",
+                "Hỏi người dùng các thông tin còn thiếu rồi gọi lại prepare_reservation.");
 
         var userId = context.RequireUserId();
         var request = new ReservationRequest(lotId!.Value, plate!, start!.Value, duration!.Value);

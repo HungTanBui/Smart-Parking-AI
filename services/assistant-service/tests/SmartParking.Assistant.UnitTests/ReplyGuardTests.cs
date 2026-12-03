@@ -153,4 +153,16 @@ public class ReplyGuardTests
     [InlineData("two_wheeler", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.", "Bãi này chỉ nhận ô tô, đi xe máy mất 5 phút.")]
     public void A_route_reply_names_the_travel_mode_that_was_looked_up(string mode, string reply, string expected) =>
         Assert.Equal(expected, ReplyGuard.WithTravelMode(reply, mode));
+
+    [Theory]
+    [InlineData("MISSING_FIELDS", "mình đã ghi nhận Bãi A, xe 51G-123.45. Bạn muốn gửi đến mấy giờ?", "Mình đã ghi nhận Bãi A, xe 51G-123.45. Bạn muốn gửi đến mấy giờ?")]
+    [InlineData(ToolCallRepair.BookingIdUnknown, "mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?", "Mình chưa thấy mã đặt chỗ này trong các đặt chỗ của bạn. Bạn muốn huỷ đặt chỗ nào?")]
+    [InlineData("VEHICLE_NOT_OWNED", "biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.", "Biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.")]
+    public void Question_reply_returns_server_text_for_missing_fields_unknown_booking_and_unowned_vehicle(string code, string message, string expected)
+    {
+        var error = ToolResult.Error(code, message);
+
+        Assert.Equal(expected, ReplyGuard.QuestionReply([error]));
+        Assert.Null(ReplyGuard.QuestionReply([ToolResult.Ok(new { lots = 1 }), error]));
+    }
 }

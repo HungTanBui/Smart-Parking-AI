@@ -126,6 +126,19 @@ public class AccountToolsTests
         Assert.Equal(3, result.ToModelPayload()["data"]!["total"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task Find_my_car_with_unowned_plate_does_not_echo_the_plate()
+    {
+        var tool = new FindMyCarTool(NewMock());
+
+        var result = await tool.InvokeAsync(Args("""{"plate_number":"30H-333.33"}"""), Context("user001"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("VEHICLE_NOT_OWNED", result.ErrorCode);
+        Assert.DoesNotContain("30H-333.33", result.ErrorMessage);
+        Assert.DoesNotContain("333", result.ErrorMessage);
+    }
+
     [Theory]
     [InlineData("Unexpected", "A09", "A01", "dời xe")]
     [InlineData("WrongVehicle", "A09", "A01", "khách khác đặt trước")]

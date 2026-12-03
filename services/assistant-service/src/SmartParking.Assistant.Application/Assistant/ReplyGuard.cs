@@ -188,7 +188,10 @@ public static partial class ReplyGuard
             : null;
 
     private static readonly HashSet<string> QuestionCodes =
-        [ToolCallRepair.VehicleChoiceNeeded, ToolCallRepair.AmbiguousLot, ToolCallRepair.PlateDidYouMean, "START_IN_PAST"];
+    [
+        ToolCallRepair.VehicleChoiceNeeded, ToolCallRepair.AmbiguousLot, ToolCallRepair.PlateDidYouMean,
+        "START_IN_PAST", "MISSING_FIELDS", ToolCallRepair.BookingIdUnknown, "VEHICLE_NOT_OWNED"
+    ];
 
     /// <summary>
     /// The turn only asked the user to pick a car, a lot or a valid time → that question word for word (null otherwise). Live run

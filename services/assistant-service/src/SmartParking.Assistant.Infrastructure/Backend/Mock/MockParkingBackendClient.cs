@@ -311,7 +311,8 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
 
         var vehicle = _vehicles.FirstOrDefault(v => v.UserId == userId && PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
-            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} không có trong danh sách xe đã đăng ký của bạn.");
+            // Never echo an unowned plate back to the user.
+            return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", "Biển số bạn nhập không có trong danh sách xe đã đăng ký của bạn.");
 
         var category = VehicleCategories.FromVehicleType(vehicle.VehicleType);
         if (!lot.VehicleTypes.Contains(category))

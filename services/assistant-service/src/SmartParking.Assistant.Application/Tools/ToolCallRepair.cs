@@ -427,7 +427,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 // One character off a registered car ("51A-123.46" for 51A-123.45): ask, never swap it in silently (plan 27/11, GĐ 3).
                 if (vehicles.Where(v => TextSearch.EditDistance(PlateKey(v.PlateNumber), PlateKey(typed)) == 1).ToList() is [var near])
                     return new(call, NoLots, ToolResult.Error(PlateDidYouMean,
-                        $"biển số {typed} chưa có trong danh sách xe của bạn. Ý bạn là **{near.PlateNumber}**?",
+                        $"biển số bạn nhập chưa có trong danh sách xe của bạn. Ý bạn là **{near.PlateNumber}**?",
                         $"Hỏi lại người dùng có phải xe {near.PlateNumber} không; chỉ gọi lại prepare_reservation khi họ xác nhận."),
                         $"plate '{typed}' is one character off {near.PlateNumber} → ask back");
                 // Not registered: the tool says so and lists the cars they do have – never "which car?" as if they had said nothing.
@@ -550,9 +550,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             ? ToolResult.Error("MISSING_FIELDS", "bạn muốn gửi ở bãi nào (tên bãi hoặc khu vực)?", "Hỏi tên bãi rồi tra get_parking_lots; không đoán lot_id.")
             : null;
         var asks = new[] { askLot, askVehicle, askTime }.OfType<ToolResult>().ToList();
-        if (asks.Count == 0) return null;
+        // Ask for missing start/duration even when lot and vehicle are already known.
         if (askTime is null && (start is null || minutes is null))
             asks.Add(ToolResult.Error("MISSING_FIELDS", start is null ? "bạn muốn gửi từ mấy giờ đến mấy giờ?" : "bạn muốn gửi đến mấy giờ (hoặc trong bao lâu)?"));
+        if (asks.Count == 0) return null;
 
         var known = new List<string>();
         if (askLot is null && lot is not null) known.Add(lot.Name);   // askLot is set whenever the lot is unknown

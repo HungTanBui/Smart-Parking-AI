@@ -1252,4 +1252,33 @@ public class HybridBackendTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             SignedInClient(backend).CreateReservationAsync("u1", TwoHoursAtNguyenHue(), CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Validate_reservation_with_unowned_plate_omits_foreign_plate_and_lists_owned_plates()
+    {
+        var client = SignedInClient(ReservationService());
+
+        var result = await client.ValidateReservationAsync("u1", TwoHoursAtNguyenHue() with { PlateNumber = "59A-222.22" }, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("VEHICLE_NOT_OWNED", result.ErrorCode);
+        Assert.DoesNotContain("59A-222.22", result.ErrorMessage);
+        Assert.Contains("51K-123.45", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Create_monthly_pass_and_mock_validate_with_unowned_plate_do_not_echo_foreign_plate()
+    {
+        var client = SignedInClient(ReservationService());
+        var pass = await client.CreateMonthlyPassAsync("u1",
+            new MonthlyPassRequest(NguyenHueLot.Id, "Random", "59A-222.22", DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1)), 1),
+            CancellationToken.None);
+        var mock = await Mock.ValidateReservationAsync("user001",
+            new ReservationRequest(1, "59A-222.22", DateTimeOffset.Now.AddHours(2), 120), CancellationToken.None);
+
+        Assert.Equal("VEHICLE_NOT_OWNED", pass.ErrorCode);
+        Assert.DoesNotContain("59A-222.22", pass.ErrorMessage);
+        Assert.Equal("VEHICLE_NOT_OWNED", mock.ErrorCode);
+        Assert.DoesNotContain("59A-222.22", mock.ErrorMessage);
+    }
 }

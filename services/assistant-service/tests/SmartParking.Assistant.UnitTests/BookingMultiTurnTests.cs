@@ -704,6 +704,24 @@ public class BookingMultiTurnTests
         Assert.Null(await new ToolCallRepair(backend).MissingDirectionsAsync(context, [LlmMessage.User(message)], CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_reservation_with_lot_owned_plate_and_start_but_no_duration_asks_for_end_time()
+    {
+        const string message = "đặt chỗ bãi A xe 51G-123.45 tối mai vào 18h";
+        var call = new LlmToolCall("c1", "prepare_reservation",
+            new JsonObject { ["lot_id"] = 501, ["plate_number"] = "51G-123.45", ["start_time"] = "2026-12-03T18:00" });
+
+        var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.NotNull(outcome.Reject);
+        Assert.Equal("MISSING_FIELDS", outcome.Reject.ErrorCode);
+        Assert.Contains("đến mấy giờ", outcome.Reject.ErrorMessage);
+        Assert.Contains(LotA.Name, outcome.Reject.ErrorMessage);
+        Assert.Contains("51G-123.45", outcome.Reject.ErrorMessage);
+        Assert.DoesNotContain("Hãy hỏi", outcome.Reject.ErrorMessage);
+        Assert.DoesNotContain("Còn thiếu", outcome.Reject.ErrorMessage);
+    }
+
     private static async Task<ToolCallRepair.Outcome> Repair(IParkingBackendClient backend, string args, params string[] userTurns)
     {
         var history = new List<LlmMessage>();

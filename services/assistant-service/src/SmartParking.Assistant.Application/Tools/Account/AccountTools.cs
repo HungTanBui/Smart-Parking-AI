@@ -44,8 +44,9 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
         {
             var vehicles = await backend.GetUserVehiclesAsync(userId, ct);
             if (!vehicles.Any(v => PlateNumber.AreEqual(v.PlateNumber, plate)))
+                // Never echo an unowned plate back to the user.
                 return ToolResult.Error("VEHICLE_NOT_OWNED",
-                    $"Biển số {plate} không thuộc tài khoản này. Chỉ có thể tra xe người dùng đã đăng ký.");
+                    "biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.");
         }
 
         var sessions = await backend.GetActiveSessionsAsync(userId, ct);

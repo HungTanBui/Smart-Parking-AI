@@ -112,7 +112,7 @@ public class ToolCallRepairTests
     [InlineData("Bãi #3 (Bãi đỗ Công viên Tao Đàn) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?")]   // ID written by the user
     public async Task Leaves_call_untouched_without_a_named_lot(string message)
     {
-        var call = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45"}""");   // user001's own car
+        var call = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45","start_time":"2030-01-01T10:00","duration_minutes":60}""");   // user001's own car
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
@@ -501,8 +501,8 @@ public class ToolCallRepairTests
     }
 
     [Theory]
-    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 88A-111.11", """{"lot_id":1}""", "88A-111.11", false)]                 // model dropped it
-    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 30a 678 90", """{"lot_id":1,"plate_number":"51K-123.45"}""", "30A-678.90", true)]   // model swapped it
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 88A-111.11", """{"lot_id":1,"duration_minutes":120}""", "88A-111.11", false)]                 // model dropped it
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 30a 678 90", """{"lot_id":1,"plate_number":"51K-123.45","duration_minutes":120}""", "30A-678.90", true)]   // model swapped it
     public async Task The_plate_typed_in_this_message_wins_over_the_model(string message, string args, string expected, bool verified)
     {
         var outcome = await _repair.RepairAsync(Call("prepare_reservation", args), [LlmMessage.User(message)], Context(message), CancellationToken.None);
@@ -636,6 +636,18 @@ public class ToolCallRepairTests
 
         Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
         Assert.Contains("Ý bạn là **51K-123.45**?", outcome.Reject!.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_plate_one_character_off_does_not_echo_the_typed_plate()
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 51K-123.46";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.46"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
+        Assert.DoesNotContain("51K-123.46", outcome.Reject!.ErrorMessage);
+        Assert.Contains("51K-123.45", outcome.Reject.ErrorMessage);
     }
 
     private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null, string userId = "user001") => new()
