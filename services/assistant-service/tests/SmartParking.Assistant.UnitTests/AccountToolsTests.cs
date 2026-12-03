@@ -126,6 +126,19 @@ public class AccountToolsTests
         Assert.Equal(3, result.ToModelPayload()["data"]!["total"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task Find_my_car_with_unowned_plate_does_not_echo_the_plate()
+    {
+        var tool = new FindMyCarTool(NewMock());
+
+        var result = await tool.InvokeAsync(Args("""{"plate_number":"30H-333.33"}"""), Context("user001"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("VEHICLE_NOT_OWNED", result.ErrorCode);
+        Assert.DoesNotContain("30H-333.33", result.ErrorMessage);
+        Assert.DoesNotContain("333", result.ErrorMessage);
+    }
+
     [Theory]
     [InlineData("Unexpected", "A09", "A01", "dời xe")]
     [InlineData("WrongVehicle", "A09", "A01", "khách khác đặt trước")]
@@ -225,5 +238,24 @@ public class AccountToolsTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tool.InvokeAsync(Args("{}"), Context(userId: null), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Get_my_reservations_reads_a_typed_code_and_past_wording()
+    {
+        var tool = new GetMyReservationsTool(NewMock());
+        static ToolContext Asking(string message) => new()
+        {
+            ConversationId = "c1", UserId = "user001", UserMessage = message, Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(15)
+        };
+
+        var unknown = await tool.InvokeAsync(Args("{}"), Asking("cho mình xem đặt chỗ RES-20261299-000000"), CancellationToken.None);
+        Assert.False(unknown.Success);
+        Assert.Equal("RESERVATION_NOT_FOUND", unknown.ErrorCode);
+        Assert.Contains("không tìm thấy", unknown.ErrorMessage);
+
+        var recent = (await tool.InvokeAsync(Args("{}"), Asking("liệt kê vài đặt chỗ gần đây của tôi"), CancellationToken.None)).ToModelPayload()["data"]!;
+        Assert.Equal("all", recent["scope"]!.GetValue<string>());
+        Assert.Equal(2, recent["total"]!.GetValue<int>());
     }
 }

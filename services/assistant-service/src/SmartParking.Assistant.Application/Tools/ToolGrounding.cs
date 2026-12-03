@@ -22,8 +22,9 @@ public static class ToolGrounding
         new HashSet<string> { "prepare_reservation", "estimate_parking_fee", "start_navigation", "get_directions", "get_monthly_pass_quote", "prepare_monthly_pass", "compare_parking_plans" };
 
     /// <param name="plateVerified">The server matched the plate with the user's registered vehicles (<see cref="ToolCallRepair"/>).</param>
+    /// <param name="timesFromSlots">The start and length are the ones the user stated in a turn that may have left the history (slot design S1).</param>
     public static ToolResult? Check(LlmToolCall call, IReadOnlyList<LlmMessage> history, IReadOnlySet<int>? groundedLotIds = null,
-        bool plateVerified = false)
+        bool plateVerified = false, bool timesFromSlots = false)
     {
         if (LotTools.Contains(call.Name) && LotId(call.Arguments) is { } lotId
             && groundedLotIds?.Contains(lotId) != true && !SeenLotIds(history).Contains(lotId))
@@ -43,7 +44,7 @@ public static class ToolGrounding
 
         // Never a reservation with a made-up time (plan 27/11): the user must have said when they arrive and for how long / until
         // when, in this or an earlier message; "3 giờ" without sáng/chiều is asked back, never guessed.
-        if (call.Name == "prepare_reservation")
+        if (call.Name == "prepare_reservation" && !timesFromSlots)
         {
             var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
             if (!userTexts.Any(StartStated))
@@ -53,7 +54,8 @@ public static class ToolGrounding
                 return ToolResult.Error(DurationNotStated, "bạn định gửi xe bao lâu, hoặc ra lúc mấy giờ?",
                     "Không tự chọn thời lượng. Hỏi người dùng gửi bao lâu / ra lúc mấy giờ, rồi mới gọi prepare_reservation.");
             // The start the conversation settled on, not only this message: "3 giờ" … "ok đặt đi" must still be asked back.
-            if (ClockMention.FromConversation(userTexts) is { Ambiguous: true } unclear)
+            // A part of day said apart from the hours ("5g đến 7g tối nay" then "từ 5h đến 7h") settles it (QA 02/12).
+            if (ClockMention.FromConversation(userTexts) is { Ambiguous: true } unclear && userTexts.All(t => DurationMention.PartOfDay(t) == ""))
                 return ToolResult.Error(AmbiguousClock, $"bạn vào lúc {unclear.Minutes / 60} giờ sáng hay {unclear.Minutes / 60} giờ chiều/tối?",
                     "Không đoán sáng hay chiều. Hỏi lại người dùng, rồi mới gọi prepare_reservation.");
         }
@@ -71,12 +73,15 @@ public static class ToolGrounding
     // "cả ngày", "qua đêm": a stated length the tool can price, though not in minutes
     private static readonly Regex WholeStayRegex = new(@"\b(?:ca ngay|qua dem|nguyen ngay)\b", RegexOptions.Compiled);
 
+    // DurationMention reads what ClockMention does not: "5g đến 7g", "baygio den 6h" (QA 02/12).
     private static bool StartStated(string? text) =>
-        ClockMention.Find(text) is not null || NowRegex.IsMatch(TextSearch.Fold(text));
+        ClockMention.Find(text) is not null || NowRegex.IsMatch(TextSearch.Fold(text))
+        || DurationMention.FindStart(text, VietnamTime.Now) is not null || DurationMention.FindFromNow(text, VietnamTime.Now) is not null;
 
     // "ra lúc 11h", "đến 11h trưa" answers "ra lúc mấy giờ?" as well as "2 tiếng" does.
     private static bool DurationStated(string? text) =>
-        DurationMention.Find(text) is not null || ClockMention.FindEnd(text) is not null || WholeStayRegex.IsMatch(TextSearch.Fold(text));
+        DurationMention.Find(text) is not null || ClockMention.FindEnd(text) is not null || WholeStayRegex.IsMatch(TextSearch.Fold(text))
+        || DurationMention.FindFromNow(text, VietnamTime.Now) is not null;
 
     public static int? LotId(JsonObject args) => new ToolArguments(args).GetInt("lot_id");
 

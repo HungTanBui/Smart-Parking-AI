@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SmartParking.Assistant.Application.Tools.ParkingLots;
 
 namespace SmartParking.Assistant.Application.Assistant;
 
@@ -11,7 +12,11 @@ public static partial class AccountQuestion
     public const string HistoryNote = "(Máy chủ đã trả lời người dùng về ví, thanh toán hoặc thông báo của họ.)";
     private const int MaxPayments = 5;
 
-    private enum Topic { Wallet, Payments, Notifications }
+    private enum Topic { Afford, Wallet, Payments, Notifications }
+
+    // "đủ trả 1 tiếng không", "có đủ tiền gửi 2 tiếng không" (QA r3 B-MY-07): balance against the fee, never a booking draft
+    [GeneratedRegex(@"\bdu (?:tien )?(?:de )?(?:tra|gui|thanh toan)\b")]
+    private static partial Regex AskedAfford();
 
     // On folded text: "so du", "tien trong vi", "vi cua toi con bao nhieu", "xem vi"
     [GeneratedRegex(@"\b(?:so du|tien trong vi|vi (?:dien tu )?(?:cua (?:toi|minh|tui|em) )?(?:con|co) bao nhieu|xem vi)\b")]
@@ -29,17 +34,20 @@ public static partial class AccountQuestion
     [GeneratedRegex(@"\b(?:the nao|lam sao|cach nao|o dau)\b")]
     private static partial Regex AsksHowTo();
 
+    /// <param name="previousReply">The previous reply, naming the lot an affordability question means when the message does not.</param>
     public static async Task<ServerAnswer?> AnswerAsync(string message, ToolContext context, IParkingBackendClient backend, ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct, string? previousReply = null)
     {
         var folded = TextSearch.Fold(message);
-        Topic? topic = AskedWallet().IsMatch(folded) ? Topic.Wallet
+        var minutes = DurationMention.Find(message);
+        Topic? topic = minutes is not null && AskedAfford().IsMatch(folded) ? Topic.Afford
+            : AskedWallet().IsMatch(folded) ? Topic.Wallet
             : AskedPayments().IsMatch(folded) ? Topic.Payments
             : AskedNotifications().IsMatch(folded) ? Topic.Notifications
             : null;
         if (topic is not { } asked || AsksHowTo().IsMatch(folded)) return null;
 
-        var what = asked switch { Topic.Wallet => "số dư ví", Topic.Payments => "lịch sử thanh toán", _ => "thông báo" };
+        var what = asked switch { Topic.Wallet or Topic.Afford => "số dư ví", Topic.Payments => "lịch sử thanh toán", _ => "thông báo" };
         var signIn = new ServerAnswer($"Bạn cần đăng nhập để mình xem {what} của bạn nhé.") { HistoryNote = HistoryNote };
         if (context.UserId is not { } userId) return signIn;
 
@@ -47,6 +55,7 @@ public static partial class AccountQuestion
         {
             var reply = asked switch
             {
+                Topic.Afford => await AffordAsync(message, previousReply, minutes!.Value, userId, context.Now, backend, ct),
                 Topic.Wallet => $"Số dư ví của bạn hiện là **{Money.Format(await backend.GetWalletBalanceAsync(userId, ct))}**.",
                 Topic.Payments => Payments(await backend.GetRecentPaymentsAsync(userId, MaxPayments, ct)),
                 _ => await backend.GetUnreadNotificationCountAsync(userId, ct) is var unread and > 0
@@ -64,6 +73,25 @@ public static partial class AccountQuestion
             logger.LogWarning(ex, "Could not read the {Topic} of user {UserId} from the Backend", asked, userId);
             return new ServerAnswer($"Mình chưa lấy được {what} của bạn, bạn thử lại sau ít phút nhé.") { HistoryNote = HistoryNote };
         }
+    }
+
+    private static async Task<string> AffordAsync(string message, string? previousReply, int minutes, string userId, DateTimeOffset now,
+        IParkingBackendClient backend, CancellationToken ct)
+    {
+        var balance = await backend.GetWalletBalanceAsync(userId, ct);
+        var lots = await backend.GetParkingLotsAsync(ct);
+        var named = LotNameMatcher.FindMentioned(message, lots);
+        if ((named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named) is not [var lot])
+            return $"Số dư ví của bạn hiện là **{Money.Format(balance)}**. Bạn định gửi {PriceQuestion.Stay(minutes)} ở bãi nào, mình tính phí xem có đủ không nhé.";
+
+        var start = DurationMention.FindStart(message, now) ?? now;
+        var quote = await backend.EstimateFeeAsync(lot.Id, start, minutes, isGuest: false, ct);
+        if (!quote.Success)
+            return $"Số dư ví của bạn hiện là **{Money.Format(balance)}**, nhưng mình chưa tính được phí ở {lot.Name}: {quote.ErrorMessage ?? "bạn thử lại sau ít phút nhé."}";
+        var fee = quote.Value!.Amount;
+        return $"Gửi {PriceQuestion.Stay(minutes)} ở {lot.Name} khoảng **{Money.Format(fee)}**, số dư ví của bạn là **{Money.Format(balance)}**: " +
+               (balance >= fee ? "đủ để trả." : $"chưa đủ, còn thiếu **{Money.Format(fee - balance)}**. Bạn nạp thêm vào ví hoặc chọn cách thanh toán khác nhé.") +
+               " Giá tạm tính theo bảng giá, chốt khi thanh toán theo giờ vào/ra thực tế.";
     }
 
     private static string Payments(IReadOnlyList<PaymentRecord> payments) => payments.Count == 0

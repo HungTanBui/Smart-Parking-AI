@@ -33,7 +33,10 @@ public sealed class PrepareReservationTool(IParkingBackendClient backend) : Assi
         if (start is null) missing.Add("giờ bắt đầu");
         if (duration is null) missing.Add("thời lượng");
         if (missing.Count > 0)
-            return ToolResult.Error("MISSING_FIELDS", $"Còn thiếu: {string.Join(", ", missing)}. Hãy hỏi người dùng.");
+            // Keep ErrorMessage natural for users because the model echoes it; model instruction belongs in NextStep.
+            return ToolResult.Error("MISSING_FIELDS",
+                $"mình cần thêm {string.Join(", ", missing)} để soạn bản nháp, bạn cho mình biết nhé?",
+                "Hỏi người dùng các thông tin còn thiếu rồi gọi lại prepare_reservation.");
 
         var userId = context.RequireUserId();
         var request = new ReservationRequest(lotId!.Value, plate!, start!.Value, duration!.Value);
@@ -84,20 +87,24 @@ public sealed class PrepareCancellationTool(IParkingBackendClient backend) : Ass
             return ToolResult.Error(preview.ErrorCode!, preview.ErrorMessage!);
 
         var quote = preview.Value!;
-        var r = quote.Reservation;
-        var summary =
-            $"Huỷ đặt chỗ #{r.Id} tại {r.LotName} (xe {r.PlateNumber}, bắt đầu {VietnamTime.Format(r.StartTime)}). " +
-            $"Hoàn tiền: {quote.RefundPercent}% ({Money.Format(quote.RefundAmount)}). {quote.Note}";
-
-        var pending = new PendingAction(PendingAction.NewId(), PendingActionKind.CancelReservation, userId, summary,
-            context.Now.Add(context.PendingActionTtl), ReservationId: r.Id);
+        var pending = CancellationDraft(quote, userId, context.Now.Add(context.PendingActionTtl));
 
         return ToolResult.AwaitingConfirmation(pending, new
         {
-            draft_summary = summary,
+            draft_summary = pending.Summary,
             refund_percent = quote.RefundPercent,
             refund_amount = Money.Format(quote.RefundAmount),
             instruction = "CHƯA huỷ. Tóm tắt và nhắc người dùng bấm 'Xác nhận' trên màn hình. Không được nói đã huỷ thành công."
         });
+    }
+
+    /// <summary>The cancellation draft of a quoted reservation; also offered when an unpaid hold blocks a new booking.</summary>
+    internal static PendingAction CancellationDraft(CancellationQuote quote, string userId, DateTimeOffset expiresAt)
+    {
+        var r = quote.Reservation;
+        var summary =
+            $"Huỷ đặt chỗ #{r.Id} tại {r.LotName} (xe {r.PlateNumber}, bắt đầu {VietnamTime.Format(r.StartTime)}). " +
+            $"Hoàn tiền: {quote.RefundPercent}% ({Money.Format(quote.RefundAmount)}). {quote.Note}";
+        return new PendingAction(PendingAction.NewId(), PendingActionKind.CancelReservation, userId, summary, expiresAt, ReservationId: r.Id);
     }
 }

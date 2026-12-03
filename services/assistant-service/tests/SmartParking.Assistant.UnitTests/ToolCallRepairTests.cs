@@ -108,12 +108,11 @@ public class ToolCallRepairTests
     }
 
     [Theory]
-    [InlineData("đặt chỗ lúc 8 giờ sáng mai cho xe 51K-123.45")]   // no lot named
-    [InlineData("đặt chỗ ở bãi số 3 giúp mình")]                    // a bare number is not a lot name
+    [InlineData("tính tiền ở bãi số 3 giúp mình")]                    // a bare number is not a lot name
     [InlineData("Bãi #3 (Bãi đỗ Công viên Tao Đàn) còn chỗ không, giá bao nhiêu và mở cửa mấy giờ?")]   // ID written by the user
     public async Task Leaves_call_untouched_without_a_named_lot(string message)
     {
-        var call = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45"}""");   // user001's own car
+        var call = Call("estimate_parking_fee", """{"lot_id":3,"duration_minutes":60}""");
 
         var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
 
@@ -123,7 +122,41 @@ public class ToolCallRepairTests
     }
 
     [Fact]
+    public async Task Without_a_named_lot_only_the_stated_time_is_filled_in()   // no lot named; review 02/12, C4
+    {
+        const string message = "đặt chỗ lúc 8 giờ sáng mai cho xe 51K-123.45";
+        var call = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45"}""");
+
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10), CancellationToken.None);
+
+        Assert.Null(ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("51K-123.45", new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+        Assert.Equal("2026-10-17T08:00", new ToolArguments(outcome.Call.Arguments).GetString("start_time"));
+        Assert.Null(new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+        Assert.Equal("MISSING_FIELDS", outcome.Reject?.ErrorCode);
+        Assert.Contains("bãi nào", outcome.Reject!.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Keeps_lot_id_that_an_earlier_lookup_returned()
+    {
+        var lookup = Call("get_parking_lots", """{"area_keyword":"Hoàng Quân 2"}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("bãi Hoàng Quân 2 còn chỗ không"),   // the lot the lookup returned (a lot named by the user wins over a seen one)
+            LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":6}]}}""")!),
+            LlmMessage.User("đặt cho mình 8 giờ mai")
+        };
+        var call = Call("prepare_reservation", """{"lot_id":6}""");
+
+        var outcome = await _repair.RepairAsync(call, history, Context("đặt cho mình 8 giờ mai"), CancellationToken.None);
+
+        Assert.Equal(6, ToolGrounding.LotId(outcome.Call.Arguments));   // "8 giờ mai" now also fills start_time (review r1, R2)
+    }
+
+    // Review r1, R5 + R2: the lot the user named (An Khang) wins over the one a lookup listed, and "8 giờ mai" is not asked again
+    [Fact]
+    public async Task The_named_lot_wins_and_only_the_car_is_asked()
     {
         var lookup = Call("get_parking_lots", """{"area_keyword":"Hoàng Quân 2"}""");
         var history = new List<LlmMessage>
@@ -132,11 +165,16 @@ public class ToolCallRepairTests
             LlmMessage.ToolResultFor(lookup, (JsonObject)JsonNode.Parse("""{"data":{"lots":[{"lot_id":6}]}}""")!),
             LlmMessage.User("đặt cho mình 8 giờ mai")
         };
-        var call = Call("prepare_reservation", """{"lot_id":6}""");
+        var now = new DateTimeOffset(2026, 12, 2, 21, 0, 0, TimeSpan.FromHours(7));
 
-        var outcome = await _repair.RepairAsync(call, history, Context("đặt cho mình 8 giờ mai"), CancellationToken.None);
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":6}"""), history, Context("đặt cho mình 8 giờ mai", now: now), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        Assert.Equal(7, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("2026-12-03T08:00", outcome.Call.Arguments["start_time"]?.GetValue<string>());
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        Assert.Contains("Bãi Giữ Xe An Khang", outcome.Reject!.ErrorMessage);
+        Assert.DoesNotContain("từ mấy giờ", outcome.Reject.ErrorMessage);   // the start is known; only the length is still asked
+        Assert.Contains("bao lâu", outcome.Reject.ErrorMessage);
     }
 
     [Fact]
@@ -258,6 +296,22 @@ public class ToolCallRepairTests
     [InlineData("thứ sáu 18h", "2026-10-23T18:00", "2026-10-16T18:00")]          // today, still ahead → today
     [InlineData("ngày 20/10 lúc 8h", "2026-10-20T08:00", "2026-10-20T08:00")]    // numeric date → left to the model
     public async Task Fixes_the_day_the_model_misread_keeping_its_time(string message, string given, string expected)
+        => await AssertStart(message, given, expected);
+
+    [Fact]
+    public async Task A_stay_from_now_until_tomorrow_morning_overrides_the_model_duration()
+    {
+        var now = new DateTimeOffset(2026, 12, 2, 14, 30, 0, TimeSpan.FromHours(7));
+        var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 60, ["start_time"] = "2026-12-03T18:00" };
+
+        var outcome = await _repair.RepairAsync(new LlmToolCall("call-1", "estimate_parking_fee", args),
+            [LlmMessage.User("baygio den 6h sangmai")], Context("baygio den 6h sangmai", now: now), CancellationToken.None);
+
+        Assert.Equal(928, new ToolArguments(outcome.Call.Arguments).GetInt("duration_minutes"));
+        Assert.Equal("2026-12-03T18:00", new ToolArguments(outcome.Call.Arguments).GetString("start_time"));   // 3b must not run
+    }
+
+    private async Task AssertStart(string message, string given, string expected)
     {
         var now = new DateTimeOffset(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));   // Friday
         var args = new JsonObject { ["lot_id"] = 6, ["duration_minutes"] = 180, ["start_time"] = given };
@@ -409,9 +463,9 @@ public class ToolCallRepairTests
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng";
         var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"30a 678 90","duration_minutes":120}""");
 
-        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message), CancellationToken.None);
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        AssertKeptWithTime(call, outcome, "2026-10-17T09:00", 120);
         Assert.Null(outcome.Reject);
         Assert.True(outcome.PlateVerified);
     }
@@ -486,17 +540,17 @@ public class ToolCallRepairTests
         const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 88A-111.11";
         var call = Call("prepare_reservation", """{"lot_id":1,"plate_number":"88A-111.11","duration_minutes":120}""");
 
-        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, userId: "user002"), CancellationToken.None);
+        var outcome = await _repair.RepairAsync(call, [LlmMessage.User(message)], Context(message, now: Friday10, userId: "user002"), CancellationToken.None);
 
-        Assert.Same(call, outcome.Call);
+        AssertKeptWithTime(call, outcome, "2026-10-17T09:00", 120);
         Assert.Null(outcome.Reject);
         Assert.False(outcome.PlateVerified);
         Assert.Null(ToolGrounding.Check(call, [LlmMessage.User(message)], new HashSet<int> { 1 }));   // the tool runs → VEHICLE_NOT_OWNED with the list
     }
 
     [Theory]
-    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 88A-111.11", """{"lot_id":1}""", "88A-111.11", false)]                 // model dropped it
-    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai cho xe 30a 678 90", """{"lot_id":1,"plate_number":"51K-123.45"}""", "30A-678.90", true)]   // model swapped it
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai trong 2 tiếng cho xe 88A-111.11", """{"lot_id":1,"duration_minutes":120}""", "88A-111.11", false)]                 // model dropped it
+    [InlineData("đặt chỗ ở bãi #1 lúc 9 giờ mai trong 2 tiếng cho xe 30a 678 90", """{"lot_id":1,"plate_number":"51K-123.45","duration_minutes":120}""", "30A-678.90", true)]   // model swapped it
     public async Task The_plate_typed_in_this_message_wins_over_the_model(string message, string args, string expected, bool verified)
     {
         var outcome = await _repair.RepairAsync(Call("prepare_reservation", args), [LlmMessage.User(message)], Context(message), CancellationToken.None);
@@ -607,6 +661,18 @@ public class ToolCallRepairTests
         Assert.Contains("Xe của tôi", outcome.Reject!.ErrorMessage);
     }
 
+    private static readonly DateTimeOffset Friday10 = new(2026, 10, 16, 10, 0, 0, TimeSpan.FromHours(7));
+
+    /// <summary>Lot and plate untouched; only the time the message states is filled in (the model left it out).</summary>
+    private static void AssertKeptWithTime(LlmToolCall call, ToolCallRepair.Outcome outcome, string start, int? minutes)
+    {
+        var args = new ToolArguments(outcome.Call.Arguments);
+        Assert.Equal(ToolGrounding.LotId(call.Arguments), ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal(call.Arguments["plate_number"]?.ToString(), args.GetString("plate_number"));
+        Assert.Equal(start, args.GetString("start_time"));
+        Assert.Equal(minutes, args.GetInt("duration_minutes"));
+    }
+
     private static LlmToolCall Call(string name, string args) => new("call-1", name, (JsonObject)JsonNode.Parse(args)!);
 
     [Fact]
@@ -618,6 +684,28 @@ public class ToolCallRepairTests
 
         Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
         Assert.Contains("Ý bạn là **51K-123.45**?", outcome.Reject!.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task A_plate_one_character_off_does_not_echo_the_typed_plate()
+    {
+        const string message = "đặt chỗ ở bãi #1 lúc 9 giờ sáng mai trong 2 tiếng cho xe 51K-123.46";
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"51K-123.46"}"""),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.PlateDidYouMean, outcome.Reject?.ErrorCode);
+        Assert.DoesNotContain("51K-123.46", outcome.Reject!.ErrorMessage);
+        Assert.Contains("51K-123.45", outcome.Reject.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("vé tháng của mình còn hạn không", "get_my_monthly_passes")]
+    [InlineData("tôi có vé tháng không", "get_my_monthly_passes")]
+    [InlineData("số dư ví của tôi", "get_my_account")]
+    public async Task An_account_lookup_about_a_monthly_pass_reads_the_passes(string message, string expected)
+    {
+        var outcome = await _repair.RepairAsync(Call("get_my_account", "{}"), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+        Assert.Equal(expected, outcome.Call.Name);
     }
 
     private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null, string userId = "user001") => new()

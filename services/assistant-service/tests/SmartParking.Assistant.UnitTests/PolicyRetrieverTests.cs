@@ -87,6 +87,18 @@ public class PolicyRetrieverTests
         Assert.All(hits, h => Assert.Equal("cancellation", h.Topic));
     }
 
+    [Theory]
+    [InlineData("huỷ đặt chỗ thì có được hoàn tiền không", null, "Lượt đặt đã thanh toán")]
+    [InlineData("huỷ đặt chỗ thì có được hoàn tiền không", "cancellation", "Lượt đặt đã thanh toán")]
+    [InlineData("huỷ đặt chỗ có hoàn tiền không", null, "Lượt đặt đã thanh toán")]
+    [InlineData("huỷ đặt chỗ có hoàn tiền không", "cancellation", "Lượt đặt đã thanh toán")]
+    [InlineData("được đến sớm bao nhiêu phút trước giờ đặt", null, "Vào bãi")]
+    [InlineData("được đến sớm bao nhiêu phút trước giờ đặt", "reservation", "Vào bãi")]
+    public void Rule_section_outranks_short_sections_that_share_the_title(string query, string? topic, string expectedSection)
+    {
+        Assert.Equal(expectedSection, retriever.Search(topic, query, Today)[0].Section);
+    }
+
     public class PolicyBackend : DispatchProxy
     {
         public bool AllowCall { get; set; }
