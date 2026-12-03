@@ -1674,4 +1674,62 @@ public partial class AssistantOrchestratorTests
         Assert.Equal("Bạn gửi 2 tiếng nhé.", res.Reply);
         Assert.False(res.ReplyIsSynthetic);
     }
+
+    [Fact]
+    public async Task Booking_with_near_landmark_ev_and_from_now_creates_draft_and_later_from_now_stays_in_booking()
+    {
+        var lotA = new ParkingLotInfo(1, "lot-a", "Bãi xe nhiều tầng A", "332 Tô Hiến Thành", 10.77, 106.66,
+            200, 100, 30_000, 50_000, "24/7", true, false, true, false);
+        var lotD = new ParkingLotInfo(4, "lot-diagonal", "Bãi xe ngoài trời D", "44 Nguyễn Cơ Thạch", 10.84, 106.79,
+            200, 136, 30_000, 50_000, "24/7", true, false, true, false);
+        var evCar = new VehicleInfo("51K-123.45", "Car", "VinFast", "VF8", "Trắng", true);
+        var gasCar = new VehicleInfo("71F-000.75", "Car", "Hyundai", "SOLATI", "Bạc", false);
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, lotD])),
+            (nameof(IParkingBackendClient.GetParkingLotAsync), args => Task.FromResult<ParkingLotInfo?>((int)args![0]! == 4 ? lotD : lotA)),
+            (nameof(IParkingBackendClient.SearchNearbyLotsAsync), _ => Task.FromResult<IReadOnlyList<NearbyLot>>([new(lotD, 3.8)])),
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => Task.FromResult<IReadOnlyList<VehicleInfo>>([evCar, gasCar])),
+            (nameof(IParkingBackendClient.ValidateReservationAsync), args => Task.FromResult(BackendResult<ReservationDraft>.Ok(
+                new ReservationDraft(((ReservationRequest)args![1]!).LotId == 4 ? lotD : lotA, ((ReservationRequest)args[1]!).PlateNumber,
+                    ((ReservationRequest)args[1]!).StartTime, ((ReservationRequest)args[1]!).StartTime.AddMinutes(((ReservationRequest)args[1]!).DurationMinutes),
+                    new FeeQuote(((ReservationRequest)args[1]!).LotId, lotD.Name, ((ReservationRequest)args[1]!).DurationMinutes, 110_000, ["110.000đ"])) { Vehicle = evCar }))));
+
+        // Flow A: Turn 1 "Đặt chỗ trước giúp mình" -> Turn 2 "bãi gần fpt software f town 1, xe điện của tôi, từ bây giờ đến 6h sáng"
+        var (orch1, llm1, _, _) = BuildOrchestrator(backend: backend);
+        llm1.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", "{}")),
+            QueueLlm.Calls(("get_parking_lots", """{"area_keyword":"FPT Software F-Town 1"}""")),
+            QueueLlm.Text("Mình đã soạn bản nháp đặt chỗ tại Bãi xe ngoài trời D cho xe 51K-123.45."));
+
+        var t1 = await orch1.ChatAsync(new ChatTurnInput("Đặt chỗ trước giúp mình", null, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Empty(t1.PendingActions);
+
+        var t2 = await orch1.ChatAsync(new ChatTurnInput(
+            "bãi gần fpt software f town 1, xe điện của tôi, từ bây giờ đến 6h sáng",
+            t1.ConversationId, AssistantChannel.Text, new SmartParking.Assistant.Domain.ValueObjects.GeoPoint(10.80, 106.72)), CancellationToken.None);
+        var draft2 = Assert.Single(t2.PendingActions);
+        Assert.Equal(PendingActionKind.CreateReservation, draft2.Kind);
+        Assert.Equal(4, draft2.Reservation?.LotId);
+        Assert.Equal("51K-123.45", draft2.Reservation?.PlateNumber);
+
+        // Flow B: Turn 1 book -> Turn 2 "xe điện của tôi" -> Turn 3 "bãi gần nhất" -> Turn 4 "từ bây giờ đến 6h sáng"
+        var (orch2, llm2, _, _) = BuildOrchestrator(backend: backend);
+        llm2.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", "{}")),
+            QueueLlm.Calls(("prepare_reservation", """{"plate_number":"51K-123.45"}""")),
+            QueueLlm.Calls(("search_nearby_parking_lots", "{}")),
+            QueueLlm.Calls(("prepare_reservation", "{}")),
+            QueueLlm.Text("Mình đã soạn bản nháp đặt chỗ cho xe 51K-123.45 tại Bãi xe ngoài trời D."));
+
+        var gps = new SmartParking.Assistant.Domain.ValueObjects.GeoPoint(10.83, 106.78);
+        var b1 = await orch2.ChatAsync(new ChatTurnInput("Đặt chỗ trước giúp mình", null, AssistantChannel.Text, gps), CancellationToken.None);
+        var b2 = await orch2.ChatAsync(new ChatTurnInput("xe điện của tôi", b1.ConversationId, AssistantChannel.Text, gps), CancellationToken.None);
+        var b3 = await orch2.ChatAsync(new ChatTurnInput("bãi gần nhất", b1.ConversationId, AssistantChannel.Text, gps), CancellationToken.None);
+        var b4 = await orch2.ChatAsync(new ChatTurnInput("từ bây giờ đến 6h sáng", b1.ConversationId, AssistantChannel.Text, gps), CancellationToken.None);
+
+        Assert.Empty(b3.PendingActions);
+        var draft4 = Assert.Single(b4.PendingActions);
+        Assert.Equal(4, draft4.Reservation?.LotId);
+        Assert.Equal("51K-123.45", draft4.Reservation?.PlateNumber);
+    }
 }

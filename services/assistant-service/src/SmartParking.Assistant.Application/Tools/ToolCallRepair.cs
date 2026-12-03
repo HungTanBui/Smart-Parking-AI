@@ -276,7 +276,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 
     private static bool CanAnswerLotChoice(string folded, string? message) =>
-        !QuestionRegex.IsMatch(folded) && !BrowseRegex.IsMatch(folded) && !IsDropOnly(message) && !DirectionsGuard.AsksTravelOnly(message);
+        !QuestionRegex.IsMatch(folded) && !ExplicitBrowseRegex.IsMatch(folded) && !IsDropOnly(message) && !DirectionsGuard.AsksTravelOnly(message);
 
     private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
@@ -304,7 +304,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
         // 1a. "Bãi gần F-Town 1" but the model searches around the user's GPS → search around that landmark instead.
         //     Model v6 was trained before the landmark directory existed, so it reads "gần <place>" as "near me".
-        if (call.Name == "search_nearby_parking_lots" && ParkingLots.Landmarks.Find(context.UserMessage) is { } landmark)
+        var foldedInput = TextSearch.Fold(context.UserMessage);
+        var resolvedUserLotThisTurn = slots is { Flow: TaskFlow.Reservation, LotId: { Source: SlotSource.User } userLot }
+            && userLot.Turn == slots.Turn && !ExplicitBrowseRegex.IsMatch(foldedInput) && !QuestionRegex.IsMatch(foldedInput)
+            && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage);
+        if (call.Name == "search_nearby_parking_lots" && !resolvedUserLotThisTurn && ParkingLots.Landmarks.Find(context.UserMessage) is { } landmark)
         {
             var args = new JsonObject { ["area_keyword"] = landmark.Name };
             if (call.Arguments["only_available"] is { } onlyAvailable) args["only_available"] = onlyAvailable.DeepClone();
@@ -371,7 +375,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
         // Convert lot lookups during a booking turn to prepare_reservation unless the user asked to browse or asked travel distance.
         if (call.Name is "get_parking_lots" or "search_nearby_parking_lots" && context.UserId is not null && !draftedThisTurn
-            && (followed is not null || (IsBookingRequest(folded) && !BrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))
+            && (followed is not null || resolvedUserLotThisTurn
+                || (IsBookingRequest(folded) && !ExplicitBrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, $"{call.Name} → prepare_reservation (the user is booking)");
         // N-33 (live 03/12): "xe 30H-777.04" answering the draft's car/lot question went to find_my_car 5 times in a row
         if (call.Name == "find_my_car" && context.UserId is not null && !draftedThisTurn && AskedDraft(before) is not null
@@ -496,7 +501,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 Join(note, $"{call.Name} → prepare_reservation (the user corrects the draft's time)"));
 
         // 2c. "bây giờ đến 6h sáng mai" → start now, until that clock time ("baygio den 6h sangmai" became 18:00–19:00, 02/12).
-        if (fromNow is { } untilThen && call.Name is "prepare_reservation" or "estimate_parking_fee" && call.Arguments["duration_minutes"] is not null)
+        if (fromNow is { } untilThen && (call.Name == "prepare_reservation" || (call.Name == "estimate_parking_fee" && call.Arguments["duration_minutes"] is not null)))
         {
             var args = call.Arguments.DeepClone().AsObject();
             if (call.Name == "prepare_reservation") args["start_time"] = $"{untilThen.Start:yyyy-MM-dd'T'HH:mm}";

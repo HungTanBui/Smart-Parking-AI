@@ -210,7 +210,7 @@ public sealed class AssistantOrchestrator
                 : profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
                 : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct, previousReply)
-                  ?? await ServerAnswerAsync(input.Message, previousReply, context, ct);
+                  ?? await ServerAnswerAsync(input.Message, previousReply, context, conversation.Slots.Flow == TaskFlow.Reservation, ct);
             result.PendingActions.AddRange(bookingDrafts);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
@@ -492,7 +492,7 @@ public sealed class AssistantOrchestrator
             // Lots are cached for a few seconds by the Backend client and were just read by the did-you-mean check; vehicles are not cached
             var lots = await _backend.GetParkingLotsAsync(ct);
             var vehicles = SlotUpdater.MayNameVehicle(committed, message) ? await _backend.GetUserVehiclesAsync(userId, ct) : null;
-            return new(SlotUpdater.Apply(committed, message, context.Now, lots, vehicles, history), lots, vehicles);
+            return new(SlotUpdater.Apply(committed, message, context.Now, lots, vehicles, history, context.Location), lots, vehicles);
         }
         // Shadow mode must not change a turn: even an expired session is left to the calls that answer the user
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -545,7 +545,7 @@ public sealed class AssistantOrchestrator
     }
 
     /// <summary>Questions the server answers from Backend data (spot suggestion, floors, prices of a lot); a Backend failure leaves them to the model.</summary>
-    private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
+    private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, bool inBookingFlow, CancellationToken ct)
     {
         var lotFact = LotFactsQuestion.Requested(message);
         try
@@ -554,7 +554,7 @@ public sealed class AssistantOrchestrator
             if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
             if (FloorQuestion.IsAsked(message, previousReply) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct), previousReply) is { } floors)
                 return new ServerAnswer(floors);
-            if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct) is { } price) return price;
+            if (await PriceQuestion.AnswerAsync(message, previousReply, _backend, context.Now, ct, inBookingFlow) is { } price) return price;
             if (LotComparison.Answer(message, await _backend.GetParkingLotsAsync(ct)) is { } comparison) return new ServerAnswer(comparison);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)

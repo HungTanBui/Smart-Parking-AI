@@ -727,4 +727,40 @@ public class SlotUpdaterTests
         Assert.DoesNotContain("51G", desc);
         Assert.DoesNotContain("777", desc);
     }
+
+    [Fact]
+    public void Booking_turn_with_near_landmark_ev_and_from_now_fills_lot_plate_and_time()
+    {
+        var farLot = Lot(1, "Bãi xe nhiều tầng A") with { Latitude = 10.77, Longitude = 106.66 };
+        var nearFTown = Lot(5, "Bãi xe ngoài trời D") with { Latitude = 10.84, Longitude = 106.79 };
+        var lateNight = new DateTimeOffset(2026, 12, 4, 1, 28, 0, TimeSpan.FromHours(7));
+        var started = new TaskSlots { Flow = TaskFlow.Reservation, Turn = 1, Asked = AskedSlot.Vehicle };
+
+        var updated = SlotUpdater.Apply(started, "bãi gần fpt software f town 1, xe điện của tôi, từ bây giờ đến 6h sáng",
+            lateNight, [farLot, nearFTown], Vehicles);
+
+        Assert.Equal(5, updated.LotId?.Value);
+        Assert.Equal("30A-678.90", updated.Plate?.Value);
+        Assert.True(updated.PlateVerified);
+        Assert.True(updated.StartNow);
+        Assert.Equal(new TimeOnly(1, 30), updated.Start?.Value);
+        Assert.Equal(270, updated.DurationMinutes?.Value);
+    }
+
+    [Fact]
+    public void Booking_turn_with_nearest_lot_and_gps_fills_lot_while_non_booking_keeps_side_browse()
+    {
+        var farLot = Lot(1, "Bãi xe nhiều tầng A") with { Latitude = 10.77, Longitude = 106.66 };
+        var nearLot = Lot(5, "Bãi xe ngoài trời D") with { Latitude = 10.80, Longitude = 106.72 };
+        var gps = new SmartParking.Assistant.Domain.ValueObjects.GeoPoint(10.805, 106.725);
+        var started = new TaskSlots { Flow = TaskFlow.Reservation, Turn = 2 };
+
+        var booking = SlotUpdater.Apply(started, "bãi gần nhất", Now, [farLot, nearLot], Vehicles, location: gps);
+        var browse = SlotUpdater.Apply(new TaskSlots(), "bãi gần fpt software f town 1", Now, [farLot, nearLot], Vehicles, location: gps);
+
+        Assert.Equal(5, booking.LotId?.Value);
+        Assert.Equal(TaskFlow.Reservation, booking.Flow);
+        Assert.Equal(TaskFlow.None, browse.Flow);
+        Assert.Null(browse.LotId);
+    }
 }

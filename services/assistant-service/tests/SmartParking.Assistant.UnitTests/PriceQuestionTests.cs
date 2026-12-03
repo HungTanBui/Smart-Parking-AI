@@ -255,4 +255,19 @@ public class PriceQuestionTests
         // Without an earlier fee reply the length alone stays with the model
         Assert.Null(await PriceQuestion.AnswerAsync(message, "Số dư ví của bạn hiện là **20.000đ**.", backend, Morning, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Bare_from_now_in_booking_flow_is_left_for_the_reservation_unless_price_is_asked()
+    {
+        var lotD = Lot(4, "Bãi xe ngoài trời D", "30.000đ cho 90 phút đầu");
+        var backend = WithLots([lotD], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, lotD.Name, 270, 110_000, ["110.000đ"])));
+
+        var suppressed = await PriceQuestion.AnswerAsync("từ bây giờ đến 6h sáng",
+            "Gợi ý cho bạn: Bãi xe ngoài trời D.", backend, Morning, CancellationToken.None, inBookingFlow: true);
+        var askedPrice = await PriceQuestion.AnswerAsync("từ bây giờ đến 6h sáng hết bao nhiêu tiền?",
+            "Gợi ý cho bạn: Bãi xe ngoài trời D.", backend, Morning, CancellationToken.None, inBookingFlow: true);
+
+        Assert.Null(suppressed);
+        Assert.Contains("110.000đ", askedPrice?.Reply);
+    }
 }
