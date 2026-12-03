@@ -1,0 +1,80 @@
+# AI group – Assistant Service + Ollama (self-hosted LLM) + Vision Service (licence plate recognition).
+#   docker compose up -d --build
+#   docker compose exec ollama ollama create smartparking-qwen-v7-step260 -f /models/Modelfile   # .gguf file goes in ./models
+#   docker compose --profile tunnel up -d                  # (optional) public HTTPS link via Cloudflare Tunnel
+# Full guide: docs/deploy-assistant.md
+# Secrets come from environment variables / the .env file (NEVER committed): AZURE_SPEECH_KEY, SERPAPI_API_KEY, JWT_PUBLIC_KEY_PEM / JWT_SIGNING_KEY, VISION_API_KEY, LLM_API_KEY.
+services:
+  assistant:
+    build: ./services/assistant-service
+    ports:
+      - "5006:8080"
+    environment:
+      # Production: API only. Demo: adds the /demo test page, Swagger, sample-user picker (ONLY with the mock Backend).
+      ASPNETCORE_ENVIRONMENT: ${ASSISTANT_ENVIRONMENT:-Production}
+      Llm__Providers__0: Local
+      # Empty = the local ollama container. Cloud GPU (no model download): see docs/HUONG_DAN_AI.md section 12.
+      LocalLlm__BaseUrl: ${LOCAL_LLM_BASE_URL:-http://ollama:11434/v1/}
+      LocalLlm__ApiKey: ${LLM_API_KEY:-}
+      LocalLlm__Model: ${LOCAL_LLM_MODEL:-smartparking-qwen-v7-step260}
+      Assistant__ExtendedTools: ${ASSISTANT_EXTENDED_TOOLS:-true}   # v6+: account tools, lot sorting/filters; model v3 → false
+      AzureSpeech__Key: ${AZURE_SPEECH_KEY:-}
+      AzureSpeech__Region: ${AZURE_SPEECH_REGION:-southeastasia}
+      Piper__BaseUrl: http://piper:5002/
+      SerpApi__ApiKey: ${SERPAPI_API_KEY:-}
+      Jwt__PublicKeyPem: ${JWT_PUBLIC_KEY_PEM:-}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-}
+      Cors__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      # localhost inside the container is the container itself; the BE Gateway runs on the host (port 8080 on Sprint3)
+      Backend__BaseUrl: ${BACKEND_BASE_URL:-http://host.docker.internal:8080/}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Docker Desktop has it built in; Linux needs this line
+    depends_on:
+      - ollama
+      - piper
+    restart: unless-stopped
+
+  # Self-hosted Vietnamese voice (free, unlimited) – the step after Azure in the TTS chain. No port exposed.
+  piper:
+    build: ./services/assistant-service/tts/piper
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "127.0.0.1:11434:11434"     # host-only – Ollama has no authentication
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h        # keep the model in RAM so the first question after 5 idle minutes doesn't reload it
+      OLLAMA_NUM_PARALLEL: 2        # 2 KV cache slots: both text and voice channel prompts stay cached (Assistant:WarmUpOnStartup)
+    volumes:
+      - ollama:/root/.ollama
+      - ./models:/models:ro         # fine-tuned .gguf + Modelfile (see models/Modelfile)
+    restart: unless-stopped
+
+  # Free public HTTPS link (no account/domain needed) – browser microphone & GPS require HTTPS.
+  # Runs only with the profile: docker compose --profile tunnel up -d; get the link: docker compose logs tunnel | grep trycloudflare
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --url http://assistant:8080
+    depends_on:
+      - assistant
+    profiles: ["tunnel"]
+    restart: unless-stopped
+
+  vision:
+    build: ./services/vision-service     # ONNX Runtime, no PyTorch – see services/vision-service/Dockerfile
+    ports:
+      - "5005:5005"     # backend (Session, Parking, Vehicle) calls the vision-service on 5005; 5001 is Identity
+    environment:
+      VISION_API_KEY: ${VISION_API_KEY:-}
+      VISION_CORS_ORIGINS: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      VISION_AUTO_ACCEPT_CONFIDENCE: ${VISION_AUTO_ACCEPT_CONFIDENCE:-0.90}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5005/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  ollama:

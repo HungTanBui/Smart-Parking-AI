@@ -1,0 +1,120 @@
+// AI Assistant proposal for smart-parking-backend/.../Protos/booking.proto (original: commit 58872ce).
+// No [AI] = unchanged from the original. [AI] only adds new rpcs/fields.
+//
+// Reserving / cancelling from the assistant is ALWAYS 2 steps: Validate/Preview write NOTHING (the assistant drafts for the user to review);
+// Create/Cancel are called only after the user taps "Confirm" on screen – the model never calls them itself.
+// user_id always comes from the JWT on the assistant side, never from what the user says.
+syntax = "proto3";
+
+option csharp_namespace = "SmartParking.Shared.Grpc.Booking";
+
+package booking;
+
+service BookingGrpc {
+  rpc GetBookingById (GetBookingByIdRequest) returns (GetBookingByIdResponse);
+  rpc GetActiveBookingByUser (GetActiveBookingByUserRequest) returns (GetBookingByIdResponse);
+
+  // [AI] get_my_reservations, find_my_car (one person may have several cars / bookings – the rpc above returns only 1).
+  rpc ListBookingsByUser (ListBookingsByUserRequest) returns (ListBookingsByUserResponse);
+  // [AI] prepare_reservation → draft. Checks every rule CreateBooking does but writes NOTHING.
+  rpc ValidateBooking (CreateBookingRequest) returns (ValidateBookingResponse);
+  // [AI] Only after the user taps Confirm.
+  rpc CreateBooking (CreateBookingRequest) returns (CreateBookingResponse);
+  // [AI] prepare_cancellation → preview of the refund % (US-4.3). Writes NOTHING.
+  rpc PreviewCancellation (CancelBookingRequest) returns (CancellationResponse);
+  // [AI] Only after the user taps Confirm.
+  rpc CancelBooking (CancelBookingRequest) returns (CancellationResponse);
+}
+
+message GetBookingByIdRequest {
+  string booking_id = 1;
+}
+
+message GetActiveBookingByUserRequest {
+  string user_id = 1;
+}
+
+message GetBookingByIdResponse {
+  string booking_id = 1;
+  string user_id = 2;
+  string parking_lot_id = 3;
+  string slot_id = 4;
+  string vehicle_id = 5;
+  string status = 6;
+  string check_in_time = 7;
+  string check_out_time = 8;
+  double fee = 9;
+
+  // [AI] So the assistant can answer without calling 3 other services per booking.
+  string parking_lot_name = 10;
+  string license_plate = 11;
+  string floor = 12;              // "Tầng hầm B1"
+  string slot_number = 13;        // "B1-A02"
+  string start_time = 14;         // booked time (ISO 8601 with offset)
+  int32 duration_minutes = 15;
+  string hold_expires_at = 16;    // awaiting payment: when the hold expires (US-4.3, 15 minutes)
+  bool is_paid = 17;
+  int64 fee_vnd = 18;             // replaces the `fee` double: money is integer VND
+  SpotObservation camera = 19;    // V1: where the parking-area camera sees the car (vision-service spots/analyze)
+}
+
+// ───────────────────────────── [AI] ─────────────────────────────
+
+message SpotObservation {
+  string slot_number = 1;         // spot where the camera sees the car (may differ from the assigned slot_number)
+  string status = 2;              // vision's SpotStatus: Ok | Unexpected | WrongVehicle | WrongType | Unverified
+  string observed_at = 3;
+}
+
+message ListBookingsByUserRequest {
+  string user_id = 1;
+  repeated string statuses = 2;   // empty = PendingPayment, Confirmed, CheckedIn
+}
+
+message ListBookingsByUserResponse {
+  repeated GetBookingByIdResponse bookings = 1;
+}
+
+message CreateBookingRequest {
+  string user_id = 1;
+  string parking_lot_id = 2;
+  string license_plate = 3;       // the assistant has the plate the user chose; the Backend looks up vehicle_id
+  string start_time = 4;          // ISO 8601 with offset
+  int32 duration_minutes = 5;
+  string source = 6;              // "assistant" | "app" – audit log (US-8.5)
+  string idempotency_key = 7;     // tapping Confirm twice doesn't create two bookings
+}
+
+// Business error codes shared by ValidateBooking / CreateBooking:
+// LOT_NOT_FOUND, LOT_FULL, SLOT_TAKEN, VEHICLE_NOT_OWNED, VEHICLE_TYPE_NOT_SUPPORTED, START_IN_PAST, START_TOO_FAR,
+// OUTSIDE_OPERATING_HOURS, OVERLAPPING_RESERVATION, DURATION_TOO_SHORT, DURATION_TOO_LONG,
+// ACCOUNT_LOCKED_UNPAID (US-6.3), KYC_REQUIRED (US-4.4).
+message ValidateBookingResponse {
+  bool is_valid = 1;
+  string error_code = 2;
+  string message = 3;             // Vietnamese, readable by the user
+  int64 estimated_fee_vnd = 4;
+  string end_time = 5;
+}
+
+message CreateBookingResponse {
+  bool success = 1;
+  string error_code = 2;
+  string message = 3;
+  GetBookingByIdResponse booking = 4;
+}
+
+message CancelBookingRequest {
+  string booking_id = 1;
+  string user_id = 2;             // the Backend checks the booking belongs to this user
+  string source = 3;
+}
+
+// Errors: BOOKING_NOT_FOUND ("doesn't exist" and "belongs to someone else" look the same), BOOKING_NOT_CANCELLABLE.
+message CancellationResponse {
+  bool success = 1;
+  string error_code = 2;
+  string message = 3;
+  int32 refund_percent = 4;       // 100 when cancelled more than 1 hour before the start (US-4.3)
+  int64 refund_amount_vnd = 5;
+}

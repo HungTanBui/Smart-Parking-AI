@@ -1,0 +1,21 @@
+# SonarQube Community chạy local cho các script sonar-scan.bat (vision-service, assistant-service, backend).
+#   Bật:  docker compose -f docker-compose.sonarqube.yml up -d    -> http://localhost:9000 (lần đầu admin/admin, đổi mật khẩu)
+#   Tắt:  docker compose -f docker-compose.sonarqube.yml down      (dữ liệu giữ trong volume)
+# Tạo token: My Account -> Security -> Generate Token, rồi chạy sonar-scan.bat <token>.
+services:
+  sonarqube:
+    image: sonarqube:community
+    ports:
+      - "9000:9000"
+    environment:
+      # Dùng H2 nhúng cho máy dev; không dùng cho môi trường thật
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+
+volumes:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:

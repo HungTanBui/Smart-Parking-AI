@@ -1,0 +1,13 @@
+# Self-hosted model for the Smart Parking Assistant (Ollama).
+# Create: ollama create smartparking-qwen -f Modelfile
+# Use:    LocalLlm:Model = "smartparking-qwen"
+#
+# Pick the base model by hardware:
+#   - CPU-only laptop (e.g. Ryzen 5 5625U, 16 GB RAM): qwen2.5:3b  (~2 GB, faster, weaker at tool calling)
+#   - GPU >= 8 GB VRAM or a server:                    qwen2.5:7b  (~4.7 GB, best balance)
+#   - After LoRA fine-tuning: replace FROM with the exported GGUF, e.g.  FROM ./smartparking-qwen-q4_k_m.gguf
+FROM qwen2.5:7b
+
+# By default Ollama uses a 2048–4096 token context – not enough for the system prompt + ~12 tools + conversation history.
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.2

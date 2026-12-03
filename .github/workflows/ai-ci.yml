@@ -1,0 +1,60 @@
+
+name: Smart Parking AI CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - "**"
+
+permissions:
+  contents: read
+
+jobs:
+  assistant-tests:
+    name: Assistant - Build and Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run Assistant unit tests
+        run: |
+          dotnet test services/assistant-service/tests/SmartParking.Assistant.UnitTests/SmartParking.Assistant.UnitTests.csproj \
+            --configuration Release
+
+      - name: Build Assistant Docker image
+        run: |
+          docker build \
+            -t smart-parking-assistant-ci:test \
+            services/assistant-service
+
+  vision-tests:
+    name: Vision - Tests and Docker Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Vision Docker image
+        run: |
+          docker build \
+            --tag smart-parking-vision-ci:test \
+            services/vision-service
+
+      - name: Run Vision tests
+        run: |
+          docker run --rm --user root \
+            --volume "$GITHUB_WORKSPACE/services/vision-service:/src" \
+            --workdir /src \
+            smart-parking-vision-ci:test \
+            sh -lc "pip install --no-cache-dir pytest==8.4.2 httpx==0.28.1 && python -m pytest"

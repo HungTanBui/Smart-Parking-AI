@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+data/
+eval/
+tests/
+training/
+dataset/
+*.pyc
+*.pt
+models/*.pt
+Dockerfile

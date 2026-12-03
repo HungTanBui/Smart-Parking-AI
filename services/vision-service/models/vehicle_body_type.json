@@ -1,0 +1,45 @@
+{
+ "labels": [
+  "Sedan",
+  "SUV",
+  "Hatchback",
+  "Pickup",
+  "Van"
+ ],
+ "input": [
+  224,
+  224
+ ],
+ "mean": [
+  0.485,
+  0.456,
+  0.406
+ ],
+ "std": [
+  0.229,
+  0.224,
+  0.225
+ ],
+ "test_accuracy": 0.9579,
+ "test_accuracy_by_type": {
+  "Sedan": 0.98,
+  "SUV": 0.954,
+  "Hatchback": 0.83,
+  "Pickup": 0.987,
+  "Van": 0.951
+ },
+ "train_counts": {
+  "SUV": 1437,
+  "Sedan": 4031,
+  "Hatchback": 807,
+  "Pickup": 761,
+  "Van": 541
+ },
+ "vn_train_counts": {
+  "Sedan": 17,
+  "SUV": 15,
+  "Hatchback": 27,
+  "Pickup": 3,
+  "Van": 5
+ }
+}

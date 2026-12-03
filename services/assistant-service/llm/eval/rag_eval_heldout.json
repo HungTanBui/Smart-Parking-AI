@@ -1,0 +1,62 @@
+﻿[
+  {
+    "id": "heldout_reservation_01",
+    "question": "Mình đặt chỗ trước được không, giữ chỗ lúc thanh toán bao lâu vậy?",
+    "topic": null,
+    "expectTopic": "reservation"
+  },
+  {
+    "id": "heldout_cancellation_01",
+    "question": "Hủy booking rồi thì tiền có được hoàn lại không ạ?",
+    "topic": null,
+    "expectTopic": "cancellation"
+  },
+  {
+    "id": "heldout_pricing_01",
+    "question": "phi gui xe tinh theo gio hay theo luot, gio cao diem co tang gia khong?",
+    "topic": null,
+    "expectTopic": "pricing"
+  },
+  {
+    "id": "heldout_grace_period_01",
+    "question": "Vừa chạy vào bãi mà ra liền thì có mất phí không, được miễn mấy phút?",
+    "topic": null,
+    "expectTopic": "grace_period"
+  },
+  {
+    "id": "heldout_overnight_01",
+    "question": "Gui xe qua dem thi phi tinh sao vay?",
+    "topic": null,
+    "expectTopic": "overnight"
+  },
+  {
+    "id": "heldout_payment_01",
+    "question": "Có thể trả phí bằng cách nào, lỡ chưa thanh toán thì sao?",
+    "topic": null,
+    "expectTopic": "payment"
+  },
+  {
+    "id": "heldout_privacy_01",
+    "question": "ứng dụng bảo vệ thông tin cá nhân và dữ liệu xe của mình thế nào?",
+    "topic": null,
+    "expectTopic": "privacy"
+  },
+  {
+    "id": "heldout_app_out_of_scope_01",
+    "question": "Mình đổi số điện thoại đăng nhập ở đâu vậy?",
+    "topic": null,
+    "expectTopic": null
+  },
+  {
+    "id": "heldout_app_out_of_scope_02",
+    "question": "Ứng dụng có hỗ trợ bật thông báo khi có khuyến mãi không?",
+    "topic": null,
+    "expectTopic": null
+  },
+  {
+    "id": "heldout_app_out_of_scope_03",
+    "question": "Tôi quên mật khẩu thì lấy lại tài khoản bằng cách nào?",
+    "topic": null,
+    "expectTopic": null
+  }
+]

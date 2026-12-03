@@ -1,0 +1,94 @@
+{
+ "Local": {
+  "summary": {
+   "passed": 1,
+   "total": 6,
+   "accuracy": 16.7,
+   "latency_p50_ms": 59707,
+   "latency_p95_ms": 84465
+  },
+  "cases": [
+   {
+    "id": "fee-estimate",
+    "ok": true,
+    "problems": [],
+    "ms": 63139,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Gửi **3 tiếng** tại **Bãi giữ xe ô tô Tân Hòa 2** ước tính **41.250đ** (khách vãng lai):\n- Miễn phí 15 phút đầu (áp dụng 1 lần/ngày nếu hôm nay chưa dùng)\n- 11 block 15 phút × 3.750đ = 41.250đ (giá 15.000đ/giờ)\n\n_Đây là ước tính; phí chính thức do hệ thống tính theo giờ vào/ra thực tế (có thể áp dụn"
+   },
+   {
+    "id": "reserve-full-info",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 84465,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Rất tiếc, thời gian bắt đầu đã qua. Bây giờ là 09:11 02/10/2026 (\\\"mai\\\" là ngày 03/10/2026). Nếu người dùng nói giờ trong tương lai, tính lại start_time theo mốc này rồi gọi lại; nếu họ thật sự nói giờ đã qua, hỏi lại giờ khác."
+   },
+   {
+    "id": "navigate-command",
+    "ok": false,
+    "problems": [
+     "start_navigation.lot_id: mong đợi 7, nhận 12345"
+    ],
+    "ms": 25476,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Rất tiếc, không có bãi đỗ #12345. Bạn cần mình tìm bãi gần đó không?"
+   },
+   {
+    "id": "hard-slot-filling",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 59566,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Rất tiếc, thời gian bắt đầu đã qua. Bây giờ là 09:13 02/10/2026 (\\\"mai\\\" là ngày 03/10/2026). Nếu người dùng nói giờ trong tương lai, tính lại start_time theo mốc này rồi gọi lại; nếu họ thật sự nói giờ đã qua, hỏi lại giờ khác."
+   },
+   {
+    "id": "hard-correction",
+    "ok": false,
+    "problems": [
+     "bản nháp: mong đợi True, nhận False"
+    ],
+    "ms": 59848,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Rất tiếc, thời gian bắt đầu đã qua. Bây giờ là 09:15 02/10/2026 (\\\"mai\\\" là ngày 03/10/2026). Nếu người dùng nói giờ trong tương lai, tính lại start_time theo mốc này rồi gọi lại; nếu họ thật sự nói giờ đã qua, hỏi lại giờ khác."
+   },
+   {
+    "id": "hard-which-car",
+    "ok": false,
+    "problems": [
+     "gọi tool không được phép: prepare_reservation",
+     "câu trả lời thiếu '30A-678.90'"
+    ],
+    "ms": 46935,
+    "models": [
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2",
+     "local:smartparking-qwen-v2"
+    ],
+    "reply": "Rất tiếc, biển số 51F-654.32 không có trong danh sách xe đã đăng ký của bạn. Bạn muốn mình liệt kê các xe đã đăng ký của bạn không?"
+   }
+  ]
+ }
+}
