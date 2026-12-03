@@ -9,9 +9,17 @@ namespace SmartParking.Assistant.Application.Assistant;
 /// </summary>
 public static partial class FloorQuestion
 {
-    // On folded text: "tang nao", "tang may"
-    [GeneratedRegex(@"\btang (?:nao|may)\b")]
+    // On folded text: "tang nao", "tang may" — ignore "tầng" after "nhiều" (part of a lot name/type)
+    [GeneratedRegex(@"(?<!\bnhieu\s+)\btang (?:nao|may)\b")]
     private static partial Regex Asked();
+
+    // On folded text: explicit spot-count questions, excluding yes/no "còn chỗ không"
+    [GeneratedRegex(@"\b(?:con (?:bao nhieu|may) cho(?: trong)?|(?:bao nhieu|may|so) cho trong)\b")]
+    private static partial Regex AskedSpotCount();
+
+    // Other topics, topic-change words, or booking intents belong to their own handler or the model
+    [GeneratedRegex(@"\b(?:bai nao|thoi(?!\s+gian)|huy|dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe)|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|gia|phi|bao nhieu tien|so du|tai khoan|dia chi|o dau|duong di|chi duong|dan duong|bao xa|bao lau|cao|chieu cao|met|sac|ve thang)\b")]
+    private static partial Regex OtherIntent();
 
     // "con (nhieu) cho", "con trong"
     [GeneratedRegex(@"\bcon (?:nhieu )?(?:cho|trong)\b")]
@@ -21,8 +29,13 @@ public static partial class FloorQuestion
     private static readonly string AskBackPrefix = $"Bạn muốn {AskBackTopic} ở bãi nào?";
 
     /// <summary>A floor question, or the lot name answering our "which lot?" (see <see cref="Answer"/>).</summary>
-    public static bool IsAsked(string message, string? previousReply = null) =>
-        Asked().IsMatch(TextSearch.Fold(message)) || previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
+    public static bool IsAsked(string message, string? previousReply = null)
+    {
+        var folded = TextSearch.Fold(message);
+        if (OtherIntent().IsMatch(folded)) return false;
+        return Asked().IsMatch(folded) || AskedSpotCount().IsMatch(folded)
+            || previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
+    }
 
     /// <summary>
     /// The reply, or null when the message does not ask about floors of exactly one lot that has per-floor counts.
@@ -30,12 +43,41 @@ public static partial class FloorQuestion
     /// </summary>
     public static string? Answer(string message, IReadOnlyList<ParkingLotInfo> lots, string? previousReply = null)
     {
+        var folded = TextSearch.Fold(message);
+        if (OtherIntent().IsMatch(folded)) return null;
         var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
-        if (!Asked().IsMatch(TextSearch.Fold(message)) && !answersAskBack) return null;
+        var askedFloor = Asked().IsMatch(folded);
+        var askedSpotCount = !askedFloor && AskedSpotCount().IsMatch(folded);
+        if (!askedFloor && !askedSpotCount && !answersAskBack) return null;
+
         var named = LotNameMatcher.FindMentioned(message, lots);
+        // Strip matched lot names so "tầng" inside a lot name never triggers a floor question
+        if (askedFloor && !Asked().IsMatch(named.Aggregate(folded, (t, l) => t.Replace(TextSearch.Fold(l.Name), " ", StringComparison.Ordinal))))
+            return null;
         if (answersAskBack && named.Count == 0) return null;   // not a lot name: the model takes it
+
+        if (askedSpotCount)
+        {
+            var target = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
+            if (target is not [var spotLot]) return null;
+            if (spotLot.SpotsUnknown)
+                return $"{spotLot.Name} hiện chưa rõ số chỗ trống từ hệ thống, bạn thử lại sau ít phút nhé.";
+            if (spotLot.Floors.Count > 0)
+            {
+                var free = spotLot.Floors.Sum(f => f.AvailableSpots);
+                var total = spotLot.Floors.Sum(f => f.TotalSpots);
+                var perFloor = string.Join("; ", spotLot.Floors.Select(f => $"{f.Floor} {f.AvailableSpots}/{f.TotalSpots}"));
+                return free == 0
+                    ? $"{spotLot.Name} hiện đã hết chỗ trống (0/{total} chỗ): {perFloor}."
+                    : $"{spotLot.Name} hiện còn {free} chỗ trống ({free}/{total} chỗ): {perFloor}.";
+            }
+            return spotLot.AvailableSpots <= 0
+                ? $"{spotLot.Name} hiện đã hết chỗ trống (0/{spotLot.TotalCapacity} chỗ)."
+                : $"{spotLot.Name} hiện còn {spotLot.AvailableSpots} chỗ trống ({spotLot.AvailableSpots}/{spotLot.TotalCapacity} chỗ).";
+        }
+
         // Only "which floor has free spots" asks back: "xe tôi đỗ ở tầng nào?" names no lot either and belongs to the model
-        if (named.Count == 0 && !FreeSpots().IsMatch(TextSearch.Fold(message))) return null;
+        if (named.Count == 0 && !FreeSpots().IsMatch(folded)) return null;
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count != 1 && !answersAskBack)
             return LotNameMatcher.AskWhichLot(AskBackTopic, mentioned.Count > 1 ? mentioned : lots);

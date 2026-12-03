@@ -15,6 +15,12 @@ public sealed class Conversation(string id, string? userId)
 
     public Dictionary<string, PendingAction> PendingActions { get; } = new();
 
+    /// <summary>Drafts replaced by a corrected one: their card still shows on screen, so a tap must say so instead of booking.</summary>
+    public List<string> SupersededDrafts { get; } = [];
+
+    /// <summary>Reservation drafts shown by the previous chat turn – the ones a correction in this turn replaces.</summary>
+    public IReadOnlyList<string> PreviousTurnDrafts { get; set; } = [];
+
     /// <summary>A draft of this conversation was really executed (Confirm button): only then may a reply say a booking succeeded.</summary>
     public bool HasConfirmedAction { get; set; }
 
@@ -44,6 +50,14 @@ public sealed class Conversation(string id, string? userId)
 
         while (PendingActions.Count > MaxPendingActions)
             PendingActions.Remove(PendingActions.Values.MinBy(a => a.ExpiresAt)!.Id);
+    }
+
+    /// <summary>Takes the draft off the open list and remembers it as replaced (only the latest few: cards older than that expired).</summary>
+    public void Supersede(string actionId)
+    {
+        if (!PendingActions.Remove(actionId)) return;
+        SupersededDrafts.Add(actionId);
+        if (SupersededDrafts.Count > 2 * MaxPendingActions) SupersededDrafts.RemoveAt(0);
     }
 
 }

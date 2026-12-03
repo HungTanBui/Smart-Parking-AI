@@ -54,8 +54,12 @@ public class ApiExceptionHandlerTests(ApiExceptionHandlerTests.Factory factory) 
         public string Name => "Local";
         public bool IsConfigured => true;
 
-        public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken ct) =>
-            Task.FromResult(new LlmResponse { Message = LlmMessage.Assistant("Bạn thử lại sau ít phút nhé."), Model = "local:scripted", FinishReason = "stop" });
+        /// <summary>Set → the next turns fail with it outside any LLM error handling (an unexpected bug).</summary>
+        public Func<Exception>? Throw { get; set; }
+
+        public Task<LlmResponse> GenerateAsync(LlmRequest request, CancellationToken ct) => Throw is { } fail
+            ? Task.FromException<LlmResponse>(fail())
+            : Task.FromResult(new LlmResponse { Message = LlmMessage.Assistant("Bạn thử lại sau ít phút nhé."), Model = "local:scripted", FinishReason = "stop" });
     }
 
     public class FaultingBackend : DispatchProxy
@@ -98,12 +102,28 @@ public class ApiExceptionHandlerTests(ApiExceptionHandlerTests.Factory factory) 
         Assert.Equal("Thao tác quá nhanh.", body.GetProperty("message").GetString());
     }
 
+    // Review 02/12 (C6): a Parking outage in the directions guard no longer fails the turn – the model's answer is kept – so the
+    // sanitized 500 is now reached through an unexpected failure the server does not handle (here: the LLM client).
+    [Fact]
+    public async Task Chat_keeps_the_answer_when_the_directions_guard_cannot_load_lots()
+    {
+        factory.BackendProxy.NextException = () => new HttpRequestException("Sensitive internal connection failure");
+
+        var response = await factory.CreateClient().PostAsJsonAsync("/api/assistant/chat", new { message = TextQuestion, location = new { latitude = 10.77, longitude = 106.70 } });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("Sensitive internal", await response.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Chat_maps_unexpected_exception_to_500_INTERNAL_ERROR_without_leaking_details()
     {
         factory.BackendProxy.NextException = () => new InvalidOperationException("Sensitive internal connection failure");
+        factory.Llm.Throw = () => new InvalidOperationException("Sensitive internal connection failure");
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/assistant/chat", new { message = TextQuestion, location = new { latitude = 10.77, longitude = 106.70 } });
+        HttpResponseMessage response;
+        try { response = await factory.CreateClient().PostAsJsonAsync("/api/assistant/chat", new { message = TextQuestion, location = new { latitude = 10.77, longitude = 106.70 } }); }
+        finally { factory.Llm.Throw = null; }
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         var raw = await response.Content.ReadAsStringAsync();

@@ -215,7 +215,8 @@ public sealed class HybridParkingBackendClient(
             return BackendResult<MonthlyPassInfo>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
         var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
-            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn.");
+            // Never echo an unowned plate back to the user.
+            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", "Biển số này chưa có trong danh sách xe của bạn.");
         var body = new
         {
             ParkingLotId = guid,
@@ -539,9 +540,10 @@ public sealed class HybridParkingBackendClient(
         var vehicles = await GetUserVehiclesAsync(userId, ct);
         var vehicle = vehicles.FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
+            // Never echo an unowned plate; listing the user's own registered plates is safe.
             return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", vehicles.Count == 0
                 ? "Bạn chưa đăng ký xe nào nên mình chưa đặt chỗ được. Bạn thêm xe ở mục \"Xe của tôi\" trước nhé."
-                : $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
+                : $"Biển số bạn nhập chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
                   $"{string.Join(", ", vehicles.Select(v => v.PlateNumber))}). Bạn trả lời bằng một biển số trong số đó, hoặc thêm xe ở mục \"Xe của tôi\".");
         if (!lot.VehicleTypes.Contains(vehicle.VehicleType))
             return BackendResult<ReservationDraft>.Fail("VEHICLE_TYPE_NOT_ACCEPTED",

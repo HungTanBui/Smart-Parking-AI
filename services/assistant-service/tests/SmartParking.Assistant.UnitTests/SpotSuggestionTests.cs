@@ -216,9 +216,9 @@ public class SpotSuggestionTests
     [Theory]
     [InlineData("Gợi ý chỗ đỗ tối ưu cho mình")]
     [InlineData("chọn giúp mình một chỗ đỗ")]
-    public async Task A_slot_request_without_a_lot_asks_which_lot(string message)
+    public async Task A_slot_request_without_a_lot_picks_the_open_lot_with_most_free_spots(string message)
     {
-        // Arrange
+        // Arrange: no GPS; lot C has more free spots than lot A
         var context = new SmartParking.Assistant.Application.Tools.ToolContext
         {
             ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
@@ -229,9 +229,36 @@ public class SpotSuggestionTests
         var answer = await SpotSuggestion.AnswerAsync(message, null, context, backend, NullLogger.Instance, CancellationToken.None);
 
         // Assert
-        Assert.NotNull(answer);
-        Assert.Null(answer.Action);
-        Assert.Equal("Bạn muốn đỗ xe ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**. Bạn nhắn tên bãi giúp mình nhé.", answer.Reply);
+        Assert.NotNull(answer?.Action);
+        Assert.StartsWith("Bạn chưa chọn bãi nên mình chọn **Bãi xe ngầm C**, bãi đang mở còn nhiều chỗ trống nhất (80 chỗ).", answer.Reply);
+    }
+
+    [Fact]
+    public async Task A_slot_request_without_a_lot_asks_which_lot_when_none_has_a_free_spot()
+    {
+        // Arrange
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        var backend = System.Reflection.DispatchProxy.Create<IParkingBackendClient, FullLotsBackend>();
+
+        // Act
+        var answer = await SpotSuggestion.AnswerAsync("Gợi ý chỗ đỗ tối ưu cho mình", null, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert
+        Assert.Null(answer?.Action);
+        Assert.Equal("Bạn muốn đỗ xe ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**. Bạn nhắn tên bãi giúp mình nhé.", answer?.Reply);
+    }
+
+    public class FullLotsBackend : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            nameof(IParkingBackendClient.GetParkingLotsAsync) =>
+                Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA with { AvailableSpots = 0 }, LotC with { AvailableSpots = 0 }]),
+            _ => throw new InvalidOperationException($"{method?.Name} must not be called")
+        };
     }
 
     [Fact]
@@ -258,7 +285,7 @@ public class SpotSuggestionTests
     {
         protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args) => method?.Name switch
         {
-            nameof(IParkingBackendClient.GetParkingLotsAsync) => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotC]),
+            nameof(IParkingBackendClient.GetParkingLotsAsync) => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([LotA, LotC with { AvailableSpots = 80 }]),
             nameof(IParkingBackendClient.GetLotSlotsAsync) => Task.FromResult<IReadOnlyList<LotSlot>>([At("B-A01", -30, -24), At("B-E07", -10, 14)]),
             _ => throw new InvalidOperationException($"{method?.Name} must not be called")
         };
@@ -486,6 +513,34 @@ public class SpotSuggestionTests
         Assert.DoesNotContain("Bạn đăng nhập", pick.Reply);
         Assert.Contains("Gần cổng vào nhất trong các ô trống ở tầng này", pick.Reply);
     }
+
+    [Fact]
+    public async Task Topic_change_after_ask_back_returns_null_and_pick_lot_uses_absolute_free_spots_skipping_unknown()
+    {
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+        var askBack = SmartParking.Assistant.Application.Tools.ParkingLots.LotNameMatcher.AskWhichLot("đỗ xe", [LotA, LotC]);
+        var lots = new[]
+        {
+            LotA with { AvailableSpots = 380, TotalCapacity = 401 },
+            LotC with { AvailableSpots = 256, TotalCapacity = 258 },
+            LotA with { Id = 100_005, Code = "lot-unknown", Name = "Bãi xe D", AvailableSpots = 500, SpotsUnknown = true }
+        };
+        var backend = StubBackend.Over(
+            new SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient(
+                Microsoft.Extensions.Options.Options.Create(new SmartParking.Assistant.Infrastructure.Configuration.MockDataOptions { Seed = 42 }),
+                NullLogger<SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient>.Instance),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>(lots)),
+            (nameof(IParkingBackendClient.GetLotSlotsAsync), _ => Task.FromResult<IReadOnlyList<LotSlot>>([Slot("G-A01", 0)])));
+
+        Assert.Null(await SpotSuggestion.AnswerAsync("thôi lại về bãi xe nhiều tầng A", askBack, context, backend, NullLogger.Instance, CancellationToken.None));
+
+        var picked = await SpotSuggestion.AnswerAsync("Gợi ý chỗ đỗ tối ưu cho mình", null, context, backend, NullLogger.Instance, CancellationToken.None);
+        Assert.NotNull(picked?.Action);
+        Assert.StartsWith("Bạn chưa chọn bãi nên mình chọn **Bãi xe nhiều tầng A**, bãi đang mở còn nhiều chỗ trống nhất (380 chỗ).", picked!.Reply);
+    }
 }
 
 public class FloorQuestionTests
@@ -547,5 +602,75 @@ public class FloorQuestionTests
         // Assert
         Assert.True(asked);
         Assert.StartsWith("Ở Bãi xe Thảo Điền, **Tầng 1**", answer);
+    }
+
+    private static readonly ParkingLotInfo MultiStoreyA = new(100_003, "bai-a", "Bãi xe nhiều tầng A", "332 Tô Hiến Thành", 10.77, 106.66,
+        401, 380, 10000, 0, "24/7", true, false, true, true)
+    {
+        Floors =
+        [
+            new FloorAvailability("Tầng G", 80, 80),
+            new FloorAvailability("Tầng 1", 100, 100),
+            new FloorAvailability("Tầng 2", 100, 100),
+            new FloorAvailability("Tầng 3", 100, 100)
+        ]
+    };
+
+    private static readonly ParkingLotInfo UndergroundC = new(100_004, "bai-c", "Bãi xe ngầm C", "15 Lê Lợi", 10.77, 106.70,
+        258, 256, 20000, 0, "24/7", true, true, true, true)
+    {
+        Floors = [new FloorAvailability("Hầm B1", 128, 129), new FloorAvailability("Hầm B2", 128, 129)]
+    };
+
+    [Theory]
+    [InlineData("bãi nhiều tầng A cho xe cao tối đa bao nhiêu mét", null)]
+    [InlineData("bãi nhiều tầng nào còn chỗ?", null)]
+    [InlineData("còn bãi ngầm C thì sao?", "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.")]
+    [InlineData("thôi lại về bãi xe nhiều tầng A", null)]
+    [InlineData("thôi lại về bãi xe nhiều tầng A", "Bạn muốn xem tầng còn chỗ ở bãi nào? Hiện có: **Bãi xe nhiều tầng A**, **Bãi xe ngầm C**.")]
+    public void Lot_name_containing_tang_and_other_topics_are_not_intercepted(string message, string? previousReply)
+    {
+        Assert.False(FloorQuestion.IsAsked(message, previousReply));
+        Assert.Null(FloorQuestion.Answer(message, [MultiStoreyA, UndergroundC], previousReply));
+    }
+
+    [Fact]
+    public void Explicit_floor_question_on_multi_storey_lot_still_answers()
+    {
+        const string message = "bãi nhiều tầng A tầng nào còn nhiều chỗ nhất?";
+
+        Assert.True(FloorQuestion.IsAsked(message));
+        var answer = FloorQuestion.Answer(message, [MultiStoreyA, UndergroundC]);
+        Assert.NotNull(answer);
+        Assert.StartsWith("Ở Bãi xe nhiều tầng A, **Tầng 1** còn nhiều chỗ trống nhất: 100/100 chỗ.", answer);
+    }
+
+    [Fact]
+    public void Spot_count_question_includes_total_and_per_floor_breakdown()
+    {
+        const string message = "bãi nhiều tầng A còn bao nhiêu chỗ trống";
+
+        Assert.True(FloorQuestion.IsAsked(message));
+        var answer = FloorQuestion.Answer(message, [MultiStoreyA, UndergroundC, NoFloors]);
+        Assert.NotNull(answer);
+        Assert.Contains("còn 380 chỗ trống", answer);
+        Assert.Contains("380/380 chỗ", answer);
+        Assert.Contains("Tầng G 80/80", answer);
+        Assert.Contains("Tầng 3 100/100", answer);
+
+        var noFloorsAnswer = FloorQuestion.Answer("bãi xe ngoài trời B còn bao nhiêu chỗ trống", [MultiStoreyA, NoFloors]);
+        Assert.Equal("Bãi xe ngoài trời B hiện còn 32 chỗ trống (32/32 chỗ).", noFloorsAnswer);
+
+        var unknown = NoFloors with { SpotsUnknown = true };
+        Assert.Contains("chưa rõ số chỗ trống", FloorQuestion.Answer("bãi xe ngoài trời B còn bao nhiêu chỗ trống", [unknown])!);
+    }
+
+    [Theory]
+    [InlineData("Bãi xe Thảo Điền còn chỗ không")]
+    [InlineData("bãi nhiều tầng A còn bao nhiêu chỗ trống, nếu còn thì đặt luôn")]
+    public void Yes_no_and_booking_spot_questions_are_left_to_the_model(string message)
+    {
+        Assert.False(FloorQuestion.IsAsked(message));
+        Assert.Null(FloorQuestion.Answer(message, [MultiStoreyA, ThaoDien]));
     }
 }
