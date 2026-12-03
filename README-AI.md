@@ -5,7 +5,7 @@ GROUP 1 · HCM26_CPL_NET_07. Microservices; each service is organised with Clean
 
 | Service | Technology | Purpose | Status |
 |---|---|---|---|
-| [assistant-service](services/assistant-service) | .NET 10 | AI chat + voice assistant: find/suggest lots, fees, policies, my vehicles, reservation/cancellation drafts, directions | Runs against the mock Backend |
+| [assistant-service](services/assistant-service) | .NET 10 | AI chat + voice assistant: find/suggest lots, fees, policies, my vehicles, reservation/cancellation drafts, directions | Runs against the real Backend through the Gateway (`Backend:Mode=Hybrid`); `Mock` mode for offline demos |
 | [vision-service](services/vision-service) | Python · FastAPI · YOLOv8 + own plate reader, on ONNX Runtime | VN licence plates, vehicle type, occupied / wrong-spot detection from camera images | Runs; models trained on a VN plate dataset |
 
 ```
@@ -72,8 +72,10 @@ Import the fine-tuned model into the container, enable the `/demo` page (`ASSIST
 - LLM: `Llm:Providers` = `["Local"]` – self-hosted model via Ollama (OpenAI API; switching to vLLM only changes `LocalLlm:BaseUrl`);
   without Ollama, fallback mode still answers from Backend data. Self-hosted model & fine-tuning:
   [services/assistant-service/llm/README.md](services/assistant-service/llm/README.md).
-- The Backend is currently a **mock**: 461 lots, 444 of them real Google Maps places in 10 provinces/cities. Rebuild with
-  `services/assistant-service/tools/mockdata/fetch_real_places.py`. `MockData:Seed` fixes the simulated parts (prices, free spots).
+- Backend data: `Backend:Mode=Hybrid` (default) reads only real data from the Backend Gateway (lots, prices, vehicles, reservations,
+  sessions); a feature the Backend has no API for answers "not available yet". `Backend:Mode=Mock` uses the offline catalogue: 461 lots,
+  444 of them real Google Maps places. Rebuild it with `services/assistant-service/tools/mockdata/fetch_real_places.py`;
+  `MockData:Seed` fixes the simulated parts (prices, free spots).
   Once the Backend services run → add `GrpcParkingBackendClient`, see `contracts/protos/backend/` (proposals on the Backend's real protos).
 
 ## API cho Frontend

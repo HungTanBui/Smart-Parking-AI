@@ -7,6 +7,8 @@
 services:
   assistant:
     build: ./services/assistant-service
+    # Stable name + tag so a release can be pinned and rolled back (AI_IMAGE_TAG=sprint6 docker compose build).
+    image: smartparking-ai/assistant-service:${AI_IMAGE_TAG:-local}
     ports:
       - "5006:8080"
     environment:
@@ -32,11 +34,19 @@ services:
     depends_on:
       - ollama
       - piper
+    healthcheck:
+      # The aspnet image has no curl/wget; bash /dev/tcp is enough for a liveness probe on /health.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"ok\"' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 
   # Self-hosted Vietnamese voice (free, unlimited) – the step after Azure in the TTS chain. No port exposed.
   piper:
     build: ./services/assistant-service/tts/piper
+    image: smartparking-ai/piper-tts:${AI_IMAGE_TAG:-local}
     restart: unless-stopped
 
   ollama:
@@ -63,6 +73,7 @@ services:
 
   vision:
     build: ./services/vision-service     # ONNX Runtime, no PyTorch – see services/vision-service/Dockerfile
+    image: smartparking-ai/vision-service:${AI_IMAGE_TAG:-local}
     ports:
       - "5005:5005"     # backend (Session, Parking, Vehicle) calls the vision-service on 5005; 5001 is Identity
     environment:
