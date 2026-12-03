@@ -144,4 +144,61 @@ public class PriceQuestionTests
     [InlineData("xe đang gửi bao nhiêu tiền")]
     public async Task Booking_and_own_stay_messages_return_null(string message) =>
         Assert.Null(await PriceQuestion.AnswerAsync(message, null, NewMock(), Morning, CancellationToken.None));
+
+    [Theory]
+    [InlineData("đặt bãi đó 14h đến 16h chiều mai xe 51K-999.88")]
+    [InlineData("vậy đặt bãi đó 10h đến 12h sáng mai")]
+    [InlineData("cho mình hỏi giá gửi xe bãi nhiều tầng A, còn chỗ không, nếu còn thì đặt luôn tối mai 19h-21h xe 51K-111.11, à với lại ví mình còn bao nhiêu")]
+    [InlineData("bãi đó 14h đến 16h chiều mai")]
+    [InlineData("giá bãi nhiều tầng A bao nhiêu, đặt luôn 19h-21h tối mai")]
+    public async Task Booking_and_combined_price_booking_messages_return_null(string message)
+    {
+        var lotA = Lot(1, "Bãi xe nhiều tầng A", "20.000đ/giờ");
+        var backend = WithLots([lotA], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, lotA.Name, 120, 40_000, ["40.000đ"])));
+        const string previousReply = "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.";
+
+        Assert.Null(await PriceQuestion.AnswerAsync(message, previousReply, backend, Morning, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("bãi nào đắt nhất")]
+    [InlineData("gửi 2 tiếng ở Bãi xe Alpha")]
+    [InlineData("đỗ 2 tiếng ở Bãi xe Alpha")]
+    public async Task Price_comparisons_and_stay_estimates_still_answer(string message)
+    {
+        var alpha = Lot(1, "Bãi xe Alpha", "20.000đ/giờ");
+        var beta = Lot(2, "Bãi xe Beta", "30.000đ/giờ");
+        var backend = WithLots([alpha, beta], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, $"Bãi {id}", 120, id == 1 ? 40_000 : 60_000, ["40.000đ"])));
+
+        Assert.NotNull(await PriceQuestion.AnswerAsync(message, null, backend, Morning, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Follow_up_naming_another_lot_keeps_the_price_topic()
+    {
+        var lotA = Lot(1, "Bãi xe nhiều tầng A", "20.000đ/giờ");
+        var lotC = Lot(3, "Bãi xe ngầm C", "25.000đ/giờ");
+        var backend = WithLots([lotA, lotC], id => BackendResult<FeeQuote>.Ok(new FeeQuote(id, $"Bãi {id}", 120, id == 1 ? 40_000 : 50_000, ["50.000đ"])));
+
+        var tariffFollowUp = await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ. Bạn cho mình biết định gửi bao lâu, mình tính luôn số tiền cụ thể nhé!",
+            backend, Morning, CancellationToken.None);
+        Assert.StartsWith("Bảng giá Bãi xe ngầm C: 25.000đ/giờ.", tariffFollowUp!.Reply);
+
+        var quoteFollowUp = await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Gửi xe 2 tiếng ở Bãi xe nhiều tầng A khoảng **40.000đ**: 40.000đ.",
+            backend, Morning, CancellationToken.None);
+        Assert.StartsWith("Gửi xe 2 tiếng ở Bãi xe ngầm C khoảng **50.000đ**", quoteFollowUp!.Reply);
+
+        Assert.Null(await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C thì sao?",
+            "Ở Bãi xe nhiều tầng A, **Tầng G** còn nhiều chỗ trống nhất: 12/12 chỗ.",
+            backend, Morning, CancellationToken.None));
+        Assert.Null(await PriceQuestion.AnswerAsync(
+            "còn bãi ngầm C địa chỉ ở đâu?",
+            "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.",
+            backend, Morning, CancellationToken.None));
+    }
 }

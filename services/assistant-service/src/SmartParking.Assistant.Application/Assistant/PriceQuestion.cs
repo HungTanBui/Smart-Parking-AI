@@ -21,16 +21,33 @@ public static partial class PriceQuestion
     private static partial Regex AskedComparison();
 
     // The user's own account or a stay already under way – not a tariff question
-    [GeneratedRegex(@"\b(?:cua (?:toi|minh|tui)|so du|tai khoan|da gui|dang gui|hoa don)\b")]
+    [GeneratedRegex(@"\b(?:cua (?:toi|minh|tui)|so du|tai khoan|da gui|dang gui|hoa don|vi (?:dien tu )?(?:cua )?(?:toi|minh|tui|em) (?:con|co))\b")]
     private static partial Regex AboutOwnStay();
 
+    // Ignore "do" right after "bai" because folded "bãi đó" ("that lot") is not the verb "đỗ"
     // "gui 13 tieng o bai B" – a stay without any price word; a booking ("dat cho 2 tieng") stays with the booking flow
-    [GeneratedRegex(@"\b(?:gui|do)\b")]
+    [GeneratedRegex(@"\b(?:gui|(?<!\bbai\s+)do)\b")]
     private static partial Regex StatesStay();
 
     // folded "đặt" is also "đắt", so only booking phrases count
-    [GeneratedRegex(@"\b(?:dat (?:cho|truoc|giup|ho|ve)|giu (?:cho|giup)|book|huy|xac nhan)\b")]
+    [GeneratedRegex(@"\b(?:dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe|(?:o|tai) bai|(?:tu )?\d{1,2}\s*(?:h|g|gio))|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|huy|xac nhan)\b")]
     private static partial Regex AboutBooking();
+
+    // Follow-up naming another lot after a price reply keeps the price topic instead of falling through
+    [GeneratedRegex(@"^(?:(?:the |vay )?con\s+.+|.+\s+(?:thi )?sao)$")]
+    private static partial Regex PriceFollowUp();
+
+    // Other topics in a follow-up must not be answered with a price
+    [GeneratedRegex(@"\b(?:dia chi|o dau|nam o dau|vi tri|bao xa|bao lau|duong|cao|met|chieu cao|cho trong|bao nhieu cho|may cho|con cho|tang nao|tang may|sac|mo cua|may gio|dien thoai|sdt|hotline|quy dinh|ve thang)\b")]
+    private static partial Regex OtherTopic();
+
+    private static bool IsPriceReply(string? previousReply) =>
+        previousReply is not null && (
+            previousReply.StartsWith("Bảng giá ", StringComparison.Ordinal) ||
+            previousReply.StartsWith("Gửi xe ", StringComparison.Ordinal) ||
+            previousReply.Contains("đang cùng bảng giá", StringComparison.Ordinal) ||
+            previousReply.Contains("chưa có bảng giá", StringComparison.Ordinal) ||
+            previousReply.Contains("ước tính theo bảng giá", StringComparison.Ordinal));
 
     /// <summary>Answers tariff, stay cost, and price comparison questions using backend prices.</summary>
     /// <param name="message">The current user message.</param>
@@ -43,12 +60,16 @@ public static partial class PriceQuestion
         DateTimeOffset now, CancellationToken ct)
     {
         var folded = TextSearch.Fold(message);
+        if (AboutBooking().IsMatch(folded) || AboutOwnStay().IsMatch(folded)) return null;
         var comparison = AskedComparison().IsMatch(folded);
         // "bây giờ đến 6h sáng mai" states both the start and the length (live test 02/12)
         var fromNow = DurationMention.FindFromNow(message, now);
         var minutes = fromNow?.Minutes ?? DurationMention.Find(message);
-        var statedStay = minutes is not null && (fromNow is not null || StatesStay().IsMatch(folded)) && !AboutBooking().IsMatch(folded);
-        if (!(comparison || statedStay || AskedPrice().IsMatch(folded)) || AboutOwnStay().IsMatch(folded)) return null;
+        var statedStay = minutes is not null && (fromNow is not null || StatesStay().IsMatch(folded));
+        var trimmed = folded.Trim().TrimEnd('?', '.', '!', ',').Trim();
+        var followUp = !comparison && !statedStay && !AskedPrice().IsMatch(folded)
+            && IsPriceReply(previousReply) && PriceFollowUp().IsMatch(trimmed) && !OtherTopic().IsMatch(folded);
+        if (!(comparison || statedStay || AskedPrice().IsMatch(folded) || followUp)) return null;
 
         var lots = await backend.GetParkingLotsAsync(ct);
         if (lots.Count == 0) return null;
@@ -67,6 +88,14 @@ public static partial class PriceQuestion
             return shown.Count == 0 ? null : new ServerAnswer(await CompareAsync(shown, minutes ?? CompareMinutes, start, now, statedStart is not null, backend, ct) + more);
 
         var named = LotNameMatcher.FindMentioned(message, lots);
+        if (followUp)
+        {
+            if (named.Count != 1) return null;
+            // Reuse the prior estimate's duration when the user asks "còn bãi X thì sao?" after a stay estimate
+            if (minutes is null && previousReply!.StartsWith("Gửi xe ", StringComparison.Ordinal)
+                && previousReply.IndexOf(" ở ", StringComparison.Ordinal) is var at and > 0)
+                minutes = DurationMention.Find(previousReply[..at]);
+        }
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         if (mentioned.Count == 0)   // "bảng giá" / "gửi 3 tiếng bao nhiêu tiền?" with no lot in sight: every lot, not the model
             return shown.Count == 0 ? null

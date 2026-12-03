@@ -26,6 +26,10 @@ public static partial class SpotSuggestion
     [GeneratedRegex(@"\b(?:tru sac|o sac|cho (?:co )?sac|co sac|sac (?:xe dien|ev|dien))\b")]
     private static partial Regex AskedCharging();
 
+    // Topic-change, booking, or other-question words mean the user is not answering our lot ask-back
+    [GeneratedRegex(@"\b(?:thoi(?!\s+gian)|huy|dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe)|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|gia|phi|bao nhieu|dia chi|o dau|cao|met|duong|xa|lau)\b")]
+    private static partial Regex AskBackTopicChange();
+
     /// <summary>
     /// The reply, or null when the message does not ask for a slot or the lot is unclear (the model handles it then). A follow-up that names
     /// no lot ("có trụ sạc ev không?") uses the lot of <paramref name="previousReply"/> when that reply names exactly one.
@@ -36,7 +40,7 @@ public static partial class SpotSuggestion
         var folded = TextSearch.Fold(message);
         var wantsCharging = AskedCharging().IsMatch(folded);
         // "Bãi xe ngầm C" right after "Bạn muốn đỗ xe ở bãi nào?" answers that question: the slot is still what was asked
-        var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
+        var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true && !AskBackTopicChange().IsMatch(folded);
         if (!(Asked().IsMatch(folded) || wantsCharging || answersAskBack) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
         var lots = await backend.GetParkingLotsAsync(ct);
         var named = LotNameMatcher.FindMentioned(message, lots);
@@ -84,7 +88,7 @@ public static partial class SpotSuggestion
     internal static async Task<(ParkingLotInfo Lot, string Why)?> PickLotAsync(IReadOnlyList<ParkingLotInfo> lots, ToolContext context,
         IParkingBackendClient backend, CancellationToken ct)
     {
-        static bool Usable(ParkingLotInfo l) => l.IsOpenNow && l.AvailableSpots > 0;
+        static bool Usable(ParkingLotInfo l) => l.IsOpenNow && !l.SpotsUnknown && l.AvailableSpots > 0;
         if (context.Location is { } here
             && (await backend.SearchNearbyLotsAsync(here, PickRadiusKm, ct)).Where(n => Usable(n.Lot)).MinBy(n => n.DistanceKm) is { } near)
             return (near.Lot, $"Bạn chưa chọn bãi nên mình chọn **{near.Lot.Name}**, bãi đang mở gần bạn nhất (khoảng {near.DistanceKm:0.#} km), còn {near.Lot.AvailableSpots} chỗ trống.");
