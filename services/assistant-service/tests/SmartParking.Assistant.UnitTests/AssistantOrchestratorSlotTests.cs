@@ -164,4 +164,28 @@ public partial class AssistantOrchestratorTests
         Assert.True(PlateNumber.AreEqual(plate, pass.PlateNumber));
         Assert.Equal(TaskFlow.MonthlyPass, store.Find(last.ConversationId, "user001")!.Slots.Flow);
     }
+
+    [Fact]
+    public async Task A_time_change_after_the_booking_turn_left_the_history_still_drafts()   // design step 3, S1c
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry),
+            options: new AssistantOptions { SupportContact = "1900 1234", MaxHistoryMessages = 2 });
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."),
+            QueueLlm.Text("Không có gì."), QueueLlm.Text("Dạ."),
+            QueueLlm.Calls(("prepare_reservation", "{}")), QueueLlm.Text("Bản nháp mới."));
+        var say = Chat(orch);
+
+        await say(BookingMultiTurnTests.Turn1);
+        await say("cảm ơn");
+        await say("ok bạn");
+        var changed = await say("đổi sang 8h tối nhé");
+
+        Assert.True(changed.PendingActions.Any(p => p.Reservation is not null), changed.Reply + " | " + string.Join(" ; ", llm.Requests.Last().Messages.Select(m => m.Text + m.ToolResult?.ToJsonString() + string.Join(",", m.ToolCalls.Select(c => c.Arguments.ToJsonString())))));
+        var draft = Assert.Single(changed.PendingActions, p => p.Reservation is not null).Reservation!;
+        Assert.Equal(501, draft.LotId);
+        Assert.Equal("51G-123.45", draft.PlateNumber);
+        Assert.Equal(20, draft.StartTime.ToVietnam().Hour);
+        Assert.True(draft.DurationMinutes is > 0 and <= 180);
+    }
 }

@@ -314,7 +314,7 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified, repair.TimesFromSlots)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         if (!toolResult.Success) lastError = toolResult;

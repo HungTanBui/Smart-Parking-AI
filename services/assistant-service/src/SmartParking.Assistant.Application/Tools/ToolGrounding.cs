@@ -22,8 +22,9 @@ public static class ToolGrounding
         new HashSet<string> { "prepare_reservation", "estimate_parking_fee", "start_navigation", "get_directions", "get_monthly_pass_quote", "prepare_monthly_pass", "compare_parking_plans" };
 
     /// <param name="plateVerified">The server matched the plate with the user's registered vehicles (<see cref="ToolCallRepair"/>).</param>
+    /// <param name="timesFromSlots">The start and length are the ones the user stated in a turn that may have left the history (slot design S1).</param>
     public static ToolResult? Check(LlmToolCall call, IReadOnlyList<LlmMessage> history, IReadOnlySet<int>? groundedLotIds = null,
-        bool plateVerified = false)
+        bool plateVerified = false, bool timesFromSlots = false)
     {
         if (LotTools.Contains(call.Name) && LotId(call.Arguments) is { } lotId
             && groundedLotIds?.Contains(lotId) != true && !SeenLotIds(history).Contains(lotId))
@@ -43,7 +44,7 @@ public static class ToolGrounding
 
         // Never a reservation with a made-up time (plan 27/11): the user must have said when they arrive and for how long / until
         // when, in this or an earlier message; "3 giờ" without sáng/chiều is asked back, never guessed.
-        if (call.Name == "prepare_reservation")
+        if (call.Name == "prepare_reservation" && !timesFromSlots)
         {
             var userTexts = history.Where(m => m.IsUserText).Select(m => m.Text).ToList();
             if (!userTexts.Any(StartStated))

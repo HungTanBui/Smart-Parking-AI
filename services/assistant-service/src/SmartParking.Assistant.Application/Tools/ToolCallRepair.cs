@@ -48,7 +48,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="Note">What was repaired (debug/log); null if unchanged.</param>
     /// <param name="PlateVerified">The plate is one of the user's registered vehicles – accepted by <see cref="ToolGrounding"/>.</param>
     public sealed record Outcome(LlmToolCall Call, IReadOnlySet<int> GroundedLotIds, ToolResult? Reject = null, string? Note = null,
-        bool PlateVerified = false);
+        bool PlateVerified = false, bool TimesFromSlots = false);
 
     public const string VehicleChoiceNeeded = "VEHICLE_CHOICE_NEEDED";
     public const string NoRegisteredVehicle = "NO_REGISTERED_VEHICLE";
@@ -534,6 +534,29 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             }
         }
 
+        // 3g. Slot design step 3: what an earlier turn settled but the history window or the model dropped. Only empty arguments are
+        //     filled, only from values the user or the Backend gave (a model guess never fills itself), never for a side draft
+        //     ("thêm xe … nữa" keeps its own words), and a start already past is left for BookingQuestion to ask.
+        if (call.Name == "prepare_reservation" && slots is { Flow: TaskFlow.Reservation, SideDraft: false })
+        {
+            var args = call.Arguments.DeepClone().AsObject();
+            var read = new ToolArguments(args);
+            var filled = new List<string>();
+            if (read.GetInt("lot_id") is null && slots.LotId is { Source: not SlotSource.Model } lotSlot)
+                (args["lot_id"], filled) = (lotSlot.Value, [.. filled, "lot_id"]);
+            if (string.IsNullOrWhiteSpace(read.GetString("plate_number")) && slots.Plate is { Source: not SlotSource.Model } plateSlot)
+                (args["plate_number"], filled) = (plateSlot.Value, [.. filled, "plate_number"]);
+            if (read.GetDateTime("start_time") is null && !slots.StartNow && slots.Start is { Source: not SlotSource.Model }
+                && slots.StartAt is { } slotStart && slotStart > context.Now)
+                (args["start_time"], filled) = ($"{slotStart:yyyy-MM-dd'T'HH:mm}", [.. filled, "start_time"]);
+            if (read.GetInt("duration_minutes") is null && slots.StayMinutes is { } slotStay
+                && slots.DurationMinutes is not { Source: SlotSource.Model } && slots.End is not { Source: SlotSource.Model })
+                (args["duration_minutes"], filled) = (slotStay, [.. filled, "duration_minutes"]);
+            if (filled.Count > 0)
+                (call, note) = (call with { Arguments = args }, Join(note, $"reservation args from the session slots: {string.Join(", ", filled)}"));
+            if (slots.LotId is { Source: not SlotSource.Model } trustedLot) slotLot = trustedLot.Value;
+        }
+
         // 3c. Reservation → the plate is checked against the user's registered vehicles, never against loose text: a fragment such as
         //     "51" is "seen" somewhere in any lot list (26/11: "không thấy xe" for a registered car). One car → use it, several → ask.
         var plateVerified = false;
@@ -682,15 +705,26 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 namedLot = lots.FirstOrDefault(l => l.Id == ToolGrounding.LotId(call.Arguments));
         }
 
+        // S1a: a lot the slots hold from the user or the Backend stays grounded after the turn that named it left the history
+        if (askLot is null && slotLot is { } s && ToolGrounding.LotId(call.Arguments) == s) grounded = new HashSet<int>(grounded) { s };
         if (call.Name != "prepare_reservation")
         {
             if (askLot is not null) return new(call, NoLots, askLot, note);
-            if (slotLot is { } s && ToolGrounding.LotId(call.Arguments) == s) grounded = new HashSet<int>(grounded) { s };
             return new(call, grounded, Note: note, PlateVerified: plateVerified);
         }
         if (BookingQuestion(call, context, askLot, askVehicle, namedLot, plateVerified) is { } ask)
             return new(call, NoLots, ask, note, plateVerified);
-        return new(call, grounded, Note: note, PlateVerified: plateVerified);
+        return new(call, grounded, Note: note, PlateVerified: plateVerified, TimesFromSlots: TimesFromSlots(call, slots));
+    }
+
+    /// <summary>The draft's start and length are exactly the ones the user stated, kept in the slots (S1: no history check needed).</summary>
+    private static bool TimesFromSlots(LlmToolCall call, TaskSlots? slots)
+    {
+        if (slots is not { Flow: TaskFlow.Reservation, SideDraft: false, StartNow: false, Start.Source: not SlotSource.Model }
+            || slots.DurationMinutes is { Source: SlotSource.Model } || slots.End is { Source: SlotSource.Model }) return false;
+        var args = new ToolArguments(call.Arguments);
+        return slots.StartAt is { } start && args.GetDateTime("start_time") == start
+            && slots.StayMinutes is { } stay && args.GetInt("duration_minutes") == stay;
     }
 
     /// <summary>
