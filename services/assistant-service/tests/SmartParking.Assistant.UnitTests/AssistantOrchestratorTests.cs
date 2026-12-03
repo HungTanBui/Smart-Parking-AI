@@ -486,21 +486,25 @@ public class AssistantOrchestratorTests
     }
 
     [Fact]
-    public async Task A_misspelt_lot_is_asked_back_and_a_yes_sends_the_corrected_sentence()   // plan 27/11, GĐ 3
+    public async Task A_misspelt_lot_is_asked_back_and_a_yes_sends_the_corrected_sentence()   // plan 27/11, GĐ 3; updated 03/12
     {
         var (orch, llm, _, _) = BuildOrchestrator();
 
-        var asked = await orch.ChatAsync(new ChatTurnInput("Bãi Tao Đần còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
+        var asked = await orch.ChatAsync(new ChatTurnInput("Bãi Ladmark 81 còn chỗ không", null, AssistantChannel.Text, null), CancellationToken.None);
 
-        Assert.StartsWith("Ý bạn là **Bãi đỗ Công viên Tao Đàn", asked.Reply);
+        Assert.StartsWith("Ý bạn là **Bãi đỗ Landmark 81", asked.Reply);
         Assert.Empty(llm.Requests);   // no model call for the question
-        Assert.Equal(["Bãi Tao Đàn còn chỗ không", "Không phải"], asked.Actions.Where(a => a.Type == "quick_reply").Select(a => a.Detail));
+        Assert.Equal(["Bãi Landmark 81 còn chỗ không", "Không phải"], asked.Actions.Where(a => a.Type == "quick_reply").Select(a => a.Detail));
 
         llm.Enqueue(QueueLlm.Text("Còn 12 chỗ."));
         await orch.ChatAsync(new ChatTurnInput("đúng", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
-        Assert.Equal("Bãi Tao Đàn còn chỗ không", llm.Requests.Single().Messages.Last(m => m.IsUserText).Text);
+        Assert.Equal("Bãi Landmark 81 còn chỗ không", llm.Requests.Single().Messages.Last(m => m.IsUserText).Text);
 
-        var again = await orch.ChatAsync(new ChatTurnInput("bai tao dan", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        llm.Enqueue(QueueLlm.Text("Còn 17 chỗ."));
+        await orch.ChatAsync(new ChatTurnInput("bai tao dan", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
+        Assert.Contains("Tao Đàn", llm.Requests[^1].Messages.Last(m => m.IsUserText).Text!);
+
+        var again = await orch.ChatAsync(new ChatTurnInput("Bãi Ladmark 81", asked.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
         var no = await orch.ChatAsync(new ChatTurnInput("không phải", again.ConversationId, AssistantChannel.Text, null), CancellationToken.None);
         Assert.Equal(DidYouMean.AskAgainReply, no.Reply);
     }
@@ -872,7 +876,7 @@ public class AssistantOrchestratorTests
     }
 
     [Fact]
-    public async Task Guest_sign_in_hints_run_before_did_you_mean_while_signed_in_users_still_get_asked()
+    public async Task Guest_sign_in_hints_run_before_did_you_mean_while_signed_in_users_resolve_unique_lots()
     {
         var (orch, llm, _, user) = BuildOrchestrator(BookingMultiTurnTests.Backend(), userId: null);
 
@@ -890,9 +894,12 @@ public class AssistantOrchestratorTests
         Assert.Equal(GuestBooking.AccountReply, pass.Reply);
 
         user.UserId = "user001";
+        // Plain-text reply to a booking request triggers StartedReservation, so a second LLM round runs after prepare_reservation.
+        llm.Enqueue(QueueLlm.Text("Bạn muốn đặt cho xe nào?"), QueueLlm.Text("Tài khoản của bạn chưa có xe nào."));
         var signedIn = await orch.ChatAsync(new ChatTurnInput("dat cho bai nhieu tang a toi mai 7g-9g", null, AssistantChannel.Text, null), CancellationToken.None);
-        Assert.StartsWith("Ý bạn là **Bãi xe nhiều tầng A", signedIn.Reply);
-        Assert.Empty(llm.Requests);
+        Assert.DoesNotContain("Ý bạn là", signedIn.Reply);
+        Assert.NotEmpty(llm.Requests);
+        Assert.Contains("tầng A", llm.Requests[0].Messages.Last(m => m.IsUserText).Text!);
     }
 
     // QA r3: a signed-in booking turn answered in plain text starts prepare_reservation; non-booking turns keep plain text.

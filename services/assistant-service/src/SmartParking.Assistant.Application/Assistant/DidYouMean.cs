@@ -4,10 +4,9 @@ using SmartParking.Assistant.Application.Tools.ParkingLots;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>
-/// "Ý bạn là …?" (plan 27/11, GĐ 3): a lot, area, landmark or key phrase typed with a typo ("Bến Thàng"), without diacritics
-/// ("bai tao dan") or with wrong ones ("Tao Đần") is asked back instead of the model silently guessing. Only the exact spelling
-/// with diacritics passes without a question (Khôi chose 27/11). A lot named by its street address is always confirmed.
-/// Answered here, without the model: the reply carries quick-reply chips whose value is the corrected sentence.
+/// "Ý bạn là …?" (plan 27/11, GĐ 3; updated 03/12): exact spelling, or a folded lot name that names exactly one lot
+/// ("bai tao dan", "Tao Đần"), passes without a question and is silently rewritten (Khôi 03/12). Typos ("Ladmark 81",
+/// "Bến Thàng"), several matching lots, areas, landmarks, key phrases, and street addresses are asked back with quick-reply chips.
 /// </summary>
 public static partial class DidYouMean
 {
@@ -24,8 +23,8 @@ public static partial class DidYouMean
 
     private enum Kind { Lot, Address, Area, Landmark, Intent }
 
-    /// <summary>The question to ask and the sentences each chip sends.</summary>
-    public sealed record Question(string Reply, IReadOnlyList<(string Label, string Corrected)> Choices);
+    /// <summary>The question to ask and the sentences each chip sends, or a silently rewritten message when <see cref="Reply"/> is null.</summary>
+    public sealed record Question(string? Reply, IReadOnlyList<(string Label, string Corrected)> Choices, string? Resolved = null);
 
     // Phrases of intent the model reads loosely: "Ván Bài Đỗ" must not turn into a price answer for "giá bãi đỗ" (Khôi 28/11).
     private static readonly string[] IntentPhrases = ["bãi đỗ", "giá bãi đỗ", "đặt chỗ", "còn chỗ", "chỉ đường", "vé tháng", "giờ cao điểm", "bãi gửi xe"];
@@ -42,14 +41,14 @@ public static partial class DidYouMean
     [GeneratedRegex(@"^\s*(\d+[a-z]?(?:/\d+)?)\s+(?:duong\s+)?([\p{L} ]+?)\s*(?:,|$)")]
     private static partial Regex HouseAddressRegex();
 
-    /// <summary>The question for this message, or null when every name in it is spelled exactly (or none is near one).</summary>
+    /// <summary>The question to ask, a silent rewrite (Reply == null) for a uniquely folded lot name, or null when nothing needs fixing.</summary>
     public static Question? Find(string? message, IReadOnlyList<ParkingLotInfo> lots)
     {
         if (string.IsNullOrWhiteSpace(message)) return null;
         message = message.Normalize();   // NFC: one char per letter, so indexes in the lower-cased copy fit the message
         var words = WordRegex().Matches(message.ToLowerInvariant()).Select(m => (m.Value, m.Index, m.Length)).ToList();
         if (words.Count == 0) return null;
-        // Typing without diacritics at all is asked back for names (Khôi 27/11) but not for everyday phrases like "bai do"
+        // Everyday phrases without diacritics ("bai do") are never asked back; only names are checked.
         var hasDiacritics = TextSearch.Fold(message) != message.ToLowerInvariant().Replace('đ', 'd');
         var windows = new Dictionary<(int, int), (string Text, string Folded)>();
         // Lot and area names are common words ("Khiêm", "Thành Đạt"): only a sentence about a lot is checked against them.
@@ -83,27 +82,68 @@ public static partial class DidYouMean
                 // A one-word name is only matched by its diacritics: "kiem" is one typo from "Khiêm" but means "kiểm".
                 var distance = folded == targetFolded ? 0 : k == 1 ? null : WordTypos(folded, targetFolded);
                 if (distance is null) continue;
-                // Typing without diacritics at all is asked back for names (Khôi 27/11) but not for everyday phrases like "bai do".
+                // Everyday phrases without diacritics ("bai do") are never asked back.
                 // "bãi đó" (that lot) folds to "bãi đỗ" but is correct speech; "Bài Đỗ" is not a word and is asked (Khôi 28/11, review 28/11)
                 if (target.Kind == Kind.Intent && distance == 0 && (!hasDiacritics || CorrectLookalikes.Any(text.EndsWith))) continue;
                 hits.Add((target, start, end, distance.Value));
             }
         }
 
-        // A name spelled exactly settles its words; an address is confirmed even so.
-        var open = hits.Where(h => h.Target.Kind == Kind.Address || !exactSpans.Any(s => s.Start < h.End && h.Start < s.End)).ToList();
-        if (open.Count == 0) return null;
+        static bool Overlaps(int startA, int endA, int startB, int endB) => startA < endB && startB < endA;
+
+        // A folded lot name that uniquely names one lot is rewritten silently instead of asking (Khôi 03/12).
+        var lotMatches = hits.Where(h => h.Target.Kind == Kind.Lot && h.Distance == 0
+            && !exactSpans.Any(s => Overlaps(s.Start, s.End, h.Start, h.End))).ToList();
+        var resolved = lotMatches
+            .Where(h => !lotMatches.Any(o => o.Target.Label != h.Target.Label
+                && Overlaps(o.Start, o.End, h.Start, h.End)
+                && o.End - o.Start >= h.End - h.Start))
+            .OrderByDescending(h => h.End - h.Start)
+            .ThenBy(h => h.Start);
+
+        var edits = new List<(int Start, int End, string Phrase)>();
+        foreach (var h in resolved)
+        {
+            if (exactSpans.Any(s => Overlaps(s.Start, s.End, h.Start, h.End))) continue;
+            edits.Add((h.Start, h.End, h.Target.Phrase));
+            exactSpans.Add((h.Start, h.End));
+        }
+
+        // Once a lot is resolved, the sentence is clearly about that lot, so folded intent phrases ("đặt chổ") fix silently too.
+        if (edits.Count > 0)
+        {
+            foreach (var h in hits.Where(h => h.Target.Kind == Kind.Intent && h.Distance == 0)
+                .OrderByDescending(h => h.End - h.Start)
+                .ThenBy(h => h.Start))
+            {
+                if (exactSpans.Any(s => Overlaps(s.Start, s.End, h.Start, h.End))) continue;
+                edits.Add((h.Start, h.End, h.Target.Phrase));
+                exactSpans.Add((h.Start, h.End));
+            }
+        }
+
+        // A name spelled exactly (or resolved silently) settles its words; an address is confirmed even so.
+        var open = hits.Where(h => h.Target.Kind == Kind.Address || !exactSpans.Any(s => Overlaps(s.Start, s.End, h.Start, h.End))).ToList();
+        if (open.Count == 0) return edits.Count > 0 ? new Question(null, [], Apply(message, edits)) : null;
 
         // Prefer names over intent phrases, longer matches, then closer spellings; several equally good targets → list them.
         var best = open.OrderBy(h => h.Target.Kind == Kind.Intent).ThenByDescending(h => h.End - h.Start).ThenBy(h => h.Distance).First();
         var tied = open.Where(h => h.Target.Kind == best.Target.Kind && h.Start == best.Start && h.End == best.End && h.Distance == best.Distance)
             .DistinctBy(h => h.Target.Label).Take(MaxChoices).ToList();
 
-        var choices = tied.Select(h => (h.Target.Label, message[..h.Start] + h.Target.Phrase + message[h.End..])).ToList();
+        var choices = tied.Select(h => (h.Target.Label, Apply(message,
+            edits.Where(e => !Overlaps(e.Start, e.End, h.Start, h.End)).Append((h.Start, h.End, h.Target.Phrase))))).ToList();
         var reply = choices.Count == 1
             ? $"Ý bạn là **{tied[0].Target.Label}**?"
             : $"Ý bạn là {string.Join(" hay ", tied.Select(h => $"**{h.Target.Label}**"))}?";
         return new Question(reply, choices);
+    }
+
+    private static string Apply(string message, IEnumerable<(int Start, int End, string Phrase)> edits)
+    {
+        foreach (var (start, end, phrase) in edits.OrderByDescending(e => e.Start))
+            message = message[..start] + phrase + message[end..];
+        return message;
     }
 
     private static readonly Lazy<Target[]> LandmarkTargets = new(() => Landmarks.All

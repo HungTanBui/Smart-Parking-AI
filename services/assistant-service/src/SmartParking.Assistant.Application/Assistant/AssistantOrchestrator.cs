@@ -165,12 +165,19 @@ public sealed class AssistantOrchestrator
             // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
             if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
             {
-                conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
-                if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
-                var asked = Synthetic(conversation, question.Reply, stopwatch);
-                asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
-                asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
-                return asked;
+                if (question.Reply is null)
+                {
+                    input = input with { Message = question.Resolved! };
+                }
+                else
+                {
+                    conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
+                    if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
+                    var asked = Synthetic(conversation, question.Reply, stopwatch);
+                    asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
+                    asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
+                    return asked;
+                }
             }
 
             var context = new ToolContext
