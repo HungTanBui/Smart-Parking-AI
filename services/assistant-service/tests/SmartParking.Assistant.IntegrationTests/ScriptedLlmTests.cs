@@ -201,7 +201,9 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
         var body = await Chat(client, new { message = "giúp mình giữ một chỗ cho xe điện nhé, ngày mai từ 13h đến 15h" });
         var data = body.GetProperty("data");
 
-        Assert.Equal(["get_my_vehicles", "get_parking_lots", "prepare_reservation"], ToolNames(data));
+        // the slots read a booking, so the vehicle listing became the draft itself (D-TP-03); the second draft replaces it, one card stays
+        Assert.Equal(["prepare_reservation", "get_parking_lots", "prepare_reservation"], ToolNames(data));
+        Assert.Equal(1, data.GetProperty("pendingActions").GetArrayLength());
         var pending = data.GetProperty("pendingActions")[0];
         Assert.Equal("create_reservation", pending.GetProperty("type").GetString());
         Assert.Contains("51K-123.45", pending.GetProperty("summary").GetString());
@@ -240,7 +242,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bản nháp đã sẵn sàng."));
-        var data = (await Chat(client, new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h cho xe 30A-678.90" })).GetProperty("data");
         var conversation = data.GetProperty("conversationId").GetString();
         var url = $"/api/assistant/conversations/{conversation}/actions/{data.GetProperty("pendingActions")[0].GetProperty("id").GetString()}/confirm";
 
@@ -282,7 +284,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Mình đã đặt chỗ thành công cho bạn."));
-        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h" })).GetProperty("data");
+        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h cho xe 30A-678.90" })).GetProperty("data");
         Assert.StartsWith("Mình đã soạn **bản nháp**", draft.GetProperty("reply").GetString());
         Assert.Equal(1, draft.GetProperty("pendingActions").GetArrayLength());
     }
@@ -341,17 +343,24 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ("prepare_cancellation", "{}"),
                 ("prepare_cancellation", """{"reservation_id":999}""")),
             ScriptedLlm.Calls(("get_parking_lots", """{"lot_id":4}"""), ("get_my_vehicles", "{}")),
-            ScriptedLlm.Calls(
-                ("prepare_reservation", $$"""{"lot_id":4,"plate_number":"99Z-999.99","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}"""),
-                ("prepare_reservation", $$"""{"lot_id":4,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
-            ScriptedLlm.Text("Bãi này đang đầy, bạn chọn bãi khác nhé."));
+            ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":4,"plate_number":"99Z-999.99","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
+            ScriptedLlm.Text("Bạn muốn đặt cho xe nào?"));
 
         var data = (await Chat(client, new { message = "làm giúp mình ngày mai từ 10h đến 11h sáng" })).GetProperty("data");
 
-        // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate.
-        Assert.Equal("VEHICLE_CHOICE_NEEDED,MISSING_FIELDS,MISSING_RESERVATION_ID,BOOKING_ID_UNKNOWN,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",
+        // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate;
+        // a plate the model copies right after that question is still not the user's choice (N-35).
+        Assert.Equal("VEHICLE_CHOICE_NEEDED,VEHICLE_CHOICE_NEEDED,MISSING_RESERVATION_ID,BOOKING_ID_UNKNOWN,,,VEHICLE_CHOICE_NEEDED",
             string.Join(",", ToolErrors(data)));
         Assert.Empty(data.GetProperty("pendingActions").EnumerateArray());
+
+        // The user names the car: the Backend rule (lot 4 full) answers
+        factory.Llm.Enqueue(
+            ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":4,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
+            ScriptedLlm.Text("Bãi này đang đầy, bạn chọn bãi khác nhé."));
+        var full = (await Chat(client, new { message = "xe 51K-123.45", conversationId = data.GetProperty("conversationId").GetString() })).GetProperty("data");
+        Assert.Equal("LOT_FULL", string.Join(",", ToolErrors(full)));
+        Assert.Empty(full.GetProperty("pendingActions").EnumerateArray());
     }
 
     // ───────────────────────── read-only tools ─────────────────────────

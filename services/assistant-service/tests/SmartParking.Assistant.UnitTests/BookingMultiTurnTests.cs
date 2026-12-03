@@ -160,6 +160,7 @@ public class BookingMultiTurnTests
     [InlineData("51g-12345", true)]
     [InlineData("từ 5g đến 7g", true)]
     [InlineData("cảm ơn", false)]
+    [InlineData("ngày mai", true)]   // A-NR-26: the day of the draft
     public void Resumes_an_unfinished_draft_only_when_the_user_answers_it(string reply, bool resumes)
     {
         var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
@@ -184,6 +185,10 @@ public class BookingMultiTurnTests
     [InlineData("xe điện của mình là xe nào", false)]   // review G-a
     [InlineData("xe nào cũng được, 51g-12345", true)]   // review r1: "nào" as a particle is not a question
     [InlineData("51g-12345", true)]
+    [InlineData("khoan, đổi qua bãi xe ngoài trời B", true)]   // D-CM-03: a move of the draft (its lot dropped, read from the words)
+    [InlineData("thôi đặt lại bãi xe nhiều tầng A", true)]    // D-CM-04
+    [InlineData("đổi qua bãi B được không", false)]           // still a question
+    [InlineData("đặt bãi B sáng mai 8h", false)]              // review: "sáng" folds to "sang" – a new booking, not a move
     public void Does_not_redo_the_draft_for_a_question_a_new_lot_or_a_drop(string reply, bool resumes)
     {
         var call = new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 });
@@ -446,7 +451,7 @@ public class BookingMultiTurnTests
     [Theory]
     [InlineData("đặt chỗ bãi xe nhiều tầng A tối mai 19h-21h cho xe 51G-123.45", "2026-12-03T19:00", 120)]
     [InlineData("đặt bãi xe nhiều tầng A tối mai 19h–21h", "2026-12-03T19:00", 120)]
-    [InlineData("đặt bãi xe nhiều tầng A ngày 04/12 từ 8:00 đến 10:00", "2026-12-03T08:00", 120)]   // the numeric date stays the model's (below)
+    [InlineData("đặt bãi xe nhiều tầng A ngày 04/12 từ 8:00 đến 10:00", "2026-12-04T08:00", 120)]   // D-RC-02: the numeric date is read too
     [InlineData("đặt bãi A từ 8:30 đến 10:00 sáng mai", "2026-12-03T08:30", 90)]
     [InlineData("đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng", "2026-12-03T19:00", 120)]
     [InlineData("đặt bãi A 19g đến 21g", "2026-12-02T19:00", 120)]

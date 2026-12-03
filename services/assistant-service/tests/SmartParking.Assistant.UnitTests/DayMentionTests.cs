@@ -24,13 +24,22 @@ public class DayMentionTests
     [InlineData("ngày mai", "2026-10-17")]
     [InlineData("tối nay", "2026-10-16")]
     [InlineData("ngày kia", "2026-10-18")]
+    [InlineData("đặt bãi D ngày 05/12/2026 11h đến 12h", "2026-12-05")]   // D-RC-02: a numeric date is that day
+    [InlineData("ngày 20/10 lúc 8h", "2026-10-20")]
+    [InlineData("thứ ba ngày 20/10 lúc 8h", "2026-10-20")]             // the same day twice
+    [InlineData("ngày 10/10 lúc 8h", "2026-10-10")]                    // just past: kept, the booking asks back
+    [InlineData("ngày 05/01 lúc 8h", "2027-01-05")]                    // months past, no year: next year's
     public void Reads_the_day_named_in_words(string message, string expected) =>
         Assert.Equal(DateOnly.Parse(expected), DayMention.Find(message, Friday)!.Date);
 
     [Theory]
     [InlineData("gửi 2 tiếng từ 8h")]                         // no day
     [InlineData("thứ hai hoặc thứ ba 8h")]                    // two days
-    [InlineData("thứ hai 20/10 lúc 8h")]                      // numeric date wins: the model reads it fine
+    [InlineData("thứ hai 20/10 lúc 8h")]                      // 20/10/2026 is a Tuesday: two different days
+    [InlineData("bãi 24/24 lúc 8h")]                          // a lot name, not a date
+    [InlineData("đặt bãi Huy Hoàng 24/7 lúc 8h")]             // a valid dd/mm inside a lot name
+    [InlineData("gửi ở 12/3 Lê Lợi lúc 8h")]                  // an address
+    [InlineData("ngày 31/02 lúc 8h")]
     [InlineData("ngày 20 lúc 8h")]
     [InlineData("bãi trên đường Mai Chí Thọ")]                // "Mai" is a name
     [InlineData("gửi một tiếng")]                             // "mot" = một
