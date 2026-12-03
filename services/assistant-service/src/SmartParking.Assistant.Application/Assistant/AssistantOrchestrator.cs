@@ -347,6 +347,19 @@ public sealed class AssistantOrchestrator
                 if (!replyIsSynthetic && ReplyGuard.WithBrand(reply) is var branded && branded != reply)
                     (reply, working[^1]) = (branded, LlmMessage.Assistant(branded));
 
+                // N-18: on a policy/price turn the model invents fees, minutes or percentages the documents leave to each lot
+                if (!replyIsSynthetic && result.PendingActions.Count == 0
+                    && working.Skip(turnStart).Any(m => m.ToolName is { } t && NumericGrounding.TopicTools.Contains(t))
+                    && NumericGrounding.Ungrounded(reply, working.Where(m => m.IsUserText).Select(m => m.Text!)
+                        .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))) is { Count: > 0 } invented)
+                {
+                    _logger.LogWarning("Reply stated figures no tool or user gave ({Figures}), replaced. Conversation {ConversationId}: {Fingerprint}",
+                        string.Join(", ", invented), conversation.Id, ReplyGuard.Fingerprint(reply));
+                    reply = NumericGrounding.SafeReply(working.Skip(turnStart).Select(m => m.ToolResult));
+                    working[^1] = LlmMessage.Assistant(reply);   // history keeps what the user saw, not the invented figures
+                    replyIsSynthetic = true;
+                }
+
                 var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
                 if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)
                 {
