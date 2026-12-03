@@ -229,6 +229,7 @@ public sealed class AssistantOrchestrator
                     conversation.PendingActions.Remove(id);
             }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
+            if (serverAnswer?.ExtraActions is { Count: > 0 } extraActions) result.Actions.AddRange(extraActions);
             var turnStart = working.Count - 1;
             var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages, conversation.Slots);
             var directionsChecked = false;

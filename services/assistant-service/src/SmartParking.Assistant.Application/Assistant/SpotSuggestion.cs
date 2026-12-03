@@ -4,7 +4,7 @@ using SmartParking.Assistant.Application.Tools.ParkingLots;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>A reply the server builds from Backend data instead of the model, with the button it comes with.</summary>
-public sealed record ServerAnswer(string Reply, AssistantAction? Action = null)
+public sealed record ServerAnswer(string Reply, AssistantAction? Action = null, IReadOnlyList<AssistantAction>? ExtraActions = null)
 {
     /// <summary>Kept in the history instead of the reply, when the reply holds personal data the model must not see on later turns.</summary>
     public string? HistoryNote { get; init; }
@@ -22,9 +22,13 @@ public static partial class SpotSuggestion
                     @"nen do (?:o )?(?:cho|o) nao|(?:cho|o) (?:do )?(?:nao )?tot nhat|chon (?:giup )?(?:(?:minh|toi) )?(?:mot )?o sac)\b")]
     private static partial Regex Asked();
 
-    // A charging slot: "tru sac", "o sac", "cho co sac", "sac xe dien", "sac ev" (live test 22/10/2026: "có trụ sạc ev" after a suggestion)
-    [GeneratedRegex(@"\b(?:tru sac|o sac|cho (?:co )?sac|co sac|sac (?:xe dien|ev|dien))\b")]
+    // A charging slot or electric car: "tru sac", "o sac", "cho co sac", "sac xe dien", "xe dien"
+    [GeneratedRegex(@"\b(?:tru sac|o sac|cho (?:co )?sac|co sac|sac (?:xe dien|ev|dien)|(?:cho )?(?:xe|o to) dien)\b")]
     private static partial Regex AskedCharging();
+
+    // A standard/non-charging car: "xe xang", "xe dau", "xe thuong", "o thuong", "khong can sac"
+    [GeneratedRegex(@"\b(?:xe xang|xe dau|xe xang\s*/\s*dau|xe thuong|o thuong|khong (?:can )?sac)\b")]
+    private static partial Regex AskedStandard();
 
     // Topic-change, booking, or other-question words mean the user is not answering our lot ask-back
     [GeneratedRegex(@"\b(?:thoi(?!\s+gian)|huy|dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe)|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|gia|phi|bao nhieu|dia chi|o dau|cao|met|duong|xa|lau)\b")]
@@ -39,9 +43,11 @@ public static partial class SpotSuggestion
     {
         var folded = TextSearch.Fold(message);
         var wantsCharging = AskedCharging().IsMatch(folded);
+        var wantsStandard = AskedStandard().IsMatch(folded);
         // "Bãi xe ngầm C" right after "Bạn muốn đỗ xe ở bãi nào?" answers that question: the slot is still what was asked
         var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true && !AskBackTopicChange().IsMatch(folded);
-        if (!(Asked().IsMatch(folded) || wantsCharging || answersAskBack) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
+        var answersVehicleType = previousReply?.Contains(AskVehicleTypeMarker, StringComparison.Ordinal) == true && (wantsCharging || wantsStandard);
+        if (!(Asked().IsMatch(folded) || wantsCharging || answersAskBack || answersVehicleType) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
         var lots = await backend.GetParkingLotsAsync(ct);
         var named = LotNameMatcher.FindMentioned(message, lots);
         if (answersAskBack && named.Count == 0) return null;   // something else than a lot name: the model takes it
@@ -74,9 +80,11 @@ public static partial class SpotSuggestion
 
         // "bãi B có trụ sạc không?" only asks whether there is one (team audit 29/10: Navi picked a slot nobody asked for);
         // right after a suggestion it means "an EV slot instead" (live test 22/10)
-        var pickSlot = Asked().IsMatch(folded) || answersAskBack || previousReply?.Contains(PickedPrefix, StringComparison.Ordinal) == true;
-        var answer = Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging, pickSlot);
-        return pickedWhy is null || answer.Action is null ? answer : answer with { Reply = $"{pickedWhy}\n{answer.Reply}" };
+        var pickSlot = Asked().IsMatch(folded) || answersAskBack || answersVehicleType || previousReply?.Contains(PickedPrefix, StringComparison.Ordinal) == true;
+        var answer = Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging, pickSlot, wantsStandard: wantsStandard);
+        return pickedWhy is null || (answer.Action is null && answer.ExtraActions is not { Count: > 0 })
+            ? answer
+            : answer with { Reply = $"{pickedWhy}\n{answer.Reply}" };
     }
 
     private const double PickRadiusKm = 30;
@@ -128,7 +136,7 @@ public static partial class SpotSuggestion
     /// <param name="profile">The layout profile, or null to use the lot's default profile.</param>
     /// <returns>The slot suggestion or an explanation of why no slot can be selected.</returns>
     internal static ServerAnswer Choose(ParkingLotInfo lot, IReadOnlyList<VehicleInfo> vehicles, IReadOnlyList<LotSlot> slots,
-        bool signedIn = true, bool wantsCharging = false, bool pickSlot = true, LotProfile? profile = null)
+        bool signedIn = true, bool wantsCharging = false, bool pickSlot = true, LotProfile? profile = null, bool wantsStandard = false)
     {
         if (slots.Count == 0)
             return new ServerAnswer($"{lot.Name} chưa có sơ đồ ô trên hệ thống nên mình chưa chỉ được ô cụ thể.", null);
@@ -139,21 +147,38 @@ public static partial class SpotSuggestion
                               $"chưa nhận {VehicleCategories.Label(vehicles[0].VehicleType)} như xe của bạn.", null);
 
         var ev = accepted.FirstOrDefault(v => v.IsElectric);
+        var hasEv = ev is not null;
+        var hasStandard = accepted.Any(v => !v.IsElectric);
         var chargingSlots = slots.Where(s => s.Type == LotSlotType.EvCharging).ToList();
+        var hasFreeEv = chargingSlots.Any(s => s.IsFree);
+        var hasFreeStandard = slots.Any(s => s.IsFree && s.Type == LotSlotType.Standard);
+        if (pickSlot && !wantsCharging && !wantsStandard && hasEv && hasStandard && hasFreeEv && hasFreeStandard)
+        {
+            // Mixed EV + fuel vehicles on one account: ask with quick-reply chips instead of assuming the EV every time.
+            IReadOnlyList<AssistantAction> choices =
+            [
+                AssistantAction.QuickReply("Xe điện (có trụ sạc)", $"Gợi ý chỗ đỗ tối ưu cho xe điện ở {lot.Name}"),
+                AssistantAction.QuickReply("Xe xăng / dầu (ô thường)", $"Gợi ý chỗ đỗ tối ưu cho xe xăng ở {lot.Name}"),
+            ];
+            return new ServerAnswer(
+                $"Tài khoản của bạn có cả xe điện và xe xăng/dầu. {AskVehicleTypeMarker} tại **{lot.Name}** nhé?",
+                ExtraActions: choices);
+        }
+
         string? chargingNote = null;
-        string? chargingYes = null;   // "bãi B có sạc xe điện không?" is answered before the slot
-        if (wantsCharging && chargingSlots.Any(s => s.IsFree))
+        string? chargingYes = null;   // "bãi B có trụ sạc xe điện không?" is answered before the slot
+        if (wantsCharging && hasFreeEv)
             chargingYes = $"{lot.Name} có {chargingSlots.Count} ô sạc xe điện, còn {chargingSlots.Count(s => s.IsFree)} ô trống.";
         else if (wantsCharging && chargingSlots.Count == 0)
             chargingNote = $"{lot.Name} không có ô sạc xe điện.";
-        else if (wantsCharging && !chargingSlots.Any(s => s.IsFree))
+        else if (wantsCharging && !hasFreeEv)
             chargingNote = $"{lot.Name} có {chargingSlots.Count} ô sạc xe điện nhưng hiện đều đang có xe.";
 
         if (wantsCharging && !pickSlot)
             return new ServerAnswer(
                 $"{chargingYes ?? chargingNote} Bạn muốn mình chọn giúp một ô sạc trống thì nhắn \"chọn ô sạc ở {lot.Name}\" nhé.", null);
 
-        var charging = ev is not null || wantsCharging;
+        var charging = wantsCharging || (!wantsStandard && ev is not null);
         profile ??= LotProfiles.For(lot);
         var elevatorFirst = profile.PrefersElevator && profile.Category != LotCategory.Hospital;
         var candidates = slots
@@ -217,6 +242,7 @@ public static partial class SpotSuggestion
 
     private const string PickedPrefix = "Mình đã chọn cho bạn ô";
     private const string AskBackTopic = "đỗ xe";
+    private const string AskVehicleTypeMarker = "Hôm nay bạn đi loại xe nào để mình gợi ý đúng ô tối ưu";
     private static readonly string AskBackPrefix = $"Bạn muốn {AskBackTopic} ở bãi nào?";
 
     [GeneratedRegex(@"\bgan\b")]
