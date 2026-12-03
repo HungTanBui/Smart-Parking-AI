@@ -4,6 +4,7 @@
     python deploy/llm-cloud/runpod/create_pod.py                 → in POD_ID + UPSTREAM để deploy Worker
     python deploy/llm-cloud/runpod/create_pod.py --volume vol_x --dc EU-RO-1
                                                                  → tạo lại pod trên volume cũ (khi pod cũ hết GPU)
+    python deploy/llm-cloud/runpod/create_pod.py --update <podId> → đẩy start.sh / proxy.py mới lên pod (pod khởi động lại)
 Script không in giá trị key nào. Xem README.md cùng thư mục.
 """
 import argparse
@@ -62,10 +63,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--volume", help="network volume có sẵn (tạo lại pod)")
     ap.add_argument("--dc", help="data center của --volume, hoặc chỉ thử data center này")
+    ap.add_argument("--update", metavar="POD_ID", help="chỉ cập nhật env + lệnh khởi động của pod có sẵn")
     args = ap.parse_args()
     key, llm_key = os.environ.get("RUNPOD_API_KEY", "").strip(), os.environ.get("LLM_API_KEY", "").strip()
     if not key or len(llm_key) < 20:
         sys.exit("Thiếu RUNPOD_API_KEY hoặc LLM_API_KEY (>= 20 ký tự) trong biến môi trường")
+    if args.update:
+        body = pod_body("", "", "", llm_key)
+        status, pod = call("PATCH", f"/pods/{args.update}", key, {"env": body["env"], "args": body["args"]})
+        if status >= 300:
+            sys.exit(f"HTTP {status} {pod.get('detail') or pod.get('title') or ''}")
+        print(f"OK  {args.update} đã cập nhật, pod đang khởi động lại")
+        return
     if args.volume and not args.dc:
         sys.exit("--volume cần kèm --dc (data center của volume)")
 
