@@ -114,7 +114,7 @@ public static partial class ReplyGuard
     // Folded, punctuation-trimmed message that only says "confirm" – or claims the button was pressed anywhere in it
     // "huỷ đi" is left out: with a draft open it usually means "drop the draft". A confirmation that changes the draft
     // ("đồng ý nhưng đổi sang 9h") goes to the model.
-    [GeneratedRegex(@"^(?:ok|oke|okay|yes|confirm|xac nhan|dong y|chot|dat di|dat luon|lam di|thuc hien di)(?:\s+(?:di|luon|nhe|nha|nhe ban|roi|ban oi))*$" +
+    [GeneratedRegex(@"^(?:ok|oke|okay|yes|confirm|xac nhan|dong y|chot|dat di|dat luon|dat lai|lam di|thuc hien di)(?:\s+(?:di|luon|nhe|nha|nhe ban|roi|ban oi))*$" +
                     @"|^(?:xac nhan|dong y)\b(?![^?]*(?:\bdoi\b|\bsua\b|\bnhung\b|\d))[^?]{0,60}$|\bda bam (?:nut )?xac nhan\b")]
     private static partial Regex TextConfirmation();
 

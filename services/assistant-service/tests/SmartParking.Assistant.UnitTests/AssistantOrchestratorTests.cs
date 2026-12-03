@@ -813,4 +813,30 @@ public class AssistantOrchestratorTests
         Assert.Equal(ActionResolutionStatus.Expired, tapOld.Status);
         Assert.Empty(booked);
     }
+
+    // Sprint 6 consent (Booking 400 POLICY_NOT_ACCEPTED): say why, point to the lot's booking page, keep the draft for "đặt lại";
+    // nothing here accepts the policy for the user
+    [Fact]
+    public async Task A_lot_policy_not_accepted_points_to_the_booking_page_and_keeps_the_draft()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.CreateReservationAsync), _ => Task.FromResult(BackendResult<ReservationInfo>.Fail(
+                PendingActionExecutor.PolicyNotAccepted, "Vui lòng đọc và đồng ý chính sách bãi đỗ trước khi đặt chỗ."))),
+            (nameof(IParkingBackendClient.GetParkingLotAsync), _ => Task.FromResult<ParkingLotInfo?>(BookingMultiTurnTests.LotA)));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+        var say = Chat(orch);
+
+        var first = await say(BookingMultiTurnTests.Turn1);
+        var draft = first.PendingActions.Single();
+        var tapped = await orch.ResolvePendingActionAsync(first.ConversationId, draft.Id, true, CancellationToken.None);
+        var again = await say("đặt lại");
+
+        Assert.Equal(ActionResolutionStatus.Failed, tapped.Status);
+        Assert.Equal(PendingActionExecutor.PolicyNotAccepted, tapped.ErrorCode);
+        Assert.Contains("đồng ý chính sách", tapped.Message);
+        Assert.Contains(tapped.Actions!, a => a.Type == "open_lot_policy" && a.LotCode == BookingMultiTurnTests.LotA.Code);
+        Assert.Equal(draft.Id, again.PendingActions.Single().Id);
+    }
 }

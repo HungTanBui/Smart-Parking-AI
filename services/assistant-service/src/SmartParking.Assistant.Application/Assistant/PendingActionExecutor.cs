@@ -8,6 +8,9 @@ public sealed record PendingActionOutcome(bool Success, string Message, string? 
 /// </summary>
 public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger<PendingActionExecutor> logger)
 {
+    /// <summary>Booking refuses a lot whose current policy the user has not accepted (Sprint 6). Only the user accepts it, on the booking page.</summary>
+    public const string PolicyNotAccepted = "POLICY_NOT_ACCEPTED";
+
     public async Task<PendingActionOutcome> ExecuteAsync(PendingAction action, CancellationToken ct)
     {
         var outcome = action.Kind switch
@@ -29,6 +32,16 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
     private async Task<PendingActionOutcome> CreateReservationAsync(PendingAction action, CancellationToken ct)
     {
         var result = await backend.CreateReservationAsync(action.UserId, action.Reservation!, ct);
+        if (result.ErrorCode == PolicyNotAccepted)
+        {
+            // Consent stays the user's own click on the booking page: Navi points there and keeps the draft for after it
+            var policyLot = await backend.GetParkingLotAsync(action.Reservation!.LotId, ct);
+            var name = policyLot?.Name ?? "này";
+            return new PendingActionOutcome(false,
+                $"Chưa đặt được chỗ: bãi {name} yêu cầu bạn đọc và đồng ý chính sách bãi đỗ trước khi đặt. Bạn mở trang đặt chỗ của bãi, " +
+                "đọc chính sách và đánh dấu \"Tôi đã đọc và đồng ý chính sách bãi đỗ\", rồi quay lại nhắn \"đặt lại\" để mình hiện lại bản nháp này nhé.",
+                result.ErrorCode, policyLot is null ? [] : [AssistantAction.OpenLotPolicy(policyLot)]);
+        }
         if (!result.Success)
             return new PendingActionOutcome(false, $"Chưa đặt được chỗ: {result.ErrorMessage}", result.ErrorCode, []);
 

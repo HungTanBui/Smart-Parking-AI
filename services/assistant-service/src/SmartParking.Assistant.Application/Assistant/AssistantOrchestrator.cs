@@ -477,6 +477,9 @@ public sealed class AssistantOrchestrator
                     outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
                     outcome.Message, outcome.ErrorCode, outcome.Actions);
                 conversation.HasConfirmedAction |= outcome.Success;
+                // Kept for after the user accepts the lot policy: "đặt lại" shows this draft again (Sprint 6 consent)
+                if (outcome.ErrorCode == PendingActionExecutor.PolicyNotAccepted)
+                    conversation.AddPendingAction(action with { ExpiresAt = VietnamTime.Now.AddMinutes(_options.PendingActionTtlMinutes) }, VietnamTime.Now);
             }
 
             // Write to history so the model knows the real outcome on the next chat turn.
