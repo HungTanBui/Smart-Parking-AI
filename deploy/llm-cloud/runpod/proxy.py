@@ -9,7 +9,7 @@ import os
 import aiohttp
 from aiohttp import web
 
-EXPECTED = "Bearer " + os.environ["LLM_API_KEY"].strip()
+EXPECTED = ("Bearer " + os.environ["LLM_API_KEY"].strip()).encode()
 UPSTREAM = "http://127.0.0.1:11434"
 
 # The model list holds only names and costs no GPU; the assistant health check (GET {BaseUrl}models) sends no key.
@@ -18,8 +18,12 @@ PUBLIC_PATHS = {("GET", "/v1/models")}
 
 async def handle(request):
     public = (request.method, request.path) in PUBLIC_PATHS
-    if not public and not hmac.compare_digest(request.headers.get("Authorization", ""), EXPECTED):
+    # Bytes, so a non-ASCII header is a plain mismatch instead of a TypeError (500).
+    if not public and not hmac.compare_digest(request.headers.get("Authorization", "").encode(), EXPECTED):
         return web.json_response({"error": "unauthorized"}, status=401)
+    # Only the OpenAI-compatible API: Ollama's native /api/delete or /api/pull must not be reachable with the team key.
+    if not request.path.startswith("/v1/"):
+        return web.json_response({"error": "not found"}, status=404)
     headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")}
     async with request.app["session"].request(request.method, UPSTREAM + request.rel_url.path_qs,
                                               data=await request.read(), headers=headers) as upstream:

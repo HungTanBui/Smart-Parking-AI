@@ -18,11 +18,13 @@ const wake = (env) => (onRunpod(env) ? wakePod(env) : wakeNotebook(env));
 const POD_GPUS = ["NVIDIA RTX A4000", "NVIDIA RTX 4000 Ada Generation", "NVIDIA RTX A4500", "NVIDIA RTX A5000",
   "NVIDIA L4", "NVIDIA GeForce RTX 3090", "NVIDIA RTX 2000 Ada Generation", "NVIDIA GeForce RTX 4090"];
 
-// A recreated pod gets a new id; KV keeps it so the deploy-time RUNPOD_POD_ID / UPSTREAM need no redeploy.
+// A recreated pod gets a new id; KV keeps it ("<deploy-time id>:<current id>") so no redeploy is needed, and a
+// redeploy with another RUNPOD_POD_ID ignores the stale clone.
 async function withPod(env) {
   if (!onRunpod(env)) return env;
-  const id = (await env.WAKE_STATE.get("podId")) || env.RUNPOD_POD_ID;
-  return { ...env, RUNPOD_POD_ID: id, UPSTREAM: `https://${id}-8000.proxy.runpod.net` };
+  const [from, cloned] = ((await env.WAKE_STATE.get("podId")) || "").split(":");
+  const id = from === env.RUNPOD_POD_ID && cloned ? cloned : env.RUNPOD_POD_ID;
+  return { ...env, DEPLOY_POD_ID: env.RUNPOD_POD_ID, RUNPOD_POD_ID: id, UPSTREAM: `https://${id}-8000.proxy.runpod.net` };
 }
 
 export default {
@@ -66,7 +68,7 @@ export default {
     } catch {
       upstream = null;
     }
-    if (upstream && !isOffline(upstream)) {
+    if (upstream && !isOffline(upstream, env)) {
       if (onRunpod(env) && url.pathname.endsWith("/chat/completions")) await touchActivity(env);
       return new Response(upstream.body, {
         status: upstream.status,
@@ -87,8 +89,10 @@ export default {
 
 // ngrok trả lỗi riêng (ERR_NGROK_3200 khi tunnel tắt, 8012 khi tunnel còn mà proxy chết) kèm header ngrok-error-code.
 // The RunPod proxy answers 404 for a stopped pod and 524 when it times out.
-function isOffline(response) {
-  return response.headers.has("ngrok-error-code") || [404, 502, 503, 504, 524].includes(response.status);
+function isOffline(response, env) {
+  // RunPod's proxy answers 404 while the pod is stopped; on Kaggle a 404 is a real error (e.g. unknown model).
+  const down = onRunpod(env) ? [404, 502, 503, 504, 524] : [502, 503, 504, 524];
+  return response.headers.has("ngrok-error-code") || down.includes(response.status);
 }
 
 async function upstreamUp(env) {
@@ -96,7 +100,7 @@ async function upstreamUp(env) {
     const r = await fetch(`${env.UPSTREAM}/v1/models`, {
       headers: { Authorization: `Bearer ${env.LLM_API_KEY}`, "ngrok-skip-browser-warning": "1" },
     });
-    return !isOffline(r);
+    return !isOffline(r, env);
   } catch {
     return false;
   }
@@ -195,7 +199,14 @@ async function wakePod(env) {
   if (status.startsWith("ERROR:")) return { state: "error", detail: status };
   const lastWake = Number((await env.WAKE_STATE.get("lastWake")) || 0);
   if (Date.now() - lastWake < WAKE_COOLDOWN_MS) return { state: "starting", status };
+  // Claim the wake before the slow start/clone calls, so a second chat in the meantime waits instead of cloning too.
+  await env.WAKE_STATE.put("lastWake", String(Date.now()));
   try {
+    if (status === "TERMINATED") {
+      const moved = await recreatePod(env);
+      if (moved.error) return { state: "error", detail: moved.error };
+      return started(env, status);
+    }
     const r = await runpod(`/pods/${env.RUNPOD_POD_ID}/action`, env, { action: "start" });
     // 409 with a code: the account's GPU limit, or no GPU free on the pod's machine – retrying unchanged does not help
     if (!r.ok) {
@@ -205,19 +216,23 @@ async function wakePod(env) {
       const moved = await recreatePod(env);
       if (moved.error) return { state: "error", detail: `${detail}; ${moved.error}` };
     }
-    const now = String(Date.now());
-    await env.WAKE_STATE.put("lastWake", now);
-    await env.WAKE_STATE.put("lastChat", now);   // the idle clock starts at the wake, not at the last chat before it
-    return { state: "started", status };
+    return started(env, status);
   } catch (e) {
     return { state: "error", detail: e.message };
   }
 }
 
+async function started(env, status) {
+  await env.WAKE_STATE.put("lastChat", String(Date.now()));   // the idle clock starts at the wake
+  return { state: "started", status };
+}
+
 // A stopped pod can only restart on its own machine. When that machine is full, clone the pod (same image, env,
 // command and network volume, so the model is not downloaded again) onto any free 16–24 GB GPU in its data center.
 async function recreatePod(env) {
-  const old = await (await runpod(`/pods/${env.RUNPOD_POD_ID}`, env)).json();
+  const got = await runpod(`/pods/${env.RUNPOD_POD_ID}`, env);
+  if (!got.ok) return { error: `cannot read the pod to clone (HTTP ${got.status})` };
+  const old = await got.json();
   const base = {
     name: old.name, image: old.image, cloud: old.cloud, disk: old.disk, ports: old.ports, env: old.env, args: old.args,
     dataCenterIds: old.dataCenterId ? [old.dataCenterId] : undefined,
@@ -228,7 +243,8 @@ async function recreatePod(env) {
     const r = await runpod("/pods", env, { ...base, gpu: { id: gpu, count: 1 } });
     if (r.ok) {
       const { id } = await r.json();
-      await env.WAKE_STATE.put("podId", id);
+      console.log(`RunPod: cloned pod ${env.RUNPOD_POD_ID} → ${id}`);   // findable in logs if the KV write fails
+      await env.WAKE_STATE.put("podId", `${env.DEPLOY_POD_ID || env.RUNPOD_POD_ID}:${id}`);
       await runpod(`/pods/${env.RUNPOD_POD_ID}`, env, undefined, "DELETE");   // the old pod's disk still bills
       return { id };
     }

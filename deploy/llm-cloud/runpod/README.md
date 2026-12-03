@@ -29,6 +29,12 @@ assistant → Worker (kiểm LLM_API_KEY, tự bật pod khi có chat, cron 5 ph
    ```
 5. `GET <worker>/status` trả `{"upstream":true,"pod":"RUNNING"}`.
 
+## Pod tự chuyển máy
+
+Máy của pod hết GPU (hoặc pod bị terminate) thì Worker tự clone pod (cùng image, env, lệnh, network volume) sang một GPU
+16–24 GB còn trống cùng data center, xoá pod cũ và ghi id mới vào KV `podId` (dạng `<id lúc deploy>:<id hiện tại>`).
+Deploy lại với `RUNPOD_POD_ID` khác thì Worker tự bỏ id cũ trong KV.
+
 ## Khi pod không bật lại được
 
 Pod dừng rồi bật lại phải đúng máy cũ; máy đó hết GPU thì Worker báo `RunPod start → HTTP 4xx`.

@@ -30,7 +30,7 @@ fi
 
 log "model ready, warming up"
 # Load the weights into VRAM before the proxy opens, so the first chat after a wake is not a cold load.
-curl -sf http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL_NAME\",\"prompt\":\"hi\",\"stream\":false,\"options\":{\"num_predict\":1}}" > /dev/null
+curl -sf http://127.0.0.1:11434/api/generate -d "{\"model\":\"$MODEL_NAME\",\"prompt\":\"hi\",\"stream\":false,\"options\":{\"num_predict\":1}}" > /dev/null   || log "warm-up failed, the first chat will load the model"
 
 echo "$PROXY_PY_B64" | base64 -d > /tmp/proxy.py
 log "proxy on :8000"
