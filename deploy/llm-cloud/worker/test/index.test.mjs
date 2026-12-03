@@ -268,7 +268,7 @@ test("runpod: a chat to a stopped pod starts it once and answers that the model 
   const env = podEnv();
   const first = await (await worker.fetch(req("/v1/chat/completions", { method: "POST", body: "{}" }), env)).json();
   assert.match(first.id, /^chatcmpl-wake-/);
-  assert.match(first.choices[0].message.content, /đang được khởi động/);
+  assert.match(first.choices[0].message.content, /đang được khởi động \(khoảng 2 phút\)/);
   await worker.fetch(req("/v1/chat/completions", { method: "POST", body: "{}" }), env);   // within the cooldown
   assert.deepEqual(actions(), ["start"]);
 });

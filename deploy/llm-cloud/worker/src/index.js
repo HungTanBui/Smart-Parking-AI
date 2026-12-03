@@ -76,7 +76,7 @@ export default {
 
     // Chỉ tin nhắn chat mới bật notebook – health check (GET /models) mà bật thì mở trang status cũng tốn GPU.
     if (!url.pathname.endsWith("/chat/completions")) return json({ error: "model offline" }, 503);
-    return json(chatReply(env.MODEL_NAME, wakeMessage(await wake(env))));
+    return json(chatReply(env.MODEL_NAME, wakeMessage(await wake(env), onRunpod(env) ? "khoảng 2 phút" : "khoảng 5–10 phút")));
   },
 
   // Cron (wrangler.toml [triggers]): stop the rented pod once nobody has chatted for IDLE_MINUTES.
@@ -256,9 +256,9 @@ async function stopIdlePod(env) {
   return r.ok ? "stopped" : `stop failed: HTTP ${r.status}`;
 }
 
-function wakeMessage(wake) {
+function wakeMessage(wake, eta) {
   if (wake.state === "started") {
-    return "Trợ lý AI đang được khởi động (khoảng 5–10 phút). Bạn gửi lại câu hỏi sau ít phút nhé.";
+    return `Trợ lý AI đang được khởi động (${eta}). Bạn gửi lại câu hỏi sau ít phút nhé.`;
   }
   if (wake.state === "starting") return "Trợ lý AI đang khởi động, bạn vui lòng thử lại sau ít phút nhé.";
   return "Trợ lý AI tạm thời không khả dụng. Bạn vui lòng thử lại sau hoặc liên hệ nhân viên hỗ trợ.";
