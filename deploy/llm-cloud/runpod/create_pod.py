@@ -69,13 +69,18 @@ def main():
     if args.volume and not args.dc:
         sys.exit("--volume cần kèm --dc (data center của volume)")
 
+    volume_error = None
     for dc in [args.dc] if args.dc else DATA_CENTERS:
         volume_id = args.volume
         if not volume_id:
             status, vol = call("POST", "/network-volumes", key, {"name": "smartparking-llm", "size": 20, "dataCenter": dc})
             if status >= 300:
-                print(f"{dc}: không tạo được volume (HTTP {status} {vol.get('code') or vol.get('detail') or ''})")
+                volume_error = f"HTTP {status} {vol.get('code') or vol.get('detail') or ''}"
+                if status in (401, 402, 403) or "at least" in volume_error:      # account-wide: no point trying other DCs
+                    sys.exit(f"Không tạo được network volume: {volume_error}")
+                print(f"{dc}: không tạo được volume ({volume_error})")
                 continue
+            volume_error = None
             volume_id = vol["id"]
         for gpu in GPUS:
             status, pod = call("POST", "/pods", key, pod_body(gpu, dc, volume_id, llm_key))
