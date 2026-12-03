@@ -7,6 +7,13 @@ compatibility_date = "2025-09-01"
 UPSTREAM = "https://pranker-brunch-booting.ngrok-free.dev"
 KAGGLE_KERNEL = "khiominhk19fptuhcm/smartparking-llm-server"
 MODEL_NAME = "smartparking-qwen-v7-step260"
+# "kaggle" (mặc định) hoặc "runpod". RunPod cần thêm RUNPOD_POD_ID (biến) + RUNPOD_API_KEY (secret); xem ../runpod/README.md.
+WAKE_PROVIDER = "kaggle"
+IDLE_MINUTES = "30"
+
+# RunPod: mỗi 5 phút kiểm tra, quá IDLE_MINUTES không ai chat thì dừng pod (tính tiền theo giờ). Kaggle: không làm gì.
+[triggers]
+crons = ["*/5 * * * *"]
 
 # Lưu thời điểm bật notebook gần nhất (chống bật trùng nhiều phiên GPU).
 [[kv_namespaces]]

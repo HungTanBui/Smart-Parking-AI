@@ -60,5 +60,6 @@ For each function call, return a json object with function name and arguments wi
 {{ end }}<|im_start|>assistant
 {{ end }}{{ .Response }}{{ if .Response }}<|im_end|>{{ end }}"""
 SYSTEM You are Qwen, created by Alibaba Cloud. You are a helpful assistant.
-PARAMETER num_ctx 4096
+# The assistant prompt (system + tools + history) is ~5.5k tokens; 4096 minus the reply budget cut it to ~2k (N-34).
+PARAMETER num_ctx 16384
 PARAMETER temperature 0.2

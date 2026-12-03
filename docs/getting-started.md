@@ -135,7 +135,8 @@ docker compose up -d --build --no-deps assistant
 ```
 
 - `--no-deps`: **bắt buộc**. Thiếu nó Docker sẽ tải thêm Ollama (vài GB) và Piper, những thứ không cần khi dùng model trên mạng.
-- **Đừng** chạy `vision` khi đang chạy BE: vision dùng cổng 5001, trùng Identity.
+- Cần nhận diện biển số thì chạy thêm `vision` (cổng 5005): `docker compose up -d --build --no-deps assistant vision`.
+- `docker compose ps` phải thấy `assistant` (và `vision` nếu chạy) ở trạng thái `healthy`.
 
 ### 4.3 Kiểm tra
 

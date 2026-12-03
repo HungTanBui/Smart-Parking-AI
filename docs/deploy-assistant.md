@@ -1,7 +1,7 @@
 # Deploying the AI assistant (Demo build)
 
 Goal: an HTTPS link so mentors, the FE team and testers can open the **`/demo`** page on a computer or phone, speak or type a question, and watch
-the assistant find lots, reserve and give directions on real parking data (Google Maps). The Backend is still a mock.
+the assistant find lots, reserve and give directions on real parking data. With `Backend:Mode=Hybrid` (default) the data comes from the real Backend Gateway; `Mock` uses the offline catalogue.
 
 ```
 Browser ──HTTPS──► Cloudflare Tunnel ──► assistant-service :5006/8080 ──► Ollama (fine-tuned model) :11434
@@ -35,7 +35,7 @@ Browser ──HTTPS──► Cloudflare Tunnel ──► assistant-service :5006
 | LLM timeout | 90 seconds | 300 seconds (CPU) | 90 seconds |
 | Model warm-up on start-up | ✗ | ✓ | ✗ |
 
-> Use **Demo** only with the mock Backend. Once the real Backend is connected, run **Production**, because Demo lets anyone impersonate another user.
+> Use **Demo** only with `Backend:Mode=Mock`. With the real Backend (`Hybrid`), run **Production**, because Demo lets anyone impersonate another user.
 
 ## 2. Option A: laptop + Cloudflare Tunnel (recommended for a demo)
 
@@ -119,6 +119,11 @@ docker compose --profile tunnel up -d
 docker compose logs tunnel | findstr trycloudflare    # Linux/macOS: | grep trycloudflare
 ```
 
+**Health:** `docker compose ps` must show `assistant` and `vision` as `healthy` (both have a `/health` healthcheck).
+
+**Image tags:** images are named `smartparking-ai/<service>:${AI_IMAGE_TAG}` (`local` when empty). Build a release with
+`$env:AI_IMAGE_TAG="sprint6"; docker compose build`; see [release-checklist.md](release-checklist.md) for rollback.
+
 **Common commands:**
 
 | Task | Command |
@@ -179,7 +184,7 @@ Notes:
 
 | Symptom | Cause / fix |
 |---|---|
-| Header says "Ollama tắt → chế độ dự phòng" | Ollama isn't running, or `LocalLlm:BaseUrl` is wrong. The assistant still answers by rules from mock data |
+| Header says "Ollama tắt → chế độ dự phòng" | Ollama isn't running, or `LocalLlm:BaseUrl` is wrong. The assistant still answers by rules from Backend data |
 | Header says "Ollama chưa có model …" | The model name in Ollama differs from `LOCAL_LLM_MODEL` / `LocalLlm:Model` → rerun `ollama create` with the right name |
 | Chat spins for ages (minutes) | The model hasn't finished warming up (see the header), or the CPU is busy with games/heavy apps. The waiting bubble counts seconds and has a **Cancel** button |
 | Badge "Dự phòng: model phản hồi quá chậm" | `LocalLlm:TimeoutSeconds` exceeded (Demo: 300 seconds). Wait for the warm-up, close heavy apps, or raise `LocalLlm__TimeoutSeconds` |
@@ -191,7 +196,7 @@ Notes:
 ## 7. Security with a public link
 
 - Anyone with the link can use the model on your machine and pick a sample user. Share the link only with those who need it, then close the tunnel after the demo.
-- The data is mock only. Don't type real information into the chat; conversations live only in RAM and vanish when the service stops.
+- Don't type real personal information into the chat; conversations live only in RAM and vanish when the service stops.
 - Keys (SerpApi, Azure) go in `.env` or user-secrets, never committed. For a public link, leave `SERPAPI_API_KEY` empty:
   the assistant still returns Google Maps links, only real travel times are lost.
 - Ollama has no authentication, so compose exposes port 11434 on `127.0.0.1` only. Don't change it to `0.0.0.0`.
