@@ -324,6 +324,11 @@ public sealed class AssistantOrchestrator
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
+                    // N-33: a round that only asked the user (which car, which lot) ends the turn; another round let the model
+                    // copy a plate from the listed cars and draft for a car the user never chose (live 03/12, 12/12 runs).
+                    // BOOKING_ID_UNKNOWN is left out: its next step has the model list the user's bookings in the same turn.
+                    else if (roundResults.All(r => r.ErrorCode != ToolCallRepair.BookingIdUnknown)
+                             && ReplyGuard.QuestionReply(roundResults) is { } ask) (reply, replyIsSynthetic) = (ask, true);
                     turnResults.AddRange(roundResults);
                 }
 
