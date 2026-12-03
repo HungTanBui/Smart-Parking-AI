@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
@@ -16,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SmartParking.Assistant.Application.Abstractions;
+using SmartParking.Assistant.Application.Abstractions.Backend;
 using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Abstractions.Speech;
 using SmartParking.Assistant.Application.Llm;
@@ -323,7 +325,9 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             (await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[0]}/confirm", new { confirm = true })).StatusCode);
         var second = await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[1]}/confirm", new { confirm = true });
         Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
-        Assert.Equal("RESERVATION_NOT_CANCELLABLE", (await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        var refused = await second.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("RESERVATION_NOT_CANCELLABLE", refused.GetProperty("errorCode").GetString());
+        Assert.False(refused.TryGetProperty("data", out _));   // nothing to act on → no data (nulls are not written)
     }
 
     [Fact]
@@ -669,6 +673,98 @@ public class ExpiredDraftTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("ACTION_EXPIRED", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+    }
+}
+
+/// <summary>
+/// Booking refuses a lot whose policy the user has not accepted → 400 POLICY_NOT_ACCEPTED whose data carries the button to the
+/// lot's booking page and the kept draft (FE contract: on a 400 from …/actions/{id}, read data.actions / data.pendingActions).
+/// </summary>
+public class PolicyNotAcceptedTests
+{
+    private sealed class Factory : WebApplicationFactory<Program>
+    {
+        public ScriptedLlmTests.ScriptedLlm Llm { get; } = new();
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Jwt:SigningKey", ScriptedLlmTests.SigningKey);
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Llm:Providers:0"] = "Local",
+                ["Backend:Mode"] = "Mock",
+                ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
+                ["Tts:Enabled"] = "false"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ILlmClient>();
+                services.AddSingleton<ILlmClient>(Llm);
+                var original = services.Last(d => d.ServiceType == typeof(IParkingBackendClient));
+                services.RemoveAll<IParkingBackendClient>();
+                services.AddSingleton(sp => PolicyRefusingBackend.Over((IParkingBackendClient)original.ImplementationFactory!(sp)));
+            });
+        }
+    }
+
+    public class PolicyRefusingBackend : DispatchProxy
+    {
+        private IParkingBackendClient _target = null!;
+
+        public static IParkingBackendClient Over(IParkingBackendClient target)
+        {
+            var proxy = Create<IParkingBackendClient, PolicyRefusingBackend>();
+            ((PolicyRefusingBackend)(object)proxy)._target = target;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(IParkingBackendClient.CreateReservationAsync))
+                return Task.FromResult(BackendResult<ReservationInfo>.Fail(PendingActionExecutor.PolicyNotAccepted,
+                    "Vui lòng đọc và đồng ý chính sách bãi đỗ trước khi đặt chỗ."));
+            try { return targetMethod.Invoke(_target, args); }
+            catch (TargetInvocationException ex) { throw ex.InnerException!; }
+        }
+    }
+
+    [Fact]
+    public async Task A_policy_refusal_returns_400_with_the_lot_button_and_the_kept_draft()
+    {
+        using var factory = new Factory();
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "SmartParking.Identity",
+            Audience = "SmartParking.Clients",
+            Subject = new ClaimsIdentity([new Claim("sub", "user001")]),
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(ScriptedLlmTests.SigningKey)), SecurityAlgorithms.HmacSha256)
+        }));
+        var tomorrow = DateTime.UtcNow.AddHours(7).AddDays(1).ToString("yyyy-MM-dd");
+        factory.Llm.Enqueue(
+            ScriptedLlmTests.ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":1}""")),
+            ScriptedLlmTests.ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow}}T13:00","duration_minutes":120}""")),
+            ScriptedLlmTests.ScriptedLlm.Text("Bạn bấm Xác nhận nhé."));
+        var data = (await (await client.PostAsJsonAsync("/api/assistant/chat", new { message = "giữ chỗ cho xe điện giúp mình" }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        var draftId = data.GetProperty("pendingActions")[0].GetProperty("id").GetString();
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/assistant/conversations/{data.GetProperty("conversationId").GetString()}/actions/{draftId}/confirm", new { confirm = true });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(body.GetProperty("success").GetBoolean());
+        Assert.Equal("POLICY_NOT_ACCEPTED", body.GetProperty("errorCode").GetString());
+        var payload = body.GetProperty("data");
+        Assert.Equal(body.GetProperty("message").GetString(), payload.GetProperty("reply").GetString());
+        var button = payload.GetProperty("actions").EnumerateArray().Single(a => a.GetProperty("type").GetString() == "open_lot_policy");
+        Assert.False(string.IsNullOrEmpty(button.GetProperty("lotCode").GetString()));
+        Assert.Equal(draftId, payload.GetProperty("pendingActions")[0].GetProperty("id").GetString());
     }
 }
 
