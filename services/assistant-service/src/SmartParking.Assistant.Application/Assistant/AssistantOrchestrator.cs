@@ -159,6 +159,8 @@ public sealed class AssistantOrchestrator
                     case true when single is not null: input = input with { Message = single }; break;
                     case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
                 }
+            if (MetaQuestion.Answer(input.Message) is { } metaAnswer)
+                return Synthetic(conversation, metaAnswer, stopwatch);
             // Guests cannot book or view personal data, so the sign-in hint beats a did-you-mean prompt
             if (GuestBooking.Answer(input.Message, _currentUser.IsAuthenticated) is { } guestAnswer)
                 return Synthetic(conversation, guestAnswer, stopwatch);
