@@ -320,7 +320,9 @@ test("runpod: the cron stops the pod only after IDLE_MINUTES without a chat", as
 
 test("runpod: the cron leaves a stopped pod alone and does nothing on Kaggle", async () => {
   routes = podRoutes({ status: "EXITED" });
-  await worker.scheduled({}, podEnv());
+  const env = podEnv();
+  await env.WAKE_STATE.put("lastChat", "1");
+  await worker.scheduled({}, env);
   assert.deepEqual(actions(), []);
   await worker.scheduled({}, makeEnv());
   assert.equal(calls.length, 1);   // only the pod lookup of the first call
@@ -328,6 +330,16 @@ test("runpod: the cron leaves a stopped pod alone and does nothing on Kaggle", a
 
 test("runpod: a failed stop is reported, not thrown", async () => {
   routes = podRoutes({ status: "RUNNING", action: 500 });
-  await worker.scheduled({}, podEnv());
+  const env = podEnv();
+  await env.WAKE_STATE.put("lastChat", "1");
+  await worker.scheduled({}, env);
   assert.deepEqual(actions(), ["stop"]);
+});
+
+test("runpod: a pod the Worker has never seen a chat for is not stopped by the first cron", async () => {
+  routes = podRoutes({ status: "RUNNING", proxy: 200 });
+  const env = podEnv();
+  await worker.scheduled({}, env);
+  assert.deepEqual(actions(), []);
+  assert.ok(Number(await env.WAKE_STATE.get("lastChat")) > Date.now() - 1000);
 });

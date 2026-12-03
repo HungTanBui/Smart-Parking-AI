@@ -198,12 +198,24 @@ async function wakePod(env) {
 }
 
 async function touchActivity(env) {
-  const last = Number((await env.WAKE_STATE.get("lastChat")) || 0);
+  const seen = await env.WAKE_STATE.get("lastChat");
+  // No chat recorded yet (pod started by hand or before this Worker): start the idle clock now, never stop at once.
+  if (!seen) {
+    await env.WAKE_STATE.put("lastChat", String(Date.now()));
+    return "busy";
+  }
+  const last = Number(seen);
   if (Date.now() - last >= ACTIVITY_WRITE_MS) await env.WAKE_STATE.put("lastChat", String(Date.now()));
 }
 
 async function stopIdlePod(env) {
-  const last = Number((await env.WAKE_STATE.get("lastChat")) || 0);
+  const seen = await env.WAKE_STATE.get("lastChat");
+  // No chat recorded yet (pod started by hand or before this Worker): start the idle clock now, never stop at once.
+  if (!seen) {
+    await env.WAKE_STATE.put("lastChat", String(Date.now()));
+    return "busy";
+  }
+  const last = Number(seen);
   if (Date.now() - last < Number(env.IDLE_MINUTES || 30) * 60 * 1000) return "busy";
   if (!POD_BUSY.includes(await podStatus(env))) return "already stopped";
   const r = await runpod(`/pods/${env.RUNPOD_POD_ID}/action`, env, { action: "stop" });
