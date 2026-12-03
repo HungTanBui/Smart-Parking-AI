@@ -104,4 +104,20 @@ public partial class AssistantOrchestratorTests
         Assert.Equal(0, slots.Turn);
         Assert.Null(slots.LotId);
     }
+
+    [Fact]
+    public async Task The_vehicle_list_loaded_for_the_slots_is_reused_by_the_repair()   // design N7
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var loads = 0;
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => { loads++; return Task.FromResult<IReadOnlyList<VehicleInfo>>([BookingMultiTurnTests.Camry]); }));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+
+        var turn = await Chat(orch)(BookingMultiTurnTests.Turn1);
+
+        Assert.Single(turn.PendingActions);
+        Assert.Equal(1, loads);
+    }
 }

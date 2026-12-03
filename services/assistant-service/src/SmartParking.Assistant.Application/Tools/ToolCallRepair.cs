@@ -239,8 +239,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="history">The conversation messages used to ground arguments.</param>
     /// <param name="context">The current user, message, location, and time.</param>
     /// <param name="ct">The token that cancels backend requests.</param>
+    /// <param name="slots">The session slots of this turn (read only); null keeps the history-only repair.</param>
+    /// <param name="knownVehicles">The user's vehicles already loaded this turn, so they are not fetched twice (design N7).</param>
     /// <returns>The original or repaired call, grounding evidence, and any rejection.</returns>
-    public async Task<Outcome> RepairAsync(LlmToolCall call, IReadOnlyList<LlmMessage> history, ToolContext context, CancellationToken ct)
+    public async Task<Outcome> RepairAsync(LlmToolCall call, IReadOnlyList<LlmMessage> history, ToolContext context, CancellationToken ct,
+        TaskSlots? slots = null, IReadOnlyList<VehicleInfo>? knownVehicles = null)
     {
         // 1. The user names an area ("giá rẻ nhất ở quận 1") but the model searches around GPS → look up that area.
         //    Common in long conversations: the model clings to the previous turn's "near you" results.
@@ -491,7 +494,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         if (call.Name == "prepare_reservation" && context.UserId is { } userId)
         {
             var plate = new ToolArguments(call.Arguments).GetString("plate_number");
-            var (vehicles, failure) = await VehiclesAsync(userId, ct);
+            var (vehicles, failure) = knownVehicles is not null ? (knownVehicles, null) : await VehiclesAsync(userId, ct);
             if (failure is not null)
                 return new(call, NoLots, failure, $"vehicle lookup failed ({failure.ErrorCode})");
 

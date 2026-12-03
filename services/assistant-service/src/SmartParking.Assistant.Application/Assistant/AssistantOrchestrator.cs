@@ -302,7 +302,7 @@ public sealed class AssistantOrchestrator
                     foreach (var original in toolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
-                        var repair = await _repair.RepairAsync(original, working, context, ct);
+                        var repair = await _repair.RepairAsync(original, working, context, ct, slotTurn.Slots, slotTurn.Vehicles);
                         var call = repair.Call;
                         if (repair.Note is not null)
                         {
