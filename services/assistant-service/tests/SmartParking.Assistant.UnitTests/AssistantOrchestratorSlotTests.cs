@@ -5,6 +5,7 @@ using SmartParking.Assistant.Application.Configuration;
 using SmartParking.Assistant.Application.DTOs;
 using SmartParking.Assistant.Application.Llm;
 using SmartParking.Assistant.Application.Tools;
+using SmartParking.Assistant.Domain.ValueObjects;
 
 namespace SmartParking.Assistant.UnitTests;
 
@@ -137,5 +138,30 @@ public partial class AssistantOrchestratorTests
         var reply = await say("xe mình là xe nào");
 
         Assert.Equal(answer, reply.Reply);
+    }
+
+    [Fact]
+    public async Task A_monthly_pass_is_remembered_over_three_turns_and_the_user_correction_wins()   // design step 5
+    {
+        var backend = NewMock();
+        var lot = (await backend.GetParkingLotsAsync(CancellationToken.None)).First(l => l.MonthlyPlans.Any(p => p.Type == "random"));
+        var plate = (await backend.GetUserVehiclesAsync("user001", CancellationToken.None)).First().PlateNumber;
+        var (orch, llm, store, _) = BuildOrchestrator(backend);
+        // The model only asks back, then calls with a stale month count and no lot, plan or plate
+        llm.Enqueue(QueueLlm.Text("Bạn muốn gói cố định hay ngẫu nhiên?"), QueueLlm.Text("Mình ghi nhận gói ngẫu nhiên."),
+            QueueLlm.Calls(("prepare_monthly_pass", """{"months":3}""")), QueueLlm.Text("Bản nháp vé tháng đây."));
+        var say = Chat(orch);
+
+        await say($"đăng ký vé tháng {lot.Name} 3 tháng cho xe {plate}");
+        await say("gói ngẫu nhiên");
+        var last = await say("à 6 tháng nhé, đăng ký luôn");
+
+        var pass = Assert.Single(last.PendingActions).MonthlyPass;
+        Assert.NotNull(pass);
+        Assert.Equal(lot.Id, pass.LotId);
+        Assert.Equal(6, pass.Months);
+        Assert.Equal("Random", pass.PlanType);
+        Assert.True(PlateNumber.AreEqual(plate, pass.PlateNumber));
+        Assert.Equal(TaskFlow.MonthlyPass, store.Find(last.ConversationId, "user001")!.Slots.Flow);
     }
 }

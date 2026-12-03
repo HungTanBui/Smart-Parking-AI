@@ -114,6 +114,8 @@ public partial class AssistantOrchestratorTests
             new GetMyAccountTool(backend, opts),
             new PrepareReservationTool(backend),
             new PrepareCancellationTool(backend),
+            new GetMonthlyPassQuoteTool(backend),
+            new PrepareMonthlyPassTool(backend),
             new EscalateToHumanTool(opts)
         ];
 
