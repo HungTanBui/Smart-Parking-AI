@@ -346,7 +346,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ("prepare_reservation", $$"""{"lot_id":4,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bãi này đang đầy, bạn chọn bãi khác nhé."));
 
-        var data = (await Chat(client, new { message = "làm giúp mình ngày mai từ 10h đến 11h" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "làm giúp mình ngày mai từ 10h đến 11h sáng" })).GetProperty("data");
 
         // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate.
         Assert.Equal("VEHICLE_CHOICE_NEEDED,MISSING_FIELDS,MISSING_RESERVATION_ID,BOOKING_ID_UNKNOWN,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",

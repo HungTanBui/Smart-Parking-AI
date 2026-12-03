@@ -9,8 +9,8 @@ namespace SmartParking.Assistant.Application.Tools;
 internal static class BookingPhrases
 {
     // "lùi 1 tiếng", "sớm hơn 1 tiếng", "thêm 1 tiếng": a shift or an extension, which "1 tiếng" alone would misread as the length.
-    // Not "dời": it folds to "doi", as "đổi thành 9g" does
-    internal static readonly Regex ShiftRegex = new(@"\b(?:lui|dich|som hon|muon hon|tre hon|keo dai|them)\b(?=.*\d)", RegexOptions.Compiled);
+    // Not "dời": it folds to "doi", as "đổi thành 9g" does. "thêm" only before a length: "thêm xe 51K-…" adds a car (N-14)
+    internal static readonly Regex ShiftRegex = new(@"\b(?:(?:lui|dich|som hon|muon hon|tre hon|keo dai)\b(?=.*\d)|them\s+(?:\d+|mot|hai|ba|nua)\s*(?:tieng|gio|phut|h)\b)", RegexOptions.Compiled);
 
     // "tìm bãi", "xem bãi", "chỉ/dẫn đường", "thông tin bãi": a lookup the user asks for, not the lot answering a draft
     internal static readonly Regex BrowseRegex = new(@"\b(?:tim|xem|chi duong|dan duong|thong tin|danh sach|gan)\b", RegexOptions.Compiled);

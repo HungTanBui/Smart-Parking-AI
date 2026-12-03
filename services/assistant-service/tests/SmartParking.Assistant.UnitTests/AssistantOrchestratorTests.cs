@@ -529,14 +529,15 @@ public partial class AssistantOrchestratorTests
     public async Task A_reply_never_claims_a_draft_that_was_not_made()   // live run 28/11
     {
         var (orch, llm, _, _) = BuildOrchestrator();
-        const string claim = "Vé tháng 6 tháng là 12.000.000đ. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất.";
+        // No figure here: a fee the policy documents leave to each lot is replaced by N-18 before this check runs
+        const string claim = "Vé tháng tính theo bảng giá của từng bãi. Mình đã soạn bản nháp đăng ký. Bạn bấm Xác nhận trên màn hình để hoàn tất.";
         // The first tool-less answer to a question the policies cover is sent back with the policy tool result (B-PO-05)
         llm.Enqueue(QueueLlm.Text(claim), QueueLlm.Text(claim));
 
         var turn = await orch.ChatAsync(new ChatTurnInput("vé tháng bao nhiêu", null, AssistantChannel.Text, null), CancellationToken.None);
 
         Assert.Empty(turn.PendingActions);
-        Assert.Contains("12.000.000đ", turn.Reply);
+        Assert.Contains("bảng giá của từng bãi", turn.Reply);
         Assert.DoesNotContain("Xác nhận", turn.Reply);
         Assert.EndsWith(ReplyGuard.NoDraftReply, turn.Reply);
     }
@@ -971,7 +972,7 @@ public partial class AssistantOrchestratorTests
                 : drafting.GetParkingLotsAsync(CancellationToken.None)));
         var (orch, llm, _, _) = BuildOrchestrator(backend);
         llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"start_time":"2026-12-02T10:05","duration_minutes":60}""")), QueueLlm.Text("Bản nháp."));
-        var first = await Chat(orch)("đặt bãi A lúc 10h05 1 tiếng xe 51G-123.45");
+        var first = await Chat(orch)("đặt bãi A lúc 10h05 sáng nay 1 tiếng xe 51G-123.45");
         Assert.True(first.PendingActions.Count == 1, first.Reply);
         var draft = first.PendingActions.Single();
 
@@ -1081,5 +1082,54 @@ public partial class AssistantOrchestratorTests
         Assert.Empty(res.ToolCalls);
         Assert.Equal("Chiều nay mình không biết thời tiết.", res.Reply);
         Assert.Single(llm.Requests);
+    }
+
+    [Fact]
+    public async Task Invented_overnight_fee_on_a_policy_turn_is_replaced()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Calls(("get_parking_policies", """{"topic":"overnight"}""")),
+            QueueLlm.Text("Phí qua đêm là 50.000đ mỗi đêm bạn nhé."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("phí qua đêm bao nhiêu?", null, AssistantChannel.Text, null),
+            CancellationToken.None);
+
+        Assert.True(res.ReplyIsSynthetic);
+        Assert.DoesNotContain("50.000", res.Reply);
+        Assert.Contains("tuỳ từng bãi", res.Reply);
+        Assert.Equal(res.Reply, store.Find(res.ConversationId, "user001")!.Messages[^1].Text);
+    }
+
+    [Fact]
+    public async Task A_policy_figure_from_the_document_is_kept()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(
+            QueueLlm.Calls(("get_parking_policies", """{"topic":"pricing"}""")),
+            QueueLlm.Text("Giá sau khi tăng không vượt quá 150% giá gốc."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("giờ cao điểm tăng giá tối đa bao nhiêu?", null, AssistantChannel.Text, null),
+            CancellationToken.None);
+
+        Assert.Equal("Giá sau khi tăng không vượt quá 150% giá gốc.", res.Reply);
+        Assert.False(res.ReplyIsSynthetic);
+    }
+
+    [Fact]
+    public async Task A_reply_with_no_topic_tool_is_not_checked()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Bạn gửi 2 tiếng nhé."));
+
+        var res = await orch.ChatAsync(
+            new ChatTurnInput("cảm ơn", null, AssistantChannel.Text, null),
+            CancellationToken.None);
+
+        Assert.Empty(res.ToolCalls);
+        Assert.Equal("Bạn gửi 2 tiếng nhé.", res.Reply);
+        Assert.False(res.ReplyIsSynthetic);
     }
 }

@@ -201,4 +201,29 @@ public class PriceQuestionTests
             "Bảng giá Bãi xe nhiều tầng A: 20.000đ/giờ.",
             backend, Morning, CancellationToken.None));
     }
+
+    // QA r3 B-FE-09: a new length after a fee reply is priced for the same lot and start, never drafted as a booking
+    [Theory]
+    [InlineData("vậy 1 tiếng thôi?", 60)]
+    [InlineData("5 tiếng thì sao?", 300)]
+    public async Task A_new_length_after_a_fee_reply_is_priced_for_the_same_lot_and_start(string message, int minutes)
+    {
+        var lotD = Lot(4, "Bãi xe ngoài trời D", "30.000đ cho 90 phút đầu");
+        var asked = new List<(int Minutes, DateTimeOffset Start)>();
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotD])),
+            (nameof(IParkingBackendClient.EstimateFeeAsync), args =>
+            {
+                asked.Add(((int)args![2]!, (DateTimeOffset)args[1]!));
+                return Task.FromResult(BackendResult<FeeQuote>.Ok(new FeeQuote(4, lotD.Name, (int)args[2]!, 30_000, ["30.000đ cho 90 phút đầu"])));
+            }));
+        const string previousReply = "Gửi xe 2 tiếng từ 10:00 21/11 ở Bãi xe ngoài trời D khoảng **40.000đ**: 30.000đ cho 90 phút đầu + 10.000đ.";
+
+        var answer = await PriceQuestion.AnswerAsync(message, previousReply, backend, Morning, CancellationToken.None);
+
+        Assert.StartsWith($"Gửi xe {PriceQuestion.Stay(minutes)} từ 10:00 21/11 ở Bãi xe ngoài trời D khoảng **30.000đ**", answer!.Reply);
+        Assert.Equal((minutes, new DateTimeOffset(2026, 11, 21, 10, 0, 0, TimeSpan.FromHours(7))), Assert.Single(asked));
+        // Without an earlier fee reply the length alone stays with the model
+        Assert.Null(await PriceQuestion.AnswerAsync(message, "Số dư ví của bạn hiện là **20.000đ**.", backend, Morning, CancellationToken.None));
+    }
 }
