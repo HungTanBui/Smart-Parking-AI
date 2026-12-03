@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using static SmartParking.Assistant.Application.Tools.JsonSchema;
 
@@ -44,8 +45,9 @@ public sealed class FindMyCarTool(IParkingBackendClient backend) : AssistantTool
         {
             var vehicles = await backend.GetUserVehiclesAsync(userId, ct);
             if (!vehicles.Any(v => PlateNumber.AreEqual(v.PlateNumber, plate)))
+                // Never echo an unowned plate back to the user.
                 return ToolResult.Error("VEHICLE_NOT_OWNED",
-                    $"Biển số {plate} không thuộc tài khoản này. Chỉ có thể tra xe người dùng đã đăng ký.");
+                    "biển số này không thuộc tài khoản của bạn nên mình không tra được. Mình chỉ xem được xe bạn đã đăng ký.");
         }
 
         var sessions = await backend.GetActiveSessionsAsync(userId, ct);
@@ -149,8 +151,14 @@ public sealed class GetMyAccountTool(IParkingBackendClient backend, IOptions<Ass
     }
 }
 
-public sealed class GetMyReservationsTool(IParkingBackendClient backend) : AssistantTool
+public sealed partial class GetMyReservationsTool(IParkingBackendClient backend) : AssistantTool
 {
+    [GeneratedRegex(@"\bRES-\d{8}-\d+\b", RegexOptions.IgnoreCase)]
+    private static partial Regex BookingCode();
+
+    [GeneratedRegex(@"\b(?:gan day|lich su|da dat|truoc day|vua roi|tat ca)\b")]
+    private static partial Regex PastAsked();
+
     public override string Name => "get_my_reservations";
     public override string Description => "Xem các đặt chỗ của người dùng (sắp tới, chờ thanh toán, đã huỷ, đã hoàn thành).";
     public override bool RequiresAuthentication => true;
@@ -161,7 +169,18 @@ public sealed class GetMyReservationsTool(IParkingBackendClient backend) : Assis
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
         var reservations = await backend.GetUserReservationsAsync(context.RequireUserId(), ct);
-        var upcomingOnly = args.GetString("scope") != "all";
+        // QA r3: a typed booking code was answered "no active booking" although it was never looked up
+        var code = BookingCode().Match(context.UserMessage ?? "");
+        if (code.Success)
+        {
+            var found = reservations.Where(r => string.Equals(r.Code, code.Value, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (found.Count == 0)
+                return ToolResult.Error("RESERVATION_NOT_FOUND",
+                    $"mình không tìm thấy đặt chỗ mã {code.Value.ToUpperInvariant()} trong tài khoản của bạn. Bạn kiểm tra lại mã giúp mình nhé.");
+            reservations = found;
+        }
+        // "gần đây", "lịch sử", "đã đặt" ask for past bookings too, which the model leaves on the upcoming default
+        var upcomingOnly = args.GetString("scope") != "all" && !PastAsked().IsMatch(TextSearch.Fold(context.UserMessage)) && !code.Success;
         var selected = upcomingOnly
             ? reservations.Where(r => r.Status is ReservationStatus.PendingPayment or ReservationStatus.Confirmed or ReservationStatus.CheckedIn).ToList()
             : reservations;
@@ -173,6 +192,7 @@ public sealed class GetMyReservationsTool(IParkingBackendClient backend) : Assis
             reservations = selected.Select(r => new
             {
                 reservation_id = r.Id,
+                code = r.Code,
                 plate_number = r.PlateNumber,
                 lot_id = r.LotId,
                 lot_name = r.LotName,

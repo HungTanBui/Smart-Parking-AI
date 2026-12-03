@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -215,7 +216,8 @@ public sealed class HybridParkingBackendClient(
             return BackendResult<MonthlyPassInfo>.Fail("LOT_NOT_FOUND", $"Không tìm thấy bãi đỗ #{request.LotId}.");
         var vehicle = (await GetUserVehiclesAsync(userId, ct)).FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
-            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn.");
+            // Never echo an unowned plate back to the user.
+            return BackendResult<MonthlyPassInfo>.Fail("VEHICLE_NOT_OWNED", "Biển số này chưa có trong danh sách xe của bạn.");
         var body = new
         {
             ParkingLotId = guid,
@@ -411,14 +413,14 @@ public sealed class HybridParkingBackendClient(
     public async Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct)
     {
         if (token.Current is not { } bearer) return [];
+        // The owner's own list: active-lookup is the lot desk's endpoint (Staff, Manager, Admin) and refuses a customer with 403 (N-28)
+        var mine = (await GetAsync<ApiEnvelope<List<BackendMyActiveSession>>>("api/v1/sessions/mine/active", bearer, ct))?.Data ?? [];
         var sessions = new List<ParkingSessionInfo>();
-        foreach (var vehicle in await GetUserVehiclesAsync(userId, ct))
+        foreach (var s in mine)
         {
-            using var response = await SendAsync($"api/v1/sessions/active-lookup?plate={Uri.EscapeDataString(vehicle.PlateNumber)}", bearer, ct);
-            if (response.StatusCode == HttpStatusCode.NotFound) continue;   // that car is not in a lot
-            await EnsureOkAsync(response, ct);
-            if ((await response.Content.ReadFromJsonAsync<ApiEnvelope<BackendSession>>(Json, ct))?.Data is { } s)
-                sessions.Add(await ToSessionInfoAsync(s, sessions.Count + 1, ct));
+            var checkInUtc = EntryUtc(s) ?? Now.UtcDateTime.AddMinutes(-s.DurationMinutes);
+            // The list carries no fee: 0 makes ToSessionInfoAsync estimate it from the check-in time
+            sessions.Add(await ToSessionInfoAsync(new BackendSession(s.LotId, s.SlotCode, s.LicensePlate, 0, checkInUtc), sessions.Count + 1, ct));
         }
         return sessions;
     }
@@ -457,6 +459,14 @@ public sealed class HybridParkingBackendClient(
     }
 
     private sealed record BackendSession(Guid ParkingLotId, string SlotCode, string EntryLicensePlate, long TotalFeeVnd, DateTime? EntryTimeUtc);
+
+    private sealed record BackendMyActiveSession(string LicensePlate, Guid LotId, string SlotCode, string? EntryDate, string? EntryTime, int DurationMinutes);
+
+    /// <summary>"11-11-2026" + "08:00:00" are Vietnam time; null when the Backend sends another format.</summary>
+    private static DateTime? EntryUtc(BackendMyActiveSession s) =>
+        DateTime.TryParseExact($"{s.EntryDate} {s.EntryTime}", "dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var local)
+            ? new DateTimeOffset(local, VietnamTime.Offset).UtcDateTime
+            : null;
 
     // ── Money and notifications of the signed-in user (read only) ──
     public async Task<decimal> GetWalletBalanceAsync(string userId, CancellationToken ct) =>
@@ -539,9 +549,10 @@ public sealed class HybridParkingBackendClient(
         var vehicles = await GetUserVehiclesAsync(userId, ct);
         var vehicle = vehicles.FirstOrDefault(v => PlateNumber.AreEqual(v.PlateNumber, request.PlateNumber));
         if (vehicle is null)
+            // Never echo an unowned plate; listing the user's own registered plates is safe.
             return BackendResult<ReservationDraft>.Fail("VEHICLE_NOT_OWNED", vehicles.Count == 0
                 ? "Bạn chưa đăng ký xe nào nên mình chưa đặt chỗ được. Bạn thêm xe ở mục \"Xe của tôi\" trước nhé."
-                : $"Biển số {request.PlateNumber} chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
+                : $"Biển số bạn nhập chưa có trong danh sách xe của bạn (xe đã đăng ký: " +
                   $"{string.Join(", ", vehicles.Select(v => v.PlateNumber))}). Bạn trả lời bằng một biển số trong số đó, hoặc thêm xe ở mục \"Xe của tôi\".");
         if (!lot.VehicleTypes.Contains(vehicle.VehicleType))
             return BackendResult<ReservationDraft>.Fail("VEHICLE_TYPE_NOT_ACCEPTED",

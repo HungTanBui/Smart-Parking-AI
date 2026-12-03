@@ -26,6 +26,10 @@ public static partial class SpotSuggestion
     [GeneratedRegex(@"\b(?:tru sac|o sac|cho (?:co )?sac|co sac|sac (?:xe dien|ev|dien))\b")]
     private static partial Regex AskedCharging();
 
+    // Topic-change, booking, or other-question words mean the user is not answering our lot ask-back
+    [GeneratedRegex(@"\b(?:thoi(?!\s+gian)|huy|dat (?:cho|truoc|bai|luon|di|giup|ho|dum|gium|ve|lich|ngay|lai|slot|vi tri|xe)|giu (?:cho|giup|ho|dum|gium|bai|slot|luon)|book|gia|phi|bao nhieu|dia chi|o dau|cao|met|duong|xa|lau)\b")]
+    private static partial Regex AskBackTopicChange();
+
     /// <summary>
     /// The reply, or null when the message does not ask for a slot or the lot is unclear (the model handles it then). A follow-up that names
     /// no lot ("có trụ sạc ev không?") uses the lot of <paramref name="previousReply"/> when that reply names exactly one.
@@ -36,7 +40,7 @@ public static partial class SpotSuggestion
         var folded = TextSearch.Fold(message);
         var wantsCharging = AskedCharging().IsMatch(folded);
         // "Bãi xe ngầm C" right after "Bạn muốn đỗ xe ở bãi nào?" answers that question: the slot is still what was asked
-        var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true;
+        var answersAskBack = previousReply?.StartsWith(AskBackPrefix, StringComparison.Ordinal) == true && !AskBackTopicChange().IsMatch(folded);
         if (!(Asked().IsMatch(folded) || wantsCharging || answersAskBack) || folded.Contains("bai nao")) return null;   // "bãi nào có sạc" searches lots
         var lots = await backend.GetParkingLotsAsync(ct);
         var named = LotNameMatcher.FindMentioned(message, lots);
@@ -44,6 +48,11 @@ public static partial class SpotSuggestion
         var mentioned = named.Count == 0 ? LotNameMatcher.FindMentioned(previousReply, lots) : named;
         // No single lot: ask instead of letting the model guess one (Khôi 11/11: the chat chips no longer name a lot).
         // "... gần Bến Thành" names a place, not a lot: the model searches lots near it.
+        // No lot named at all: pick one for the user instead of listing every lot (Khôi 02/12: support the user as far as possible).
+        string? pickedWhy = null;
+        if (mentioned.Count == 0 && Asked().IsMatch(folded) && !NearPlace().IsMatch(folded)
+            && await PickLotAsync(lots, context, backend, ct) is { } picked)
+            (mentioned, pickedWhy) = ([picked.Lot], picked.Why);
         if (mentioned.Count != 1 && (Asked().IsMatch(folded) || answersAskBack) && !NearPlace().IsMatch(folded))
             return new ServerAnswer(LotNameMatcher.AskWhichLot(AskBackTopic, mentioned.Count > 1 ? mentioned : lots), null);
         if (mentioned is not [var lot]) return null;
@@ -66,7 +75,26 @@ public static partial class SpotSuggestion
         // "bãi B có trụ sạc không?" only asks whether there is one (team audit 29/10: Navi picked a slot nobody asked for);
         // right after a suggestion it means "an EV slot instead" (live test 22/10)
         var pickSlot = Asked().IsMatch(folded) || answersAskBack || previousReply?.Contains(PickedPrefix, StringComparison.Ordinal) == true;
-        return Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging, pickSlot);
+        var answer = Choose(lot, await VehiclesAsync(context, backend, logger, ct), slots, context.IsAuthenticated, wantsCharging, pickSlot);
+        return pickedWhy is null || answer.Action is null ? answer : answer with { Reply = $"{pickedWhy}\n{answer.Reply}" };
+    }
+
+    private const double PickRadiusKm = 30;
+
+    /// <summary>
+    /// The lot to suggest when the user names none: the nearest open lot with free spots when the device sent a position,
+    /// else the open lot with the most free spots. Null when no lot is open with a free spot (the caller asks back then).
+    /// </summary>
+    internal static async Task<(ParkingLotInfo Lot, string Why)?> PickLotAsync(IReadOnlyList<ParkingLotInfo> lots, ToolContext context,
+        IParkingBackendClient backend, CancellationToken ct)
+    {
+        static bool Usable(ParkingLotInfo l) => l.IsOpenNow && !l.SpotsUnknown && l.AvailableSpots > 0;
+        if (context.Location is { } here
+            && (await backend.SearchNearbyLotsAsync(here, PickRadiusKm, ct)).Where(n => Usable(n.Lot)).MinBy(n => n.DistanceKm) is { } near)
+            return (near.Lot, $"Bạn chưa chọn bãi nên mình chọn **{near.Lot.Name}**, bãi đang mở gần bạn nhất (khoảng {near.DistanceKm:0.#} km), còn {near.Lot.AvailableSpots} chỗ trống.");
+        return lots.Where(Usable).MaxBy(l => l.AvailableSpots) is { } most
+            ? (most, $"Bạn chưa chọn bãi nên mình chọn **{most.Name}**, bãi đang mở còn nhiều chỗ trống nhất ({most.AvailableSpots} chỗ). Bạn muốn bãi khác thì nhắn tên bãi nhé.")
+            : null;
     }
 
     /// <summary>Vehicles only steer the choice (EV slot), so a Vehicle service failure falls back to a standard slot.</summary>

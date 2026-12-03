@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
@@ -16,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using SmartParking.Assistant.Application.Abstractions;
+using SmartParking.Assistant.Application.Abstractions.Backend;
 using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Abstractions.Speech;
 using SmartParking.Assistant.Application.Llm;
@@ -196,7 +198,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T13:00","duration_minutes":120}""")),
             ScriptedLlm.Text("Mình đã soạn bản nháp đặt chỗ, bạn bấm Xác nhận trên màn hình nhé."));
 
-        var body = await Chat(client, new { message = "giúp mình giữ một chỗ cho xe điện lúc 1 giờ chiều mai, 2 tiếng nhé" });
+        var body = await Chat(client, new { message = "giúp mình giữ một chỗ cho xe điện nhé, ngày mai từ 13h đến 15h" });
         var data = body.GetProperty("data");
 
         Assert.Equal(["get_my_vehicles", "get_parking_lots", "prepare_reservation"], ToolNames(data));
@@ -238,7 +240,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bản nháp đã sẵn sàng."));
-        var data = (await Chat(client, new { message = "giữ chỗ giúp mình 7 giờ tối mai, 1 tiếng" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h" })).GetProperty("data");
         var conversation = data.GetProperty("conversationId").GetString();
         var url = $"/api/assistant/conversations/{conversation}/actions/{data.GetProperty("pendingActions")[0].GetProperty("id").GetString()}/confirm";
 
@@ -280,7 +282,7 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":5}""")),
             ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":5,"plate_number":"30A-678.90","start_time":"{{Tomorrow}}T19:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Mình đã đặt chỗ thành công cho bạn."));
-        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình 7 giờ tối mai, 1 tiếng" })).GetProperty("data");
+        var draft = (await Chat(Client(), new { message = "giữ chỗ giúp mình tối mai từ 19h đến 20h" })).GetProperty("data");
         Assert.StartsWith("Mình đã soạn **bản nháp**", draft.GetProperty("reply").GetString());
         Assert.Equal(1, draft.GetProperty("pendingActions").GetArrayLength());
     }
@@ -323,7 +325,9 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
             (await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[0]}/confirm", new { confirm = true })).StatusCode);
         var second = await client.PostAsJsonAsync($"/api/assistant/conversations/{conversation}/actions/{ids[1]}/confirm", new { confirm = true });
         Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
-        Assert.Equal("RESERVATION_NOT_CANCELLABLE", (await second.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+        var refused = await second.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("RESERVATION_NOT_CANCELLABLE", refused.GetProperty("errorCode").GetString());
+        Assert.False(refused.TryGetProperty("data", out _));   // nothing to act on → no data (nulls are not written)
     }
 
     [Fact]
@@ -342,10 +346,10 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
                 ("prepare_reservation", $$"""{"lot_id":4,"plate_number":"51K-123.45","start_time":"{{Tomorrow}}T10:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Bãi này đang đầy, bạn chọn bãi khác nhé."));
 
-        var data = (await Chat(client, new { message = "làm giúp mình lúc 10 giờ sáng mai, 1 tiếng" })).GetProperty("data");
+        var data = (await Chat(client, new { message = "làm giúp mình ngày mai từ 10h đến 11h sáng" })).GetProperty("data");
 
         // No plate / a guessed plate with 2 registered cars → the server asks which car (26/11) instead of asking for a plate.
-        Assert.Equal("VEHICLE_CHOICE_NEEDED,LOT_NOT_LOOKED_UP,MISSING_RESERVATION_ID,RESERVATION_NOT_FOUND,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",
+        Assert.Equal("VEHICLE_CHOICE_NEEDED,MISSING_FIELDS,MISSING_RESERVATION_ID,BOOKING_ID_UNKNOWN,,,VEHICLE_CHOICE_NEEDED,LOT_FULL",
             string.Join(",", ToolErrors(data)));
         Assert.Empty(data.GetProperty("pendingActions").EnumerateArray());
     }
@@ -511,8 +515,8 @@ public class ScriptedLlmTests(ScriptedLlmTests.Factory factory) : IClassFixture<
 
         factory.Llm.Enqueue(ScriptedLlm.Calls(("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45","start_time":"2030-01-01T10:00","duration_minutes":60}""")),
             ScriptedLlm.Text("Gọi prepare_reservation với lot_id 3 bị lỗi LOT_NOT_LOOKED_UP."));
-        Assert.StartsWith("Mình chưa xác định được chính xác bãi",
-            (await Chat(client, new { message = "đặt chỗ" })).GetProperty("data").GetProperty("reply").GetString());
+        // A lot_id nobody named is dropped and asked together with the rest (QA r3), never booked as guessed
+        Assert.Contains("bãi nào", (await Chat(client, new { message = "đặt chỗ" })).GetProperty("data").GetProperty("reply").GetString());
     }
 
     [Fact]
@@ -669,6 +673,98 @@ public class ExpiredDraftTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("ACTION_EXPIRED", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+    }
+}
+
+/// <summary>
+/// Booking refuses a lot whose policy the user has not accepted → 400 POLICY_NOT_ACCEPTED whose data carries the button to the
+/// lot's booking page and the kept draft (FE contract: on a 400 from …/actions/{id}, read data.actions / data.pendingActions).
+/// </summary>
+public class PolicyNotAcceptedTests
+{
+    private sealed class Factory : WebApplicationFactory<Program>
+    {
+        public ScriptedLlmTests.ScriptedLlm Llm { get; } = new();
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Jwt:SigningKey", ScriptedLlmTests.SigningKey);
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Llm:Providers:0"] = "Local",
+                ["Backend:Mode"] = "Mock",
+                ["MockData:Seed"] = "42",
+                ["Backend:AllowMockForTests"] = "true",
+                ["Tts:Enabled"] = "false"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ILlmClient>();
+                services.AddSingleton<ILlmClient>(Llm);
+                var original = services.Last(d => d.ServiceType == typeof(IParkingBackendClient));
+                services.RemoveAll<IParkingBackendClient>();
+                services.AddSingleton(sp => PolicyRefusingBackend.Over((IParkingBackendClient)original.ImplementationFactory!(sp)));
+            });
+        }
+    }
+
+    public class PolicyRefusingBackend : DispatchProxy
+    {
+        private IParkingBackendClient _target = null!;
+
+        public static IParkingBackendClient Over(IParkingBackendClient target)
+        {
+            var proxy = Create<IParkingBackendClient, PolicyRefusingBackend>();
+            ((PolicyRefusingBackend)(object)proxy)._target = target;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == nameof(IParkingBackendClient.CreateReservationAsync))
+                return Task.FromResult(BackendResult<ReservationInfo>.Fail(PendingActionExecutor.PolicyNotAccepted,
+                    "Vui lòng đọc và đồng ý chính sách bãi đỗ trước khi đặt chỗ."));
+            try { return targetMethod.Invoke(_target, args); }
+            catch (TargetInvocationException ex) { throw ex.InnerException!; }
+        }
+    }
+
+    [Fact]
+    public async Task A_policy_refusal_returns_400_with_the_lot_button_and_the_kept_draft()
+    {
+        using var factory = new Factory();
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "SmartParking.Identity",
+            Audience = "SmartParking.Clients",
+            Subject = new ClaimsIdentity([new Claim("sub", "user001")]),
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(ScriptedLlmTests.SigningKey)), SecurityAlgorithms.HmacSha256)
+        }));
+        var tomorrow = DateTime.UtcNow.AddHours(7).AddDays(1).ToString("yyyy-MM-dd");
+        factory.Llm.Enqueue(
+            ScriptedLlmTests.ScriptedLlm.Calls(("get_my_vehicles", "{}"), ("get_parking_lots", """{"lot_id":1}""")),
+            ScriptedLlmTests.ScriptedLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow}}T13:00","duration_minutes":120}""")),
+            ScriptedLlmTests.ScriptedLlm.Text("Bạn bấm Xác nhận nhé."));
+        var data = (await (await client.PostAsJsonAsync("/api/assistant/chat", new { message = "giữ chỗ cho xe điện giúp mình ngày mai từ 13h đến 15h" }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        var draftId = data.GetProperty("pendingActions")[0].GetProperty("id").GetString();
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/assistant/conversations/{data.GetProperty("conversationId").GetString()}/actions/{draftId}/confirm", new { confirm = true });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(body.GetProperty("success").GetBoolean());
+        Assert.Equal("POLICY_NOT_ACCEPTED", body.GetProperty("errorCode").GetString());
+        var payload = body.GetProperty("data");
+        Assert.Equal(body.GetProperty("message").GetString(), payload.GetProperty("reply").GetString());
+        var button = payload.GetProperty("actions").EnumerateArray().Single(a => a.GetProperty("type").GetString() == "open_lot_policy");
+        Assert.False(string.IsNullOrEmpty(button.GetProperty("lotCode").GetString()));
+        Assert.Equal(draftId, payload.GetProperty("pendingActions")[0].GetProperty("id").GetString());
     }
 }
 

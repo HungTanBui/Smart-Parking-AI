@@ -15,6 +15,8 @@ public sealed class AssistantOrchestrator
     private const string BlockedReply = "Xin lỗi, mình không thể hỗ trợ yêu cầu này. Bạn cần giúp gì về bãi đỗ xe không?";
     private const string EmptyReply = "Xin lỗi, mình chưa tạo được câu trả lời. Bạn có thể hỏi lại ngắn gọn hơn không?";
     private const string ProfileAnsweredNote = "(Máy chủ đã trả lời người dùng thông tin hồ sơ của họ.)";
+    private const string DroppedDraftReply = "Dạ, mình dừng đặt chỗ nhé, chưa có gì được đặt. Khi cần bạn cứ nhắn Navi.";
+    private const string SupersededDraftReply = "Bản nháp này đã được thay bằng bản mới theo yêu cầu sau của bạn, nên mình không đặt theo nó. Bạn bấm Xác nhận trên bản nháp mới nhất nhé.";
     private const string TooManyStepsReply ="Yêu cầu này hơi phức tạp, bạn có thể tách thành từng câu hỏi nhỏ hơn giúp mình không?";
 
     private readonly LlmRouter _llm;
@@ -81,8 +83,10 @@ public sealed class AssistantOrchestrator
     /// <param name="turnStart">Index of the user message in <paramref name="working"/>; earlier messages belong to previous turns.</param>
     /// <param name="conversation">The conversation, whose <see cref="Conversation.HasConfirmedAction"/> allows a success claim.</param>
     /// <param name="draftOpen">Whether a draft is pending on screen, in which case a success claim is always premature.</param>
+    /// <param name="slots">This turn's session slots: their verified plate stays known after the turn that named it left the history (design S1b).</param>
     /// <returns>A short reason when the reply must be replaced, or null when it is safe to send.</returns>
-    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
+    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen,
+        TaskSlots slots)
     {
         if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
         if (ReplyGuard.QuotesPrompt(reply, SystemPromptBuilder.BuildStatic(context))) return "quoted the system prompt";
@@ -92,7 +96,13 @@ public sealed class AssistantOrchestrator
         if (!conversation.HasConfirmedAction && ReplyGuard.ClaimsCompletedAction(reply) && (draftOpen || !lookedUpReservations))
             return ClaimedReason;
         var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
-            .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)));
+            .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))
+            // review G-b: the open draft's car stays known after its tool result leaves the 30-message history
+            .Concat(conversation.PendingActions.Values.Select(a => a.Summary))
+            .Concat(slots is { PlateVerified: true, Plate: { } plate } ? [plate.Value] : []);
+        // QA 02/12 (E): "xe nào (30G-123.45 hay 51K-999.88)" – a plate neither the user nor a tool gave is made up
+        var known = string.Concat(sources.Select(PlateNumber.Normalize));
+        if (PlateNumber.FindIn(reply).Any(p => !known.Contains(PlateNumber.Normalize(p)))) return "named a plate no tool returned";
         return ReplyGuard.HasUngroundedContact(reply, sources) ? "gave a link or number no tool returned" : null;
     }
 
@@ -152,15 +162,27 @@ public sealed class AssistantOrchestrator
                     case true when single is not null: input = input with { Message = single }; break;
                     case false: return Synthetic(conversation, DidYouMean.AskAgainReply, stopwatch);
                 }
+            if (MetaQuestion.Answer(input.Message) is { } metaAnswer)
+                return Synthetic(conversation, metaAnswer, stopwatch);
+            // Guests cannot book or view personal data, so the sign-in hint beats a did-you-mean prompt
+            if (GuestBooking.Answer(input.Message, _currentUser.IsAuthenticated) is { } guestAnswer)
+                return Synthetic(conversation, guestAnswer, stopwatch);
             // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
             if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
             {
-                conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
-                if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
-                var asked = Synthetic(conversation, question.Reply, stopwatch);
-                asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
-                asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
-                return asked;
+                if (question.Reply is null)
+                {
+                    input = input with { Message = question.Resolved! };
+                }
+                else
+                {
+                    conversation.OfferedCorrections = question.Choices.Select(c => c.Corrected).ToList();
+                    if (question.Choices is [var only]) conversation.PendingCorrection = only.Corrected;
+                    var asked = Synthetic(conversation, question.Reply, stopwatch);
+                    asked.Actions.AddRange(question.Choices.Select(c => AssistantAction.QuickReply(c.Label, c.Corrected)));
+                    asked.Actions.Add(AssistantAction.QuickReply(DidYouMean.NoLabel, DidYouMean.NoLabel));
+                    return asked;
+                }
             }
 
             var context = new ToolContext
@@ -180,11 +202,12 @@ public sealed class AssistantOrchestrator
             var working = new List<LlmMessage>(conversation.Messages) { LlmMessage.User(input.Message) };
             var request = BuildRequest(context, working, _tools);
 
-            var profileAnswer = ProfileQuestion.Answer(input.Message, context) ?? GuestBooking.Answer(input.Message, context);
+            var profileAnswer = ProfileQuestion.Answer(input.Message, context);
+            var previousReply = conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text;
             var serverAnswer = profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
-                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct)
-                  ?? await ServerAnswerAsync(input.Message, conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text, context, ct);
+                : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct, previousReply)
+                  ?? await ServerAnswerAsync(input.Message, previousReply, context, ct);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
             // A typed "xác nhận" never executes a draft: say so without the model and show the open drafts again
@@ -194,9 +217,19 @@ public sealed class AssistantOrchestrator
                 (reply, replyIsSynthetic) = (ReplyGuard.ConfirmWithButtonReply, true);
                 result.PendingActions.AddRange(openDrafts);
             }
+            if (reply is null && context.IsAuthenticated && ToolCallRepair.DropsDraft(input.Message, conversation.Messages))
+            {
+                (reply, replyIsSynthetic) = (DroppedDraftReply, true);
+                // The card on screen can no longer book what the user just dropped
+                foreach (var id in conversation.PendingActions.Where(p => p.Value.Kind == PendingActionKind.CreateReservation).Select(p => p.Key).ToList())
+                    conversation.PendingActions.Remove(id);
+            }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
+            var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages);
             var directionsChecked = false;
+            var turnResults = new List<ToolResult>();
+            var slotTurn = await NextSlotsAsync(conversation.Slots, input.Message, context, working, ct);
 
             try
             {
@@ -231,19 +264,48 @@ public sealed class AssistantOrchestrator
                         }
                     }
 
-                    if (response.ToolCalls.Count == 0)
+                    var toolCalls = response.ToolCalls;
+                    if (toolCalls.Count == 0 && round == 0 && context.IsAuthenticated
+                        && (ToolCallRepair.UnfinishedReservation(context, working[..turnStart]) ?? ToolCallRepair.StartedReservation(context)) is { } resumed)
+                    {
+                        _logger.LogInformation("Repaired tool call: server resumed prepare_reservation (the user answered the draft's question). Conversation {ConversationId}", conversation.Id);
+                        working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [resumed] };   // drop the repeated question
+                        toolCalls = [resumed];
+                    }
+
+                    // QA r3 B-PO-05: the model refused a policy question the corpus answers without calling the policy tool
+                    if (toolCalls.Count == 0 && round == 0 && round < _options.MaxToolRoundsPerTurn - 1
+                        && ToolCallRepair.IsQuestion(input.Message)
+                        && _tools.GetAvailable(context.IsAuthenticated).Any(t => t.Name == "get_parking_policies"))
+                    {
+                        var policyCall = new LlmToolCall("server-policies", "get_parking_policies", new JsonObject());
+                        var toolStopwatch = Stopwatch.StartNew();
+                        var policies = await _tools.InvokeAsync(policyCall, context, ct);
+                        if (policies.Success)   // POLICY_NOT_FOUND: the corpus has no answer, so the model's own reply stands
+                        {
+                            const string note = "server called get_parking_policies: the model answered a policy question without the policy tool";
+                            _logger.LogInformation("Repaired tool call: {Note}. Conversation {ConversationId}", note, conversation.Id);
+                            working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [policyCall] };   // drop the ungrounded answer
+                            result.Collect(policyCall, policies, toolStopwatch.ElapsedMilliseconds, note);
+                            working.Add(LlmMessage.ToolResultFor(policyCall, policies.ToModelPayload()));
+                            continue;
+                        }
+                    }
+
+                    if (toolCalls.Count == 0)
                     {
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
                             ? (EmptyReply, true)
                             : (response.Text, false);
+                        if (replyIsSynthetic) working.RemoveAt(working.Count - 1);   // the empty answer: EmptyReply is written in its place below
                         break;
                     }
 
                     var roundResults = new List<ToolResult>();
-                    foreach (var original in response.ToolCalls)
+                    foreach (var original in toolCalls)
                     {
                         var toolStopwatch = Stopwatch.StartNew();
-                        var repair = await _repair.RepairAsync(original, working, context, ct);
+                        var repair = await _repair.RepairAsync(original, working, context, ct, slotTurn.Slots, slotTurn.Vehicles);
                         var call = repair.Call;
                         if (repair.Note is not null)
                         {
@@ -252,18 +314,28 @@ public sealed class AssistantOrchestrator
                         }
 
                         var toolResult = repair.Reject
-                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified)
+                                         ?? ToolGrounding.Check(call, working, repair.GroundedLotIds, repair.PlateVerified, repair.TimesFromSlots)
                                          ?? await _tools.InvokeAsync(call, context, ct);
                         result.Collect(call, toolResult, toolStopwatch.ElapsedMilliseconds, repair.Note);
                         if (!toolResult.Success) lastError = toolResult;
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                         roundResults.Add(toolResult);
+                        slotTurn = ShadowSlots(slotTurn, call, toolResult, repair.PlateVerified, conversation.Id);
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
+                    turnResults.AddRange(roundResults);
                 }
 
                 if (reply is null) (reply, replyIsSynthetic) = (TooManyStepsReply, true);
+
+                // Live run 02/12: the model reworded the server's question as "Rất tiếc, …" and dropped the slots it repeats back.
+                // Only when every tool of the turn only asked: then the model had no Backend data of its own to lose.
+                if (!replyIsSynthetic && ReplyGuard.QuestionReply(turnResults) is { } lastQuestion)
+                {
+                    (reply, replyIsSynthetic) = (lastQuestion, true);
+                    working.RemoveAt(working.Count - 1);   // the synthetic-reply write below adds the question: replacing it here doubled it (N-13)
+                }
 
                 if (!replyIsSynthetic
                     && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
@@ -280,8 +352,24 @@ public sealed class AssistantOrchestrator
                     (reply, working[^1]) = (withMode, LlmMessage.Assistant(withMode));
                 }
 
+                if (!replyIsSynthetic && ReplyGuard.WithBrand(reply) is var branded && branded != reply)
+                    (reply, working[^1]) = (branded, LlmMessage.Assistant(branded));
+
+                // N-18: on a policy/price turn the model invents fees, minutes or percentages the documents leave to each lot
+                if (!replyIsSynthetic && result.PendingActions.Count == 0
+                    && working.Skip(turnStart).Any(m => m.ToolName is { } t && NumericGrounding.TopicTools.Contains(t))
+                    && NumericGrounding.Ungrounded(reply, working.Where(m => m.IsUserText).Select(m => m.Text!)
+                        .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))) is { Count: > 0 } invented)
+                {
+                    _logger.LogWarning("Reply stated figures no tool or user gave ({Figures}), replaced. Conversation {ConversationId}: {Fingerprint}",
+                        string.Join(", ", invented), conversation.Id, ReplyGuard.Fingerprint(reply));
+                    reply = NumericGrounding.SafeReply(working.Skip(turnStart).Select(m => m.ToolResult));
+                    working[^1] = LlmMessage.Assistant(reply);   // history keeps what the user saw, not the invented figures
+                    replyIsSynthetic = true;
+                }
+
                 var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
-                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)
+                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen, slotTurn.Slots) is { } reason)
                 {
                     _logger.LogWarning("Reply replaced ({Reason}). Conversation {ConversationId}: {Fingerprint}",
                         reason, conversation.Id, ReplyGuard.Fingerprint(reply));
@@ -310,11 +398,20 @@ public sealed class AssistantOrchestrator
                 return result;   // this turn is not written to history
             }
 
+            if (ReplyGuard.WithoutDoubledLotWord(reply) is var once && once != reply)
+            {
+                if (!replyIsSynthetic) working[^1] = LlmMessage.Assistant(once);   // history keeps what the user saw
+                reply = once;
+            }
+
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
+            CommitSlots(conversation, slotTurn.Slots);
+            SupersedeReplacedDrafts(conversation, result.PendingActions, correction);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);
+            conversation.PreviousTurnDrafts = result.PendingActions.Where(p => p.Kind == PendingActionKind.CreateReservation).Select(p => p.Id).ToList();
 
             result.Reply = reply;
             result.ReplyIsSynthetic = replyIsSynthetic;
@@ -333,6 +430,77 @@ public sealed class AssistantOrchestrator
         {
             conversation.Gate.Release();
         }
+    }
+
+    /// <summary>
+    /// A new reservation draft replaces an open one when the user corrected the previous turn's draft (time, car, lot, date), or when it
+    /// is the same car at an overlapping time. Two cars booked side by side both stay open.
+    /// </summary>
+    private static void SupersedeReplacedDrafts(Conversation conversation, IReadOnlyList<PendingAction> shown, bool correction)
+    {
+        // A typed "xác nhận" shows the open drafts again: only drafts made this turn replace anything
+        foreach (var fresh in shown.Where(p => p.Reservation is not null && !conversation.PendingActions.ContainsKey(p.Id)))
+        {
+            var replaced = conversation.PendingActions.Values.Where(old => old.Reservation is { } r
+                && ((correction && conversation.PreviousTurnDrafts.Contains(old.Id))
+                    || (PlateNumber.AreEqual(r.PlateNumber, fresh.Reservation!.PlateNumber)
+                        && r.StartTime < fresh.Reservation.StartTime.AddMinutes(fresh.Reservation.DurationMinutes)
+                        && fresh.Reservation.StartTime < r.StartTime.AddMinutes(r.DurationMinutes))));
+            foreach (var old in replaced.Select(o => o.Id).ToList()) conversation.Supersede(old);
+        }
+    }
+
+    /// <summary>The slots of this turn with the lists they were read against, kept until the turn commits.</summary>
+    private sealed record SlotTurn(TaskSlots Slots, IReadOnlyList<ParkingLotInfo>? Lots, IReadOnlyList<VehicleInfo>? Vehicles);
+
+    /// <summary>
+    /// Slots after the user's message, on a copy committed only with the history (design 4.2, S2). Shadow mode (step 2): nothing reads
+    /// them yet, so a failure is logged and the turn goes on with the committed slots. Guests get no slots (design 8).
+    /// </summary>
+    private async Task<SlotTurn> NextSlotsAsync(TaskSlots committed, string message, ToolContext context, IReadOnlyList<LlmMessage> history, CancellationToken ct)
+    {
+        if (context.UserId is not { } userId) return new(committed, null, null);
+        try
+        {
+            // Lots are cached for a few seconds by the Backend client and were just read by the did-you-mean check; vehicles are not cached
+            var lots = await _backend.GetParkingLotsAsync(ct);
+            var vehicles = SlotUpdater.MayNameVehicle(committed, message) ? await _backend.GetUserVehiclesAsync(userId, ct) : null;
+            return new(SlotUpdater.Apply(committed, message, context.Now, lots, vehicles, history), lots, vehicles);
+        }
+        // Shadow mode must not change a turn: even an expired session is left to the calls that answer the user
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Slots not updated this turn. Conversation {ConversationId}", context.ConversationId);
+            return new(committed with { Turn = committed.Turn + 1 }, null, null);
+        }
+    }
+
+    /// <summary>Logs where the repaired call differs from the slots (shadow exit criteria, design 6), then records what the tool did.</summary>
+    private SlotTurn ShadowSlots(SlotTurn turn, LlmToolCall call, ToolResult result, bool plateVerified, string conversationId)
+    {
+        try
+        {
+            // Exit criterion of S1: a lot or plate the slots hold that grounding still refused because its turn left the history
+            if (result.ErrorCode is ToolGrounding.LotNotLookedUp or ToolGrounding.PlateNotVerified)
+                _logger.LogInformation("Slots shadow grounding: {Code} while slots hold lot={Lot}({LotSource}) plateVerified={Verified}. Conversation {ConversationId} turn {Turn}",
+                    result.ErrorCode, turn.Slots.LotId?.Value, turn.Slots.LotId?.Source, turn.Slots.PlateVerified, conversationId, turn.Slots.Turn);
+            if (SlotUpdater.Differences(turn.Slots, call) is { Count: > 0 } diffs)
+                _logger.LogInformation("Slots shadow differs: {Differences}. Conversation {ConversationId} turn {Turn}",
+                    string.Join("; ", diffs), conversationId, turn.Slots.Turn);
+            return turn with { Slots = SlotUpdater.FromToolResult(turn.Slots, call, result, plateVerified, turn.Lots, turn.Vehicles) };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Slots not updated from {Tool}. Conversation {ConversationId}", call.Name, conversationId);
+            return turn;
+        }
+    }
+
+    private void CommitSlots(Conversation conversation, TaskSlots slots)
+    {
+        conversation.Slots = slots;
+        if (slots.Flow != TaskFlow.None || slots.LotId is not null || slots.Plate is not null)
+            _logger.LogInformation("Slots: {Slots}. Conversation {ConversationId}", SlotUpdater.Describe(slots), conversation.Id);
     }
 
     private static AssistantTurnResult Synthetic(Conversation conversation, string reply, Stopwatch stopwatch) =>
@@ -403,6 +571,8 @@ public sealed class AssistantOrchestrator
         try
         {
             // Single use: remove before executing so a double tap can't create two reservations.
+            if (conversation.SupersededDrafts.Contains(actionId))
+                return new ActionResolution(ActionResolutionStatus.Expired, SupersededDraftReply);
             if (!conversation.PendingActions.Remove(actionId, out var action) || action.UserId != _currentUser.UserId)
                 return new ActionResolution(ActionResolutionStatus.NotFound, "Bản nháp không tồn tại hoặc đã được xử lý.");
 
@@ -419,9 +589,27 @@ public sealed class AssistantOrchestrator
                 var outcome = await _executor.ExecuteAsync(action, ct);
                 resolution = new ActionResolution(
                     outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
-                    outcome.Message, outcome.ErrorCode, outcome.Actions);
+                    ReplyGuard.WithoutDoubledLotWord(outcome.Message), outcome.ErrorCode, outcome.Actions);
                 conversation.HasConfirmedAction |= outcome.Success;
+                // Kept for after the user accepts the lot policy: "đặt lại" shows this draft again (Sprint 6 consent)
+                var freshExpiry = VietnamTime.Now.AddMinutes(_options.PendingActionTtlMinutes);
+                if (outcome.ErrorCode is PendingActionExecutor.PolicyNotAccepted or PendingActionExecutor.ActiveReservationExists
+                    && action.Reservation?.StartTime > VietnamTime.Now)
+                {
+                    var kept = action with { ExpiresAt = freshExpiry };
+                    conversation.AddPendingAction(kept, VietnamTime.Now);
+                    // An unpaid hold would refuse the kept draft again: it comes back with "đặt lại" once the hold is settled
+                    if (outcome.ErrorCode == PendingActionExecutor.PolicyNotAccepted) resolution = resolution with { PendingActions = [kept] };
+                }
+                if (outcome.Draft is { } followUp)
+                {
+                    var cancelHold = followUp with { ExpiresAt = freshExpiry };
+                    conversation.AddPendingAction(cancelHold, VietnamTime.Now);
+                    resolution = resolution with { PendingActions = [cancelHold] };
+                }
             }
+
+            conversation.Slots = SlotUpdater.Resolved(conversation.Slots, actionId, confirm, resolution.Status == ActionResolutionStatus.Completed, resolution.ErrorCode);
 
             // Write to history so the model knows the real outcome on the next chat turn.
             var history = new List<LlmMessage>(conversation.Messages)
