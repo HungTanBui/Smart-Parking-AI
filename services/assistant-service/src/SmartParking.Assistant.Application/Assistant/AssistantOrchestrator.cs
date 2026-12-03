@@ -290,6 +290,7 @@ public sealed class AssistantOrchestrator
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
                             ? (EmptyReply, true)
                             : (response.Text, false);
+                        if (replyIsSynthetic) working.RemoveAt(working.Count - 1);   // the empty answer: EmptyReply is written in its place below
                         break;
                     }
 
@@ -323,7 +324,10 @@ public sealed class AssistantOrchestrator
                 // Live run 02/12: the model reworded the server's question as "Rất tiếc, …" and dropped the slots it repeats back.
                 // Only when every tool of the turn only asked: then the model had no Backend data of its own to lose.
                 if (!replyIsSynthetic && ReplyGuard.QuestionReply(turnResults) is { } lastQuestion)
-                    (reply, replyIsSynthetic, working[^1]) = (lastQuestion, true, LlmMessage.Assistant(lastQuestion));
+                {
+                    (reply, replyIsSynthetic) = (lastQuestion, true);
+                    working.RemoveAt(working.Count - 1);   // the synthetic-reply write below adds the question: replacing it here doubled it (N-13)
+                }
 
                 if (!replyIsSynthetic
                     && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
@@ -371,6 +375,12 @@ public sealed class AssistantOrchestrator
                     !result.Actions.Any(a => a.Type == f.Type && a.LotId == f.LotId && a.Url == f.Url)));
                 result.ElapsedMs = stopwatch.ElapsedMilliseconds;
                 return result;   // this turn is not written to history
+            }
+
+            if (ReplyGuard.WithoutDoubledLotWord(reply) is var once && once != reply)
+            {
+                if (!replyIsSynthetic) working[^1] = LlmMessage.Assistant(once);   // history keeps what the user saw
+                reply = once;
             }
 
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
@@ -504,7 +514,7 @@ public sealed class AssistantOrchestrator
                 var outcome = await _executor.ExecuteAsync(action, ct);
                 resolution = new ActionResolution(
                     outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
-                    outcome.Message, outcome.ErrorCode, outcome.Actions);
+                    ReplyGuard.WithoutDoubledLotWord(outcome.Message), outcome.ErrorCode, outcome.Actions);
                 conversation.HasConfirmedAction |= outcome.Success;
                 // Kept for after the user accepts the lot policy: "đặt lại" shows this draft again (Sprint 6 consent)
                 var freshExpiry = VietnamTime.Now.AddMinutes(_options.PendingActionTtlMinutes);

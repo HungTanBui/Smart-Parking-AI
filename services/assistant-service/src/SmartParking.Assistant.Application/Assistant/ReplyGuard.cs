@@ -210,6 +210,16 @@ public static partial class ReplyGuard
     public static string WithBrand(string reply) =>
         OldBrand().Replace(reply, m => m.Groups["self"].Success ? "Navi, trợ lý của SPACEIN" : "SPACEIN");
 
+    // "bãi " right before a name that itself starts with "Bãi" (bold or not); the name keeps its own word
+    [GeneratedRegex(@"(?<!\w)(?i:bãi)\s+(?=\**Bãi(?!\w))")]
+    private static partial Regex DoubledLotWord();
+
+    /// <summary>
+    /// Lot names already start with "Bãi" ("Bãi xe nhiều tầng A"): a template or the model saying "bãi {name}" reads
+    /// "bãi Bãi xe nhiều tầng A" (N-12). Every chat reply and button outcome passes here, so no template needs its own check.
+    /// </summary>
+    public static string WithoutDoubledLotWord(string reply) => DoubledLotWord().Replace(reply, "");
+
     private static readonly Dictionary<string, string> TravelModeWords = new()
     {
         ["two_wheeler"] = "xe máy", ["walking"] = "bộ", ["transit"] = "xe buýt"

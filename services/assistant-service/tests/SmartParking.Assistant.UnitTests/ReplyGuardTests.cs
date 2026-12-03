@@ -165,4 +165,14 @@ public class ReplyGuardTests
         Assert.Equal(expected, ReplyGuard.QuestionReply([error]));
         Assert.Null(ReplyGuard.QuestionReply([ToolResult.Ok(new { lots = 1 }), error]));
     }
+
+    // N-12: lot names already start with "Bãi"; other "bãi" words stay
+    [Theory]
+    [InlineData("Chưa đặt được chỗ: bãi Bãi xe nhiều tầng A yêu cầu bạn đồng ý.", "Chưa đặt được chỗ: Bãi xe nhiều tầng A yêu cầu bạn đồng ý.")]
+    [InlineData("Gợi ý ở bãi **Bãi xe ngoài trời B**.", "Gợi ý ở **Bãi xe ngoài trời B**.")]
+    [InlineData("Bãi Bãi xe ngầm C còn 5 chỗ.", "Bãi xe ngầm C còn 5 chỗ.")]
+    [InlineData("Bãi QA Lot A còn chỗ, bãi bên cạnh đã đầy.", "Bãi QA Lot A còn chỗ, bãi bên cạnh đã đầy.")]
+    [InlineData("Phí ra bãi Bãixe là sai chính tả.", "Phí ra bãi Bãixe là sai chính tả.")]
+    public void A_lot_word_before_a_name_starting_with_it_is_said_once(string reply, string expected) =>
+        Assert.Equal(expected, ReplyGuard.WithoutDoubledLotWord(reply));
 }

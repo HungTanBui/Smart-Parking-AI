@@ -678,6 +678,36 @@ public class AssistantOrchestratorTests
         Assert.Equal(2, llm.Requests.Count);   // the drop never reached the model
     }
 
+    // N-13: a reply the server put in place of the model's (slot question, empty answer) is written to history once, not twice
+    [Theory]
+    [InlineData("Rất tiếc, mình cần bạn chọn xe để đặt chỗ.")]
+    [InlineData("")]
+    public async Task A_server_reply_replacing_the_model_text_is_in_history_once(string modelText)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, store, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text(modelText));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("đặt chỗ ở bãi A từ 5g đến 7g tối nay", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        var history = store.Find(turn.ConversationId, "user001")!.Messages;
+        Assert.Equal(turn.Reply, history[^1].Text);
+        Assert.Single(history, m => m.Role == LlmRole.Assistant && m.ToolCalls.Count == 0);
+    }
+
+    // N-12: "bãi Bãi xe nhiều tầng A" is said once on screen and in history
+    [Fact]
+    public async Task A_doubled_lot_word_in_a_reply_is_said_once_in_reply_and_history()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Bạn có thể gửi ở bãi Bãi xe nhiều tầng A nhé."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("mình nên gửi xe ở đâu", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal("Bạn có thể gửi ở Bãi xe nhiều tầng A nhé.", turn.Reply);
+        Assert.Equal(turn.Reply, store.Find(turn.ConversationId, "user001")!.Messages[^1].Text);
+    }
+
     // QA 02/12: small talk "trợ lý AI của Smart Parking" → Navi of SPACEIN
     [Fact]
     public async Task The_old_brand_in_a_model_reply_becomes_SPACEIN()
