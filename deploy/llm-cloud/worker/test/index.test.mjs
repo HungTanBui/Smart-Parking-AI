@@ -343,3 +343,49 @@ test("runpod: a pod the Worker has never seen a chat for is not stopped by the f
   assert.deepEqual(actions(), []);
   assert.ok(Number(await env.WAKE_STATE.get("lastChat")) > Date.now() - 1000);
 });
+
+test("runpod: a full host machine makes the Worker clone the pod onto a free GPU and route to the new one", async () => {
+  const created = [];
+  routes = (url, init) => {
+    if (url.includes("proxy.runpod.net")) return json({}, 404);
+    if (url === "https://api.runpod.io/v2/pods/pod1/action") {
+      return json({ detail: "There are not enough free GPUs on the host machine to start this pod." }, 400);
+    }
+    if (url === "https://api.runpod.io/v2/pods/pod1" && init.method === "DELETE") return json({});
+    if (url === "https://api.runpod.io/v2/pods/pod1") {
+      return json({ id: "pod1", status: "EXITED", name: "llm", image: "img", cloud: "SECURE", disk: 20, ports: ["8000/http"],
+        env: { A: "1" }, args: "x", dataCenterId: "EU-RO-1", gpu: { id: "NVIDIA RTX 4000 Ada Generation" },
+        mounts: { network: [{ volumeId: "vol1", path: "/runpod-volume", size: 20 }] } });
+    }
+    if (url === "https://api.runpod.io/v2/pods") {
+      const body = JSON.parse(init.body);
+      created.push(body.gpu.id);
+      return created.length === 1 ? json({ detail: "no instances" }, 400) : json({ id: "pod2" }, 201);
+    }
+    throw new Error(`route lạ ${url} ${init.method}`);
+  };
+  const env = podEnv();
+  const body = await (await worker.fetch(req("/wake", { method: "POST" }), env)).json();
+  assert.equal(body.state, "started");
+  assert.deepEqual(created, ["NVIDIA RTX 4000 Ada Generation", "NVIDIA RTX A4000"]);
+  assert.equal(await env.WAKE_STATE.get("podId"), "pod2");
+  const clone = JSON.parse(calls.find((c) => c.url.endsWith("/v2/pods")).init.body);
+  assert.deepEqual(clone.mounts, { network: [{ volumeId: "vol1", path: "/runpod-volume" }] });
+  assert.deepEqual(clone.dataCenterIds, ["EU-RO-1"]);
+  assert.ok(calls.some((c) => c.url.endsWith("/pods/pod1") && c.init.method === "DELETE"));
+
+  routes = (url) => (url.startsWith("https://pod2-8000.proxy.runpod.net") ? json({ data: [] }) : json({ status: "RUNNING" }));
+  assert.equal((await (await worker.fetch(req("/status"), env)).json()).upstream, true);
+});
+
+test("runpod: no free GPU anywhere to clone onto is an error", async () => {
+  routes = (url, init) => {
+    if (url.includes("proxy.runpod.net")) return json({}, 404);
+    if (url.endsWith("/action")) return json({ detail: "not enough free GPUs on the host" }, 400);
+    if (url.endsWith("/v2/pods")) return json({}, 400);
+    return json({ status: "EXITED" });
+  };
+  const body = await (await worker.fetch(req("/wake", { method: "POST" }), podEnv())).json();
+  assert.equal(body.state, "error");
+  assert.match(body.detail, /no free GPU to recreate the pod/);
+});

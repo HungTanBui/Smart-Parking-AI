@@ -14,9 +14,20 @@ const POD_BUSY = ["PROVISIONING", "STARTING", "RUNNING"];
 const ACTIVITY_WRITE_MS = 2 * 60 * 1000;   // Workers KV free tier: 1000 writes a day
 const onRunpod = (env) => env.WAKE_PROVIDER === "runpod";
 const wake = (env) => (onRunpod(env) ? wakePod(env) : wakeNotebook(env));
+// Cheapest first, 16–24 GB; same list as runpod/create_pod.py. Used when the pod's own machine has no GPU left.
+const POD_GPUS = ["NVIDIA RTX A4000", "NVIDIA RTX 4000 Ada Generation", "NVIDIA RTX A4500", "NVIDIA RTX A5000",
+  "NVIDIA L4", "NVIDIA GeForce RTX 3090", "NVIDIA RTX 2000 Ada Generation", "NVIDIA GeForce RTX 4090"];
+
+// A recreated pod gets a new id; KV keeps it so the deploy-time RUNPOD_POD_ID / UPSTREAM need no redeploy.
+async function withPod(env) {
+  if (!onRunpod(env)) return env;
+  const id = (await env.WAKE_STATE.get("podId")) || env.RUNPOD_POD_ID;
+  return { ...env, RUNPOD_POD_ID: id, UPSTREAM: `https://${id}-8000.proxy.runpod.net` };
+}
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
+    const env = await withPod(rawEnv);
     const url = new URL(request.url);
 
     if (url.pathname === "/" || url.pathname === "/status") {
@@ -70,7 +81,7 @@ export default {
 
   // Cron (wrangler.toml [triggers]): stop the rented pod once nobody has chatted for IDLE_MINUTES.
   async scheduled(_event, env) {
-    if (onRunpod(env)) await stopIdlePod(env);
+    if (onRunpod(env)) await stopIdlePod(await withPod(env));
   },
 };
 
@@ -159,9 +170,9 @@ async function wakeNotebook(env) {
   }
 }
 
-async function runpod(path, env, body) {
+async function runpod(path, env, body, method = body ? "POST" : "GET") {
   return fetch(RUNPOD_API + path, {
-    method: body ? "POST" : "GET",
+    method,
     headers: { Authorization: `Bearer ${env.RUNPOD_API_KEY.trim()}`, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -187,7 +198,13 @@ async function wakePod(env) {
   try {
     const r = await runpod(`/pods/${env.RUNPOD_POD_ID}/action`, env, { action: "start" });
     // 409 with a code: the account's GPU limit, or no GPU free on the pod's machine – retrying unchanged does not help
-    if (!r.ok) return { state: "error", detail: `RunPod start → HTTP ${r.status} ${(await r.json().catch(() => ({}))).code || ""}`.trim() };
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      const detail = `RunPod start → HTTP ${r.status} ${body.code || body.detail || ""}`.trim();
+      if (!/free GPUs/i.test(body.detail || "")) return { state: "error", detail };
+      const moved = await recreatePod(env);
+      if (moved.error) return { state: "error", detail: `${detail}; ${moved.error}` };
+    }
     const now = String(Date.now());
     await env.WAKE_STATE.put("lastWake", now);
     await env.WAKE_STATE.put("lastChat", now);   // the idle clock starts at the wake, not at the last chat before it
@@ -197,14 +214,31 @@ async function wakePod(env) {
   }
 }
 
-async function touchActivity(env) {
-  const seen = await env.WAKE_STATE.get("lastChat");
-  // No chat recorded yet (pod started by hand or before this Worker): start the idle clock now, never stop at once.
-  if (!seen) {
-    await env.WAKE_STATE.put("lastChat", String(Date.now()));
-    return "busy";
+// A stopped pod can only restart on its own machine. When that machine is full, clone the pod (same image, env,
+// command and network volume, so the model is not downloaded again) onto any free 16–24 GB GPU in its data center.
+async function recreatePod(env) {
+  const old = await (await runpod(`/pods/${env.RUNPOD_POD_ID}`, env)).json();
+  const base = {
+    name: old.name, image: old.image, cloud: old.cloud, disk: old.disk, ports: old.ports, env: old.env, args: old.args,
+    dataCenterIds: old.dataCenterId ? [old.dataCenterId] : undefined,
+    mounts: { network: (old.mounts?.network || []).map((v) => ({ volumeId: v.volumeId, path: v.path })) },
+  };
+  const tried = [];
+  for (const gpu of [old.gpu?.id, ...POD_GPUS.filter((g) => g !== old.gpu?.id)].filter(Boolean)) {
+    const r = await runpod("/pods", env, { ...base, gpu: { id: gpu, count: 1 } });
+    if (r.ok) {
+      const { id } = await r.json();
+      await env.WAKE_STATE.put("podId", id);
+      await runpod(`/pods/${env.RUNPOD_POD_ID}`, env, undefined, "DELETE");   // the old pod's disk still bills
+      return { id };
+    }
+    tried.push(r.status);
   }
-  const last = Number(seen);
+  return { error: `no free GPU to recreate the pod (HTTP ${tried.join(",")})` };
+}
+
+async function touchActivity(env) {
+  const last = Number((await env.WAKE_STATE.get("lastChat")) || 0);
   if (Date.now() - last >= ACTIVITY_WRITE_MS) await env.WAKE_STATE.put("lastChat", String(Date.now()));
 }
 
