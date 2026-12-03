@@ -314,7 +314,7 @@ public class BackendLotsTests
     }
 
     [Fact]
-    public async Task Hybrid_active_session_uses_backend_fee_when_positive_and_survives_slot_lookup_error()
+    public async Task Hybrid_active_session_survives_slot_and_fee_lookup_errors()
     {
         var handler = new SequencedHttp((req, _) =>
         {
@@ -322,7 +322,7 @@ public class BackendLotsTests
             return path switch
             {
                 "api/vehicles" => Json("""{"data":[{"licensePlate":"51K-123.45","vehicleType":"Car","engineType":"gas/oil","isActive":true}]}"""),
-                "api/v1/sessions/active-lookup" => Json($$$"""{"data":{"parkingLotId":"{{{Lot1Guid}}}","slotCode":"G-A01","entryLicensePlate":"51K-123.45","totalFeeVnd":55000,"entryTimeUtc":"2026-11-20T01:00:00"}}"""),
+                "api/v1/sessions/mine/active" => Json($$$"""{"data":[{"licensePlate":"51K-123.45","lotId":"{{{Lot1Guid}}}","slotCode":"G-A01","entryDate":"20-11-2026","entryTime":"08:00:00","durationMinutes":60}]}"""),
                 "api/v1/parking-lots" => Json(PageJson(1, 1, Lot1Guid, "bai-xe-nguyen-hue", "Bãi NH")),
                 _ when path.EndsWith("/pricing") => Json(PricingJson),
                 $"api/v1/parking-lots/{Lot1Guid}/floors" => Json("", HttpStatusCode.InternalServerError),
@@ -334,9 +334,9 @@ public class BackendLotsTests
         var sessions = await client.GetActiveSessionsAsync("u1", CancellationToken.None);
 
         var session = Assert.Single(sessions);
-        Assert.Equal(55_000m, session.EstimatedFee);
+        Assert.Equal(0m, session.EstimatedFee);   // the fee estimate failed: no number rather than a made-up one
         Assert.Equal("", session.Floor);
-        Assert.DoesNotContain(handler.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("fee-estimate"));
+        Assert.Equal(new DateTimeOffset(2026, 11, 20, 8, 0, 0, TimeSpan.FromHours(7)), session.CheckInTime);
     }
 
     [Fact]
