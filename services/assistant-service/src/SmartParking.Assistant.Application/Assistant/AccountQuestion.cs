@@ -37,11 +37,30 @@ public static partial class AccountQuestion
     [GeneratedRegex(@"\b(?:the nao|lam sao|cach nao|o dau)\b")]
     private static partial Regex AsksHowTo();
 
+    [GeneratedRegex(@"\b(?:huy|bo)\s+(?:ve(?!\s+thang\b)|dat\s+cho|don\s+dat(?:\s+cho)?|yeu\s+cau\s+dat|luot\s+dat|cho\s+(?:da\s+dat|vua\s+dat|truoc\s+do|cua\s+(?:toi|minh|tui|em)))\b")]
+    private static partial Regex AsksCancelReservation();
+
+    [GeneratedRegex(@"\b(?:ve|goi)\s+thang\b")]
+    private static partial Regex MentionsMonthlyPass();
+
+    [GeneratedRegex(@"\b(?:hoan tien|mat tien|chinh sach|phi huy|co duoc|bao nhieu|nhu the nao|co bi)\b")]
+    private static partial Regex AsksCancelPolicy();
+
     /// <param name="previousReply">The previous reply, naming the lot an affordability question means when the message does not.</param>
     public static async Task<ServerAnswer?> AnswerAsync(string message, ToolContext context, IParkingBackendClient backend, ILogger logger,
         CancellationToken ct, string? previousReply = null)
     {
         var folded = TextSearch.Fold(message);
+        if (context.UserId is { } uid
+            && AsksCancelReservation().IsMatch(folded)
+            && !MentionsMonthlyPass().IsMatch(folded)
+            && !BookingPhrases.IsDropOnly(message)
+            && !AsksHowTo().IsMatch(folded)
+            && !message.Contains('?')
+            && !AsksCancelPolicy().IsMatch(folded)
+            && await CancelConfirmedGuidanceAsync(message, uid, backend, logger, ct) is { } cancelAnswer)
+            return cancelAnswer;
+
         var minutes = DurationMention.Find(message);
         Topic? topic = minutes is not null && AskedAfford().IsMatch(folded) ? Topic.Afford
             : AskedWallet().IsMatch(folded) ? Topic.Wallet
@@ -130,4 +149,54 @@ public static partial class AccountQuestion
             };
             return $"{index + 1}. {code}{r.LotName}, {VietnamTime.Format(r.StartTime)} – {status}.";
         }));
+
+    private static async Task<ServerAnswer?> CancelConfirmedGuidanceAsync(string message, string userId, IParkingBackendClient backend,
+        ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            var recent = await backend.GetRecentReservationsAsync(userId, GetMyReservationsTool.RecentLimit, ct);
+            if (recent.Any(r => r.Status == ReservationStatus.PendingPayment)) return null;
+
+            var confirmed = recent.Where(r => r.Status is ReservationStatus.Confirmed or ReservationStatus.CheckedIn).ToList();
+            if (confirmed.Count == 0) return null;
+
+            ReservationInfo target;
+            var idMatch = Regex.Match(message, @"#(\d+)\b");
+            var explicitCode = GetMyReservationsTool.ContainsBookingCode(message);
+            if (explicitCode)
+            {
+                var matched = confirmed.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.Code)
+                    && message.Contains(r.Code, StringComparison.OrdinalIgnoreCase));
+                if (matched is null) return null;
+                target = matched;
+            }
+            else if (idMatch.Success && int.TryParse(idMatch.Groups[1].Value, out var explicitId))
+            {
+                var matched = confirmed.FirstOrDefault(r => r.Id == explicitId);
+                if (matched is null) return null;
+                target = matched;
+            }
+            else
+            {
+                target = confirmed[0];
+            }
+
+            var code = GetMyReservationsTool.IsPublicBookingCode(target.Code) ? target.Code! : $"#{target.Id}";
+            var window = $"{VietnamTime.Format(target.StartTime)} – {VietnamTime.Format(target.EndTime)}";
+            var reply = confirmed.Count == 1 || explicitCode || idMatch.Success
+                ? $"Đơn đặt chỗ **{code}** tại {target.LotName} (xe {target.PlateNumber}, {window}) đã được đặt. Bạn xem chi tiết và huỷ tại trang Lịch sử đặt chỗ nhé."
+                : $"Bạn đang có {confirmed.Count} đơn đã được đặt (gần nhất: **{code}** tại {target.LotName}, {window}). Bạn xem chi tiết và huỷ tại trang Lịch sử đặt chỗ nhé.";
+            return new ServerAnswer(reply, Action: AssistantAction.OpenBookings()) { HistoryNote = ReservationHistoryNote };
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
+        {
+            logger.LogWarning(ex, "Could not inspect reservations for cancel guidance of user {UserId}", userId);
+            return null;
+        }
+    }
 }

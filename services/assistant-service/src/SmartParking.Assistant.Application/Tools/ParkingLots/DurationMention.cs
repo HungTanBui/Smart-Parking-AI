@@ -78,6 +78,7 @@ internal static partial class DurationMention
     public static DateTimeOffset? FindStart(string? userMessage, DateTimeOffset now, DateTimeOffset? earlier = null, string? earlierPart = null)
     {
         var folded = Folded(userMessage);
+        if (FromNowRegex().IsMatch(folded)) return null;
         var m = LastRange(folded) is { Success: true } range ? range
             : StartRegex().Match(folded) is { Success: true } stated ? stated
             : DayClockRegex().Match(folded) is { Success: true } dayClock ? dayClock
@@ -101,7 +102,7 @@ internal static partial class DurationMention
     }
 
     // "(từ) bây giờ đến 6h sáng mai", typed without accents or spaces too: "baygio den 6h sangmai" (live test 02/12)
-    [GeneratedRegex(@"\b(?:bay\s*gio|bh|gio\s+luon)\b.*?\b(?:den|toi)\s*(?<b>\d{1,2})\s*(?:gio|h)(?:\s*(?<bm>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s*(?<bp>sang|trua|chieu|toi|dem))?")]
+    [GeneratedRegex(@"\b(?:bay\s*gio|bh|gio\s+luon)\b.*?\b(?:den|toi)\s*(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s*(?<bp>sang|trua|chieu|toi|dem))?")]
     private static partial Regex FromNowRegex();
 
     /// <summary>

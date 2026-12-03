@@ -161,7 +161,7 @@ public sealed partial class GetMyReservationsTool(IParkingBackendClient backend)
 
     internal static bool ContainsBookingCode(string message) => BookingCode().IsMatch(message);
 
-    internal static bool IsPublicBookingCode(string? value) => value is not null
+    public static bool IsPublicBookingCode(string? value) => value is not null
         && BookingCode().Match(value) is { Success: true, Index: 0 } match && match.Length == value.Length;
 
     [GeneratedRegex(@"\b(?:gan day|lich su|da dat|truoc day|vua roi|tat ca)\b")]

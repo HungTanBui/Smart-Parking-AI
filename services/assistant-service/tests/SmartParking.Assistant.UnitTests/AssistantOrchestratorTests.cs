@@ -837,7 +837,9 @@ public partial class AssistantOrchestratorTests
     public async Task An_unknown_booking_id_lets_the_model_list_the_bookings_in_the_same_turn()
     {
         using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
-        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        var noBookings = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8),
+            (nameof(IParkingBackendClient.GetRecentReservationsAsync), _ => Task.FromResult<IReadOnlyList<ReservationInfo>>([])));
+        var (orch, llm, _, _) = BuildOrchestrator(noBookings);
         llm.Enqueue(
             QueueLlm.Calls(("prepare_cancellation", """{"reservation_id":123456}""")),
             QueueLlm.Calls(("get_my_reservations", "{}")),

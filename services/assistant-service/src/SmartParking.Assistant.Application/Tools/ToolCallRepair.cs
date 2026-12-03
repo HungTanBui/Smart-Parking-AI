@@ -131,7 +131,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             && AskedLot(earlier) is not null;
         if (!selectedBoth && NamesLotRegex.IsMatch(folded)) return null;
         var adds = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
-                   || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null
+                   || DurationMention.FindStart(message, context.Now) is not null || DurationMention.FindFromNow(message, context.Now) is not null
+                   || DurationMention.Find(message) is not null
                    || day is not null   // A-NR-26: "ngày mai" after the draft moves its day
                    || otherVehicle || selectedVehicle || NamesListedVehicle(folded, previousTurn);
         return adds ? previousTurn.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") : null;
@@ -533,10 +534,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             var givenStart = new ToolArguments(args).GetDateTime("start_time");
             var times = CurrentTimes(history);
             var earlierTimes = BeforeCurrentMessage(times);
-            var earlierStart = LatestUserValue(earlierTimes, m => DurationMention.FindStart(m, context.Now));
+            var (earlierStart, earlierFromNow, fromNowKeptDuration) = LatestEarlierStart(earlierTimes, context.UserMessage, context.Now);
             var earlierPart = earlierTimes.Where(m => m.IsUserText).Select(m => DurationMention.PartOfDay(m.Text)).LastOrDefault(p => p != "");
             var currentStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart ?? givenStart, earlierPart);
-            var saidStart = currentStart ?? (givenStart is null ? earlierStart : null);
+            var saidStart = currentStart ?? earlierFromNow?.Start ?? (givenStart is null ? earlierStart : null);
             // The last draft's start keeps "tối" once the turn that said it left the history window (live 02/12): only an exact repeat
             if (BeforeCurrentMessage(CurrentRequest(history)).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation")
                     is { } requestDraft && new ToolArguments(requestDraft.Arguments).GetDateTime("start_time") is { } draftStart
@@ -547,12 +548,14 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 && !(givenStart is not null && DayMention.HasNumericDate(context.UserMessage)))
                 args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
             // Drop model-invented start_time when no user message in the current request stated a start or carried it from a draft.
-            var hasFromNow = times.Any(m => m.IsUserText && DurationMention.FindFromNow(m.Text, context.Now) is not null);
+            var hasFromNow = earlierFromNow is not null;
             var anyStart = currentStart is not null || earlierStart is not null || hasFromNow
                 || times.Any(m => m.IsUserText && NowRegex.IsMatch(TextSearch.Fold(m.Text))) || inherited?.Arguments["start_time"] is not null;
             if (!anyStart) args.Remove("start_time");
             var earlierMinutes = LatestUserValue(times, DurationMention.Find);
-            if (args["duration_minutes"] is null && earlierMinutes is not null)
+            if (currentStart is null && earlierFromNow is { } fromNowStay && fromNowKeptDuration)
+                args["duration_minutes"] = fromNowStay.Minutes;
+            else if (args["duration_minutes"] is null && earlierMinutes is not null)
                 args["duration_minutes"] = earlierMinutes;
             // Drop model-invented duration_minutes when no user message in the current request stated a duration/end or carried it from a draft.
             var anyDuration = earlierMinutes is not null || hasFromNow || inherited?.Arguments["duration_minutes"] is not null;
@@ -853,6 +856,26 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         if (BookingQuestion(call, context, askLot, askVehicle, namedLot, plateVerified) is { } ask)
             return new(call, NoLots, ask, note, plateVerified);
         return new(call, grounded, Note: note, PlateVerified: plateVerified, TimesFromSlots: TimesFromSlots(call, slots));
+    }
+
+    private static (DateTimeOffset? FixedStart, (DateTimeOffset Start, int Minutes)? FromNow, bool FromNowKeptDuration) LatestEarlierStart(
+        IReadOnlyList<LlmMessage> earlierTimes, string? currentMessage, DateTimeOffset now)
+    {
+        var userMsgs = earlierTimes.Where(m => m.IsUserText).ToList();
+        for (var i = userMsgs.Count - 1; i >= 0; i--)
+        {
+            if (DurationMention.FindFromNow(userMsgs[i].Text, now) is { } fn)
+            {
+                var hasLaterDurationOrEnd = userMsgs.Skip(i + 1).Select(m => m.Text).Append(currentMessage)
+                    .Any(t => DurationMention.Find(t) is not null
+                              || DurationMention.FindEnd(t) is not null
+                              || ClockMention.FindEnd(t) is { Ambiguous: false });
+                return (null, fn, !hasLaterDurationOrEnd);
+            }
+            if (DurationMention.FindStart(userMsgs[i].Text, now) is { } fs)
+                return (fs, null, false);
+        }
+        return (null, null, false);
     }
 
     /// <summary>The draft's start and length are exactly the ones the user stated, kept in the slots (S1: no history check needed).</summary>

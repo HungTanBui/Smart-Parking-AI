@@ -667,6 +667,13 @@ public sealed class HybridParkingBackendClient(
         if (!found.Success) return BackendResult<CancellationQuote>.Fail(found.ErrorCode!, found.ErrorMessage!);
 
         var info = await ToReservationInfoAsync(found.Value!, ct);
+        // Confirmed/active bookings must be viewed and cancelled on the Booking History page rather than in-chat draft cancellation
+        if (info.Status is ReservationStatus.Confirmed or ReservationStatus.CheckedIn)
+        {
+            var code = Application.Tools.Account.GetMyReservationsTool.IsPublicBookingCode(info.Code) ? info.Code! : $"#{info.Id}";
+            return BackendResult<CancellationQuote>.Fail("RESERVATION_NOT_CANCELLABLE",
+                $"Đơn đặt chỗ {code} đã được đặt. Bạn xem chi tiết và huỷ tại trang Lịch sử đặt chỗ nhé.");
+        }
         // The Backend cancels only unpaid holds, so there is never a refund to quote
         return info.Status == ReservationStatus.PendingPayment
             ? BackendResult<CancellationQuote>.Ok(new CancellationQuote(info, 0, 0, "Đặt chỗ chưa thanh toán nên không phát sinh hoàn tiền."))
