@@ -83,8 +83,10 @@ public sealed class AssistantOrchestrator
     /// <param name="turnStart">Index of the user message in <paramref name="working"/>; earlier messages belong to previous turns.</param>
     /// <param name="conversation">The conversation, whose <see cref="Conversation.HasConfirmedAction"/> allows a success claim.</param>
     /// <param name="draftOpen">Whether a draft is pending on screen, in which case a success claim is always premature.</param>
+    /// <param name="slots">This turn's session slots: their verified plate stays known after the turn that named it left the history (design S1b).</param>
     /// <returns>A short reason when the reply must be replaced, or null when it is safe to send.</returns>
-    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen)
+    private string? UnsafeReason(string reply, ToolContext context, List<LlmMessage> working, int turnStart, Conversation conversation, bool draftOpen,
+        TaskSlots slots)
     {
         if (ReplyGuard.LeaksInternals(reply, _tools.InternalNames)) return "leaked internal names";
         if (ReplyGuard.QuotesPrompt(reply, SystemPromptBuilder.BuildStatic(context))) return "quoted the system prompt";
@@ -96,7 +98,8 @@ public sealed class AssistantOrchestrator
         var sources = working.Where(m => m.IsUserText).Select(m => m.Text!)
             .Concat(working.Where(m => m.ToolResult is not null).Select(m => m.ToolResult!.ToJsonString(RawJson)))
             // review G-b: the open draft's car stays known after its tool result leaves the 30-message history
-            .Concat(conversation.PendingActions.Values.Select(a => a.Summary));
+            .Concat(conversation.PendingActions.Values.Select(a => a.Summary))
+            .Concat(slots is { PlateVerified: true, Plate: { } plate } ? [plate.Value] : []);
         // QA 02/12 (E): "xe nào (30G-123.45 hay 51K-999.88)" – a plate neither the user nor a tool gave is made up
         var known = string.Concat(sources.Select(PlateNumber.Normalize));
         if (PlateNumber.FindIn(reply).Any(p => !known.Contains(PlateNumber.Normalize(p)))) return "named a plate no tool returned";
@@ -366,7 +369,7 @@ public sealed class AssistantOrchestrator
                 }
 
                 var draftOpen = result.PendingActions.Count > 0 || conversation.PendingActions.Values.Any(a => a.ExpiresAt > context.Now);
-                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen) is { } reason)
+                if (!replyIsSynthetic && UnsafeReason(reply, context, working, turnStart, conversation, draftOpen, slotTurn.Slots) is { } reason)
                 {
                     _logger.LogWarning("Reply replaced ({Reason}). Conversation {ConversationId}: {Fingerprint}",
                         reason, conversation.Id, ReplyGuard.Fingerprint(reply));
@@ -477,6 +480,10 @@ public sealed class AssistantOrchestrator
     {
         try
         {
+            // Exit criterion of S1: a lot or plate the slots hold that grounding still refused because its turn left the history
+            if (result.ErrorCode is ToolGrounding.LotNotLookedUp or ToolGrounding.PlateNotVerified)
+                _logger.LogInformation("Slots shadow grounding: {Code} while slots hold lot={Lot}({LotSource}) plateVerified={Verified}. Conversation {ConversationId} turn {Turn}",
+                    result.ErrorCode, turn.Slots.LotId?.Value, turn.Slots.LotId?.Source, turn.Slots.PlateVerified, conversationId, turn.Slots.Turn);
             if (SlotUpdater.Differences(turn.Slots, call) is { Count: > 0 } diffs)
                 _logger.LogInformation("Slots shadow differs: {Differences}. Conversation {ConversationId} turn {Turn}",
                     string.Join("; ", diffs), conversationId, turn.Slots.Turn);

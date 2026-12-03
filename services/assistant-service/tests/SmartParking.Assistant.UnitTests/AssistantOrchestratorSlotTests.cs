@@ -1,6 +1,7 @@
 using SmartParking.Assistant.Application.Abstractions.Backend;
 using SmartParking.Assistant.Application.Assistant;
 using SmartParking.Assistant.Application.Common;
+using SmartParking.Assistant.Application.Configuration;
 using SmartParking.Assistant.Application.DTOs;
 using SmartParking.Assistant.Application.Llm;
 using SmartParking.Assistant.Application.Tools;
@@ -119,5 +120,22 @@ public partial class AssistantOrchestratorTests
 
         Assert.Single(turn.PendingActions);
         Assert.Equal(1, loads);
+    }
+
+    [Fact]
+    public async Task A_verified_plate_in_the_slots_stays_known_after_its_turn_left_the_history()   // design S1b
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry),
+            options: new AssistantOptions { SupportContact = "1900 1234", MaxHistoryMessages = 1 });
+        const string answer = "Xe của bạn là 51G-123.45.";
+        llm.Enqueue(QueueLlm.Text("Dạ mình ghi nhận rồi."), QueueLlm.Text("Không có gì."), QueueLlm.Text(answer));
+        var say = Chat(orch);
+
+        await say("xe 51G-123.45 nhé");
+        await say("cảm ơn");
+        var reply = await say("xe mình là xe nào");
+
+        Assert.Equal(answer, reply.Reply);
     }
 }
