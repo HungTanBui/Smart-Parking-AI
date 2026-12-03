@@ -695,6 +695,19 @@ public class AssistantOrchestratorTests
         Assert.Single(history, m => m.Role == LlmRole.Assistant && m.ToolCalls.Count == 0);
     }
 
+    // N-12: "bãi Bãi xe nhiều tầng A" is said once on screen and in history
+    [Fact]
+    public async Task A_doubled_lot_word_in_a_reply_is_said_once_in_reply_and_history()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator();
+        llm.Enqueue(QueueLlm.Text("Bạn có thể gửi ở bãi Bãi xe nhiều tầng A nhé."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("mình nên gửi xe ở đâu", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        Assert.Equal("Bạn có thể gửi ở Bãi xe nhiều tầng A nhé.", turn.Reply);
+        Assert.Equal(turn.Reply, store.Find(turn.ConversationId, "user001")!.Messages[^1].Text);
+    }
+
     // QA 02/12: small talk "trợ lý AI của Smart Parking" → Navi of SPACEIN
     [Fact]
     public async Task The_old_brand_in_a_model_reply_becomes_SPACEIN()

@@ -377,6 +377,12 @@ public sealed class AssistantOrchestrator
                 return result;   // this turn is not written to history
             }
 
+            if (ReplyGuard.WithoutDoubledLotWord(reply) is var once && once != reply)
+            {
+                if (!replyIsSynthetic) working[^1] = LlmMessage.Assistant(once);   // history keeps what the user saw
+                reply = once;
+            }
+
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
@@ -508,7 +514,7 @@ public sealed class AssistantOrchestrator
                 var outcome = await _executor.ExecuteAsync(action, ct);
                 resolution = new ActionResolution(
                     outcome.Success ? ActionResolutionStatus.Completed : ActionResolutionStatus.Failed,
-                    outcome.Message, outcome.ErrorCode, outcome.Actions);
+                    ReplyGuard.WithoutDoubledLotWord(outcome.Message), outcome.ErrorCode, outcome.Actions);
                 conversation.HasConfirmedAction |= outcome.Success;
                 // Kept for after the user accepts the lot policy: "đặt lại" shows this draft again (Sprint 6 consent)
                 if (outcome.ErrorCode == PendingActionExecutor.PolicyNotAccepted && action.Reservation?.StartTime > VietnamTime.Now)
