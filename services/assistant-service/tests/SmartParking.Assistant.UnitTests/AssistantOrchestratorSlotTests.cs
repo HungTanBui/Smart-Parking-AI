@@ -1,0 +1,107 @@
+using SmartParking.Assistant.Application.Abstractions.Backend;
+using SmartParking.Assistant.Application.Assistant;
+using SmartParking.Assistant.Application.Common;
+using SmartParking.Assistant.Application.DTOs;
+using SmartParking.Assistant.Application.Llm;
+using SmartParking.Assistant.Application.Tools;
+
+namespace SmartParking.Assistant.UnitTests;
+
+// Slot design 03/12, step 2 (shadow): the orchestrator keeps TaskSlots per turn and commits them with the history (review S2)
+public partial class AssistantOrchestratorTests
+{
+    [Fact]
+    public async Task Slots_are_committed_with_the_history_of_a_booking_turn()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, store, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+
+        var turn = await Chat(orch)(BookingMultiTurnTests.Turn1);
+        var slots = store.Find(turn.ConversationId, "user001")!.Slots;
+
+        var draft = turn.PendingActions.Single();
+        Assert.Equal(1, slots.Turn);
+        Assert.Equal(TaskFlow.Reservation, slots.Flow);
+        Assert.Equal(501, slots.LotId?.Value);
+        Assert.Equal(SlotSource.User, slots.LotId?.Source);
+        Assert.Equal("51G-123.45", slots.Plate?.Value);
+        Assert.Equal(draft.Reservation!.StartTime, slots.StartAt);
+        Assert.Equal(draft.Reservation.DurationMinutes, slots.StayMinutes);
+        Assert.Equal(draft.Id, slots.DraftId);
+    }
+
+    [Fact]
+    public async Task A_turn_the_llm_failed_leaves_the_committed_slots_untouched()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, store, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."),
+            QueueLlm.Fails(LlmErrorKind.Starting));
+        var say = Chat(orch);
+
+        var first = await say(BookingMultiTurnTests.Turn1);
+        var conversation = store.Find(first.ConversationId, "user001")!;
+        var committed = conversation.Slots;
+        var failed = await say("đổi sang 8h tối nhé");
+
+        Assert.True(failed.Degraded);
+        Assert.Same(committed, conversation.Slots);
+        Assert.Equal(1, conversation.Slots.Turn);
+        Assert.Equal(new TimeOnly(17, 0), conversation.Slots.Start?.Value);
+    }
+
+    [Fact]
+    public async Task Cancelling_the_main_draft_clears_the_slots_but_another_id_does_not()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, store, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+
+        var turn = await Chat(orch)(BookingMultiTurnTests.Turn1);
+        var conversation = store.Find(turn.ConversationId, "user001")!;
+        await orch.ResolvePendingActionAsync(turn.ConversationId, "not-the-draft", true, CancellationToken.None);
+        Assert.Equal(TaskFlow.Reservation, conversation.Slots.Flow);
+
+        var resolved = await orch.ResolvePendingActionAsync(turn.ConversationId, turn.PendingActions.Single().Id, false, CancellationToken.None);
+
+        Assert.Equal(ActionResolutionStatus.Rejected, resolved.Status);
+        Assert.Equal(TaskFlow.None, conversation.Slots.Flow);
+        Assert.Null(conversation.Slots.LotId);
+        Assert.Equal(1, conversation.Slots.Turn);
+    }
+
+    [Fact]
+    public async Task A_policy_refusal_keeps_the_slots_blocked_on_the_same_draft()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.CreateReservationAsync), _ => Task.FromResult(BackendResult<ReservationInfo>.Fail(
+                PendingActionExecutor.PolicyNotAccepted, "Vui lòng đồng ý chính sách."))),
+            (nameof(IParkingBackendClient.GetParkingLotAsync), _ => Task.FromResult<ParkingLotInfo?>(BookingMultiTurnTests.LotA)));
+        var (orch, llm, store, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp 17:00."));
+
+        var turn = await Chat(orch)(BookingMultiTurnTests.Turn1);
+        var draft = turn.PendingActions.Single();
+        await orch.ResolvePendingActionAsync(turn.ConversationId, draft.Id, true, CancellationToken.None);
+        var slots = store.Find(turn.ConversationId, "user001")!.Slots;
+
+        Assert.Equal(PendingActionExecutor.PolicyNotAccepted, slots.BlockedBy);
+        Assert.Equal(draft.Id, slots.DraftId);
+        Assert.Equal(501, slots.LotId?.Value);
+    }
+
+    [Fact]
+    public async Task Guests_get_no_slots()
+    {
+        var (orch, llm, store, _) = BuildOrchestrator(userId: null);
+        llm.Enqueue(QueueLlm.Text("Chào bạn, bãi A ở quận 1."));
+
+        var turn = await orch.ChatAsync(new ChatTurnInput("bãi xe nhiều tầng A ở đâu", null, AssistantChannel.Text, null), CancellationToken.None);
+
+        var slots = store.Find(turn.ConversationId, null)!.Slots;
+        Assert.Equal(0, slots.Turn);
+        Assert.Null(slots.LotId);
+    }
+}

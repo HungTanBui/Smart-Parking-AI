@@ -26,7 +26,7 @@ using SmartParking.Assistant.Infrastructure.Persistence;
 
 namespace SmartParking.Assistant.UnitTests;
 
-public class AssistantOrchestratorTests
+public partial class AssistantOrchestratorTests
 {
     private static MockParkingBackendClient NewMock() =>
         new(Options.Create(new MockDataOptions { Seed = 42 }), NullLogger<MockParkingBackendClient>.Instance);

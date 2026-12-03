@@ -223,6 +223,7 @@ public sealed class AssistantOrchestrator
             var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages);
             var directionsChecked = false;
             var turnResults = new List<ToolResult>();
+            var slotTurn = await NextSlotsAsync(conversation.Slots, input.Message, context, working, ct);
 
             try
             {
@@ -313,6 +314,7 @@ public sealed class AssistantOrchestrator
                         if (!toolResult.Success) lastError = toolResult;
                         working.Add(LlmMessage.ToolResultFor(call, toolResult.ToModelPayload()));
                         roundResults.Add(toolResult);
+                        slotTurn = ShadowSlots(slotTurn, call, toolResult, repair.PlateVerified, conversation.Id);
                     }
 
                     if (ReplyGuard.NotAvailableReply(roundResults) is { } notAvailable) (reply, replyIsSynthetic) = (notAvailable, true);
@@ -386,6 +388,7 @@ public sealed class AssistantOrchestrator
             // History is sent to the LLM on later turns: the profile answer (name, phone) stays out of it
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
+            CommitSlots(conversation, slotTurn.Slots);
             SupersedeReplacedDrafts(conversation, result.PendingActions, correction);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);
@@ -426,6 +429,55 @@ public sealed class AssistantOrchestrator
                         && fresh.Reservation.StartTime < r.StartTime.AddMinutes(r.DurationMinutes))));
             foreach (var old in replaced.Select(o => o.Id).ToList()) conversation.Supersede(old);
         }
+    }
+
+    /// <summary>The slots of this turn with the lists they were read against, kept until the turn commits.</summary>
+    private sealed record SlotTurn(TaskSlots Slots, IReadOnlyList<ParkingLotInfo>? Lots, IReadOnlyList<VehicleInfo>? Vehicles);
+
+    /// <summary>
+    /// Slots after the user's message, on a copy committed only with the history (design 4.2, S2). Shadow mode (step 2): nothing reads
+    /// them yet, so a failure is logged and the turn goes on with the committed slots. Guests get no slots (design 8).
+    /// </summary>
+    private async Task<SlotTurn> NextSlotsAsync(TaskSlots committed, string message, ToolContext context, IReadOnlyList<LlmMessage> history, CancellationToken ct)
+    {
+        if (context.UserId is not { } userId) return new(committed, null, null);
+        try
+        {
+            // Lots are cached for a few seconds by the Backend client and were just read by the did-you-mean check; vehicles are not cached
+            var lots = await _backend.GetParkingLotsAsync(ct);
+            var vehicles = SlotUpdater.MayNameVehicle(committed, message) ? await _backend.GetUserVehiclesAsync(userId, ct) : null;
+            return new(SlotUpdater.Apply(committed, message, context.Now, lots, vehicles, history), lots, vehicles);
+        }
+        // Shadow mode must not change a turn: even an expired session is left to the calls that answer the user
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Slots not updated this turn. Conversation {ConversationId}", context.ConversationId);
+            return new(committed with { Turn = committed.Turn + 1 }, null, null);
+        }
+    }
+
+    /// <summary>Logs where the repaired call differs from the slots (shadow exit criteria, design 6), then records what the tool did.</summary>
+    private SlotTurn ShadowSlots(SlotTurn turn, LlmToolCall call, ToolResult result, bool plateVerified, string conversationId)
+    {
+        try
+        {
+            if (SlotUpdater.Differences(turn.Slots, call) is { Count: > 0 } diffs)
+                _logger.LogInformation("Slots shadow differs: {Differences}. Conversation {ConversationId} turn {Turn}",
+                    string.Join("; ", diffs), conversationId, turn.Slots.Turn);
+            return turn with { Slots = SlotUpdater.FromToolResult(turn.Slots, call, result, plateVerified, turn.Lots, turn.Vehicles) };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Slots not updated from {Tool}. Conversation {ConversationId}", call.Name, conversationId);
+            return turn;
+        }
+    }
+
+    private void CommitSlots(Conversation conversation, TaskSlots slots)
+    {
+        conversation.Slots = slots;
+        if (slots.Flow != TaskFlow.None || slots.LotId is not null || slots.Plate is not null)
+            _logger.LogInformation("Slots: {Slots}. Conversation {ConversationId}", SlotUpdater.Describe(slots), conversation.Id);
     }
 
     private static AssistantTurnResult Synthetic(Conversation conversation, string reply, Stopwatch stopwatch) =>
@@ -533,6 +585,8 @@ public sealed class AssistantOrchestrator
                     resolution = resolution with { PendingActions = [cancelHold] };
                 }
             }
+
+            conversation.Slots = SlotUpdater.Resolved(conversation.Slots, actionId, confirm, resolution.Status == ActionResolutionStatus.Completed, resolution.ErrorCode);
 
             // Write to history so the model knows the real outcome on the next chat turn.
             var history = new List<LlmMessage>(conversation.Messages)
