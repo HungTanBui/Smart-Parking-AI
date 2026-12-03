@@ -93,10 +93,10 @@ test("status survives an unreachable tunnel and a Kaggle error", async () => {
   assert.equal(calls.find((c) => c.url.includes("kaggle")).init.headers.Authorization, "Bearer kaggle-token");
 });
 
-test("status shows UNKNOWN when Kaggle gives no state", async () => {
+test("status reads a reply without a state as QUEUED (proto3 leaves out the enum default)", async () => {
   routes = (url) => (url.startsWith("https://tunnel.test") ? json({}, 503) : json({}));
   const body = await (await worker.fetch(req("/status"), makeEnv())).json();
-  assert.deepEqual([body.upstream, body.kaggle], [false, "UNKNOWN"]);
+  assert.deepEqual([body.upstream, body.kaggle], [false, "QUEUED"]);
 });
 
 // ───────────────────────── mã khởi động ─────────────────────────
@@ -206,8 +206,14 @@ test("wake waits for a queued session instead of starting another", async () => 
   assert.deepEqual(body, { state: "starting", status: "KernelWorkerStatus.QUEUED" });
 });
 
-test("wake starts a stopped notebook and returns its version", async () => {
+test("wake waits for a session Kaggle reports without a state (queued) instead of requeueing it", async () => {
   routes = kaggleRoutes({ status: null });
+  const body = await (await worker.fetch(req("/wake", { method: "POST" }), makeEnv())).json();
+  assert.deepEqual(body, { state: "starting", status: "QUEUED" });
+});
+
+test("wake starts a stopped notebook and returns its version", async () => {
+  routes = kaggleRoutes({ status: "KernelWorkerStatus.COMPLETE" });
   const body = await (await worker.fetch(req("/wake", { method: "POST" }), makeEnv())).json();
   assert.deepEqual(body, { state: "started", version: 7 });
 });

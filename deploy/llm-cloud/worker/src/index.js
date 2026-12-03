@@ -93,9 +93,13 @@ function kernelRef(env) {
   return { userName, kernelSlug };
 }
 
+// Kaggle's API is proto3 JSON: a field equal to its enum default is left out, and the default of KernelWorkerStatus
+// is QUEUED (0). A reply without "status" is therefore a queued session, never a stopped one.
+const sessionStatus = (reply) => reply.status || "QUEUED";
+
 async function kaggleStatus(env) {
   try {
-    return (await kaggle("GetKernelSessionStatus", kernelRef(env), env)).status || "UNKNOWN";
+    return sessionStatus(await kaggle("GetKernelSessionStatus", kernelRef(env), env));
   } catch (e) {
     return `ERROR: ${e.message}`;
   }
@@ -104,7 +108,7 @@ async function kaggleStatus(env) {
 // Đang chạy / đang xếp hàng → chờ; đã tắt → chạy lại đúng phiên bản notebook hiện tại trên Kaggle.
 async function wakeNotebook(env) {
   try {
-    const status = (await kaggle("GetKernelSessionStatus", kernelRef(env), env)).status || "";
+    const status = sessionStatus(await kaggle("GetKernelSessionStatus", kernelRef(env), env));
     if (IN_PROGRESS.some((s) => status.includes(s))) return { state: "starting", status };
     // Vừa bật xong mà Kaggle chưa kịp báo QUEUED/RUNNING (hoặc không báo trạng thái) → đừng bật thêm phiên nữa:
     // mỗi tin nhắn tạo một phiên mới sẽ chạm giới hạn 2 phiên GPU chạy nền của Kaggle. (lastRunTime của Kaggle
