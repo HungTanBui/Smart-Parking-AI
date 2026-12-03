@@ -819,6 +819,25 @@ public class AssistantOrchestratorTests
         Assert.Empty(booked);
     }
 
+    // QA r4 (live 03/12): the model drafted, then called prepare_reservation again without the end; the user's "19h-21h" was
+    // dropped in that second round and Navi asked "đến mấy giờ" although the user had typed it
+    [Fact]
+    public async Task A_second_draft_call_in_the_turn_keeps_the_hours_the_user_typed()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"start_time":"2026-12-03T19:00","plate_number":"51G-123.45"}""")),
+            QueueLlm.Text("Bản nháp đã sẵn sàng."));
+
+        var turn = await Chat(orch)("đặt chỗ bãi xe nhiều tầng A tối mai 19h-21h cho xe 51G-123.45");
+
+        Assert.DoesNotContain("mấy giờ", turn.Reply);
+        Assert.NotEmpty(turn.PendingActions);
+        Assert.All(turn.PendingActions, p => Assert.Contains("21:00 03/12/2026", p.Summary));
+        Assert.DoesNotContain(turn.ToolCalls, t => t.Status == "error");
+    }
+
     // Sprint 6 consent (Booking 400 POLICY_NOT_ACCEPTED): say why, point to the lot's booking page, keep the draft for "đặt lại";
     // nothing here accepts the policy for the user
     [Fact]

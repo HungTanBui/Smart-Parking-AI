@@ -21,6 +21,14 @@ internal static partial class DurationMention
     [GeneratedRegex(@"(?:\btu\s+)?(?<=^|[^a-z\d]|\d(?:gio|h|g)(?:[0-5]?\d)?)(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?(?:\s*-\s*|\s+(?:toi|den)\s+)(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?(?![a-z])")]
     private static partial Regex ClockRangeRegex();
 
+    // QA r4: "8:00 đến 10:00" and "19h–21h" were not read, so the user's own hours were dropped and asked again.
+    // Same length as the folded text: PartOfDay maps an index of this text back to the message.
+    [GeneratedRegex(@"(?<!\d)(\d{1,2}):([0-5]\d)(?!\d)")]
+    private static partial Regex ColonClockRegex();
+
+    private static string Folded(string? userMessage) =>
+        ColonClockRegex().Replace(TextSearch.Fold(userMessage).Replace('–', '-').Replace('—', '-'), "$1h$2");
+
     // Two messages typed fast arrive as one ("từ 5g đến 7g17g đến 21h tối nay", live 02/12): the last range is the one meant
     private static Match LastRange(string folded) => ClockRangeRegex().Matches(folded) is { Count: > 0 } all ? all[^1] : Match.Empty;
 
@@ -65,7 +73,7 @@ internal static partial class DurationMention
     /// <param name="earlierPart">A part of day ("toi") said in an earlier turn of the same request, for a start given without one.</param>
     public static DateTimeOffset? FindStart(string? userMessage, DateTimeOffset now, DateTimeOffset? earlier = null, string? earlierPart = null)
     {
-        var folded = TextSearch.Fold(userMessage);
+        var folded = Folded(userMessage);
         var m = LastRange(folded) is { Success: true } range ? range
             : StartRegex().Match(folded) is { Success: true } stated ? stated
             : DayClockRegex().Match(folded) is { Success: true } dayClock ? dayClock
@@ -98,7 +106,7 @@ internal static partial class DurationMention
     /// </summary>
     public static (DateTimeOffset Start, int Minutes)? FindFromNow(string? userMessage, DateTimeOffset now)
     {
-        var m = FromNowRegex().Match(TextSearch.Fold(userMessage));
+        var m = FromNowRegex().Match(Folded(userMessage));
         if (!m.Success || ClockMinutes(m.Groups["b"], m.Groups["bm"], m.Groups["bp"].Value) is not { } clock) return null;
 
         var vn = now.ToVietnam();
@@ -139,7 +147,7 @@ internal static partial class DurationMention
 
     public static int? Find(string? userMessage)
     {
-        var folded = TextSearch.Fold(userMessage);
+        var folded = Folded(userMessage);
         if (LastRange(folded) is { Success: true } range && RangeMinutes(range, PartOfDay(userMessage, range.Index)) is { } r)
             return r.To > r.From ? r.To - r.From : r.To - r.From + 24 * 60;   // an end before the start is on the next day
 

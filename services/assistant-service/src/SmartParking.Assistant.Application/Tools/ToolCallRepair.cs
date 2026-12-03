@@ -210,8 +210,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static List<LlmMessage> CurrentRequest(IReadOnlyList<LlmMessage> history)
     {
         var from = 0;
+        // QA r4: a draft made earlier in THIS turn closed the request after the user's message, so a second
+        // prepare_reservation round lost the hours the user had just typed and asked for them again
+        var current = history.ToList().FindLastIndex(m => m.IsUserText);
         for (var i = 0; i < history.Count; i++)
-            if ((history[i].ToolName == "prepare_reservation" && history[i].ToolResult?["error_code"] is null)
+            if ((i < current && history[i].ToolName == "prepare_reservation" && history[i].ToolResult?["error_code"] is null)
                 || (history[i].IsUserText && CancelRegex.IsMatch(TextSearch.Fold(history[i].Text))))
                 from = i + 1;
         return history.Skip(from).ToList();

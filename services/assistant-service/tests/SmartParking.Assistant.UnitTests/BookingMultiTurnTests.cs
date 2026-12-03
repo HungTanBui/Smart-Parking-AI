@@ -442,6 +442,82 @@ public class BookingMultiTurnTests
     public void Minutes_never_take_the_next_hour(string message, int minutes) =>
         Assert.Equal(minutes, DurationMention.Find(message));
 
+    // QA r4 (live 03/12): times the user typed were dropped and asked again. The same parsers decide "the user gave a time".
+    [Theory]
+    [InlineData("đặt chỗ bãi xe nhiều tầng A tối mai 19h-21h cho xe 51G-123.45", "2026-12-03T19:00", 120)]
+    [InlineData("đặt bãi xe nhiều tầng A tối mai 19h–21h", "2026-12-03T19:00", 120)]
+    [InlineData("đặt bãi xe nhiều tầng A ngày 04/12 từ 8:00 đến 10:00", "2026-12-03T08:00", 120)]   // the numeric date stays the model's (below)
+    [InlineData("đặt bãi A từ 8:30 đến 10:00 sáng mai", "2026-12-03T08:30", 90)]
+    [InlineData("đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng", "2026-12-03T19:00", 120)]
+    [InlineData("đặt bãi A 19g đến 21g", "2026-12-02T19:00", 120)]
+    [InlineData("đặt bãi A 2 tiếng từ 19h", "2026-12-02T19:00", 120)]
+    public void Reads_the_times_QA_r4_typed(string message, string start, int minutes)
+    {
+        Assert.Equal(minutes, DurationMention.Find(message));
+        Assert.Equal(start, $"{DurationMention.FindStart(message, Now):yyyy-MM-dd'T'HH:mm}");
+    }
+
+    [Theory]
+    [InlineData("đặt bãi A từ 8h", "2026-12-03T08:00")]
+    [InlineData("đặt bãi A 5g chiều mai", "2026-12-03T17:00")]
+    [InlineData("đặt bãi A tối mai 19h", "2026-12-03T19:00")]
+    public void Reads_a_start_without_an_end(string message, string start)
+    {
+        Assert.Null(DurationMention.Find(message));
+        Assert.Equal(start, $"{DurationMention.FindStart(message, Now):yyyy-MM-dd'T'HH:mm}");
+    }
+
+    // QA r4 root cause: the model drafted, then called prepare_reservation again in the same turn; the first draft closed the
+    // request after the user's message, so the second round dropped the hours and asked "đến mấy giờ" again
+    [Theory]
+    [InlineData("đặt chỗ bãi xe nhiều tầng A tối mai 19h-21h cho xe 51G-123.45", """{"lot_id":501,"start_time":"2026-12-03T19:00","plate_number":"51G-123.45"}""")]
+    [InlineData("đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng", """{"lot_id":501,"start_time":"2026-12-03T19:00"}""")]
+    [InlineData("đặt bãi xe nhiều tầng A ngày 03/12 từ 19:00 đến 21:00 xe 51G-123.45", """{"lot_id":501,"start_time":"2026-12-03T19:00","duration_minutes":120}""")]
+    public async Task A_second_draft_round_in_the_same_turn_keeps_the_users_hours(string message, string secondArgs)
+    {
+        var first = new LlmToolCall("c1", "prepare_reservation", (JsonObject)JsonNode.Parse("""{"lot_id":501}""")!);
+        List<LlmMessage> history =
+        [
+            LlmMessage.User(message), new() { Role = LlmRole.Assistant, ToolCalls = [first] },
+            LlmMessage.ToolResultFor(first, ToolResult.Ok(new { draft_summary = "ok", lot = new { lot_id = 501 } }).ToModelPayload())
+        ];
+        var second = new LlmToolCall("c2", "prepare_reservation", (JsonObject)JsonNode.Parse(secondArgs)!);
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vf8)).RepairAsync(second, history, Context(message), CancellationToken.None);
+
+        Assert.True(outcome.Reject is null, outcome.Reject?.ErrorMessage);
+        AssertDraft(outcome.Call, "51G-123.45", "2026-12-03T19:00", 120);
+    }
+
+    // QA r4: "ngày 04/12 từ 8:00 đến 10:00" – the model's correct times were dropped because "8:00" was not read as a time
+    [Fact]
+    public async Task A_colon_clock_with_a_numeric_date_keeps_the_models_draft()
+    {
+        const string message = "đặt bãi xe nhiều tầng A ngày 04/12 từ 8:00 đến 10:00 xe 51G-123.45";
+
+        var outcome = await Repair(Backend(Camry, Vf8), """{"lot_id":501,"start_time":"2026-12-04T08:00","duration_minutes":120}""", message);
+
+        Assert.True(outcome.Reject is null, outcome.Reject?.ErrorMessage);
+        AssertDraft(outcome.Call, "51G-123.45", "2026-12-04T08:00", 120);
+    }
+
+    // QA r3 A-NR-07: the car named after Navi asked which car fills the draft instead of listing the cars
+    [Fact]
+    public async Task A_plate_typed_after_the_car_question_completes_the_draft()
+    {
+        LlmToolCall Model(string turn) => turn.StartsWith("xe ")
+            ? new("v", "get_my_vehicles", [])
+            : new("c", "prepare_reservation", (JsonObject)JsonNode.Parse("""{"lot_id":501}""")!);
+
+        var outcome = await Live(Backend(Camry, Vf8), Model, "đặt chỗ bãi xe nhiều tầng A tối mai từ 19h đến 21h", "xe 51K-999.88");
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+        Assert.True(outcome.Reject is null, outcome.Reject?.ErrorMessage);
+        var args = new ToolArguments(outcome.Call.Arguments);
+        Assert.Equal("51K-999.88", args.GetString("plate_number"));
+        Assert.Equal(120, args.GetInt("duration_minutes"));
+    }
+
     private static readonly DateTimeOffset Late = new(2026, 12, 2, 23, 29, 0, TimeSpan.FromHours(7));
 
     /// <summary>Runs the turns like the orchestrator: the model drafts <paramref name="model"/> each turn, the history keeps 16 messages.</summary>
