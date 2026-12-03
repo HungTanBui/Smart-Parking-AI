@@ -1058,11 +1058,9 @@ public class HybridBackendTests
         Assert.Contains("tăng tối đa 1,5 lần", lot.PriceNote);
     }
 
-    private const string ActiveSession = $$"""
-        {"success":true,"data":{"id":"77777777-0000-0000-0000-000000000001","sessionCode":"SES-1","parkingLotId":"{{NguyenHueGuid}}",
-         "slotId":"99999999-0000-0000-0000-000000000001","slotCode":"G-A01","status":"Active","entryLicensePlate":"51K12345",
-         "entryDate":"11-11-2026","entryTime":"08:00:00","entryFullImageUrl":"data:image/jpeg;base64,AAAA","entryConfidence":0.97,
-         "totalDuration":"","totalFeeVnd":0,"entryTimeUtc":"2026-11-11T01:00:00"} }
+    private const string MyActiveSessions = $$"""
+        {"success":true,"data":[{"vehicleCode":null,"licensePlate":"51K12345","lotId":"{{NguyenHueGuid}}","lotName":"Bãi xe Nguyễn Huệ",
+         "slotCode":"G-A01","entryDate":"11-11-2026","entryTime":"08:00:00","durationMinutes":120,"durationFormatted":"2 giờ"}]}
         """;
 
     private const string NguyenHueFloors = $$"""{"success":true,"data":[{"id":"88888888-0000-0000-0000-000000000001","floorNumber":0,"name":"Tầng G"}]}""";
@@ -1074,13 +1072,13 @@ public class HybridBackendTests
     [Fact]
     public async Task The_users_car_in_a_lot_is_found_by_the_plates_of_their_own_vehicles()
     {
-        // Arrange: 51K-123.45 is in Nguyễn Huệ, 59X-000.00 is not in any lot
+        // Arrange: the Backend lists only the owner's car that is in a lot (51K-123.45 in Nguyễn Huệ)
         var backend = new RoutedBackend(new()
         {
             ["api/v1/parking-lots"] = (HttpStatusCode.OK, Lots),
             [$"api/v1/parking-lots/{NguyenHueGuid}/pricing"] = (HttpStatusCode.OK, DefaultPricing),
             ["api/vehicles"] = (HttpStatusCode.OK, NewApiVehicles),
-            ["api/v1/sessions/active-lookup?plate=51K-123.45"] = (HttpStatusCode.OK, ActiveSession),
+            ["api/v1/sessions/mine/active"] = (HttpStatusCode.OK, MyActiveSessions),
             [$"api/v1/parking-lots/{NguyenHueGuid}/floors"] = (HttpStatusCode.OK, NguyenHueFloors),
             [$"api/v1/slots?lotId={NguyenHueGuid}"] = (HttpStatusCode.OK, NguyenHueSlots),
             ["api/v1/sessions/fee-estimate"] = (HttpStatusCode.OK, FeeEstimate(40_000, 40_000, 1, 10_000))
@@ -1094,9 +1092,10 @@ public class HybridBackendTests
         Assert.Equal(("51K12345", NguyenHueLot.Id, "Bãi xe Nguyễn Huệ", "Tầng G", "G-A01", 40_000m),
             (s.PlateNumber, s.LotId, s.LotName, s.Floor, s.SlotCode, s.EstimatedFee));
         Assert.Equal(new DateTimeOffset(2026, 11, 11, 8, 0, 0, TimeSpan.FromHours(7)), s.CheckInTime);
-        var lookups = backend.Requests.Where(r => r.RequestUri!.AbsolutePath.EndsWith("active-lookup")).ToList();
-        Assert.Equal(3, lookups.Count);   // one per vehicle of the user, never another plate
-        Assert.All(lookups, r => Assert.Equal("Bearer jwt-abc", r.Headers.Authorization!.ToString()));
+        // The owner's own list (N-28: active-lookup is the lot desk's endpoint and answers 403 to a customer)
+        var lookup = Assert.Single(backend.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("sessions/mine/active"));
+        Assert.Equal("Bearer jwt-abc", lookup.Headers.Authorization!.ToString());
+        Assert.DoesNotContain(backend.Requests, r => r.RequestUri!.AbsolutePath.EndsWith("active-lookup"));
     }
 
     [Fact]
