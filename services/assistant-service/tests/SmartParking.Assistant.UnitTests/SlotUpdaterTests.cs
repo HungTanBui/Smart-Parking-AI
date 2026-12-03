@@ -240,6 +240,61 @@ public class SlotUpdaterTests
     }
 
     [Fact]
+    public void Ordinal_vehicle_answer_uses_displayed_order_and_preserves_booking_time()
+    {
+        var asked = Base with
+        {
+            Plate = null, PlateVerified = false, DraftId = null, Asked = AskedSlot.Vehicle,
+            PlateCandidates = ["51A-123.45", "51G-777.02"]
+        };
+
+        var selected = Apply(asked, "xe thứ hai");
+
+        Assert.Equal(U("51G-777.02", 2), selected.Plate);
+        Assert.True(selected.PlateVerified);
+        Assert.Empty(selected.PlateCandidates);
+        Assert.Equal(asked.Date, selected.Date);
+        Assert.Equal(asked.Start, selected.Start);
+        Assert.Equal(asked.DurationMinutes, selected.DurationMinutes);
+    }
+
+    [Theory]
+    [InlineData("xe thứ 3 dùng xăng", "51A-123.45", true)]
+    [InlineData("xe thứ hai", "51K-999.99", true)]
+    [InlineData("xe thứ hai", "51A-123.45", false)]
+    [InlineData("không lấy xe thứ hai", "51A-123.45", true)]
+    [InlineData("không phải xe thứ hai", "51A-123.45", true)]
+    public void Unavailable_ordinal_vehicle_answer_keeps_the_question_open(string message, string secondPlate, bool hasVehicles)
+    {
+        var asked = Base with
+        {
+            Plate = null, PlateVerified = false, DraftId = null, Asked = AskedSlot.Vehicle,
+            PlateCandidates = ["51G-777.02", secondPlate]
+        };
+
+        var result = SlotUpdater.Apply(asked, message, Now, Lots, hasVehicles ? Vehicles : null);
+
+        Assert.Null(result.Plate);
+        Assert.Equal(AskedSlot.Vehicle, result.Asked);
+        Assert.Equal(asked.Date, result.Date);
+    }
+
+    [Fact]
+    public void Ordinal_vehicle_answer_allows_an_independent_weekday_and_prefers_an_explicit_plate()
+    {
+        var asked = Base with
+        {
+            Plate = null, PlateVerified = false, DraftId = null, Asked = AskedSlot.Vehicle,
+            PlateCandidates = ["51A-123.45", "51G-777.02"]
+        };
+
+        var result = Apply(asked, "xe thứ hai, xe 30A-678.90, đặt thứ bảy");
+
+        Assert.Equal(U("30A-678.90", 2), result.Plate);
+        Assert.Equal(new DateOnly(2026, 12, 5), result.Date?.Value);
+    }
+
+    [Fact]
     public void Row11_Unregistered_plate_is_kept_as_user_slot_and_unverified()
     {
         var r = Apply(Base, "xe 51K-999.99");

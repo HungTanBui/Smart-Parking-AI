@@ -4,15 +4,15 @@ using SmartParking.Assistant.Application.Tools.ParkingLots;
 namespace SmartParking.Assistant.Application.Assistant;
 
 /// <summary>
-/// Wallet balance, recent payments and unread notifications answered from the Backend with fixed sentences, never by the model:
-/// money and payment data stay out of the prompt and the conversation history (only <see cref="HistoryNote"/> is kept).
+/// Personal account data answered from the Backend with fixed sentences, without sending it to the model or history.
 /// </summary>
 public static partial class AccountQuestion
 {
     public const string HistoryNote = "(Máy chủ đã trả lời người dùng về ví, thanh toán hoặc thông báo của họ.)";
+    private const string ReservationHistoryNote = "(Máy chủ đã trả lời người dùng về các đặt chỗ gần đây của họ.)";
     private const int MaxPayments = 5;
 
-    private enum Topic { Afford, Wallet, Payments, Notifications }
+    private enum Topic { Afford, Wallet, Payments, Notifications, Reservations }
 
     // "đủ trả 1 tiếng không", "có đủ tiền gửi 2 tiếng không" (QA r3 B-MY-07): balance against the fee, never a booking draft
     [GeneratedRegex(@"\bdu (?:tien )?(?:de )?(?:tra|gui|thanh toan)\b")]
@@ -31,6 +31,9 @@ public static partial class AccountQuestion
     [GeneratedRegex(@"\b(?:thong bao (?:chua doc|moi)|bao nhieu thong bao|thong bao cua (?:toi|minh|tui|em)|co thong bao (?:nao|gi) (?:khong|chua))\b")]
     private static partial Regex AskedNotifications();
 
+    [GeneratedRegex(@"\b(?:(?:lich su|danh sach) (?:cac )?(?:dat cho|don dat(?: cho)?|booking)|(?:dat cho|don dat(?: cho)?|booking) gan day)\b")]
+    private static partial Regex AskedReservationHistory();
+
     [GeneratedRegex(@"\b(?:the nao|lam sao|cach nao|o dau)\b")]
     private static partial Regex AsksHowTo();
 
@@ -44,11 +47,20 @@ public static partial class AccountQuestion
             : AskedWallet().IsMatch(folded) ? Topic.Wallet
             : AskedPayments().IsMatch(folded) ? Topic.Payments
             : AskedNotifications().IsMatch(folded) ? Topic.Notifications
+            : AskedReservationHistory().IsMatch(folded) && !BookingPhrases.CancelRegex.IsMatch(folded) && !GetMyReservationsTool.ContainsBookingCode(message)
+                ? Topic.Reservations
             : null;
         if (topic is not { } asked || AsksHowTo().IsMatch(folded)) return null;
 
-        var what = asked switch { Topic.Wallet or Topic.Afford => "số dư ví", Topic.Payments => "lịch sử thanh toán", _ => "thông báo" };
-        var signIn = new ServerAnswer($"Bạn cần đăng nhập để mình xem {what} của bạn nhé.") { HistoryNote = HistoryNote };
+        var what = asked switch
+        {
+            Topic.Wallet or Topic.Afford => "số dư ví",
+            Topic.Payments => "lịch sử thanh toán",
+            Topic.Reservations => "lịch sử đặt chỗ",
+            _ => "thông báo"
+        };
+        var note = asked == Topic.Reservations ? ReservationHistoryNote : HistoryNote;
+        var signIn = new ServerAnswer($"Bạn cần đăng nhập để mình xem {what} của bạn nhé.") { HistoryNote = note };
         if (context.UserId is not { } userId) return signIn;
 
         try
@@ -58,11 +70,12 @@ public static partial class AccountQuestion
                 Topic.Afford => await AffordAsync(message, previousReply, minutes!.Value, userId, context.Now, backend, ct),
                 Topic.Wallet => $"Số dư ví của bạn hiện là **{Money.Format(await backend.GetWalletBalanceAsync(userId, ct))}**.",
                 Topic.Payments => Payments(await backend.GetRecentPaymentsAsync(userId, MaxPayments, ct)),
+                Topic.Reservations => Reservations(await backend.GetRecentReservationsAsync(userId, GetMyReservationsTool.RecentLimit, ct)),
                 _ => await backend.GetUnreadNotificationCountAsync(userId, ct) is var unread and > 0
                     ? $"Bạn có **{unread}** thông báo chưa đọc, bạn xem trong mục Thông báo nhé."
                     : "Bạn không có thông báo nào chưa đọc."
             };
-            return new ServerAnswer(reply) { HistoryNote = HistoryNote };
+            return new ServerAnswer(reply) { HistoryNote = note };
         }
         catch (UnauthorizedAccessException)   // signed in to Navi without a Backend token (demo user)
         {
@@ -71,7 +84,7 @@ public static partial class AccountQuestion
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
             logger.LogWarning(ex, "Could not read the {Topic} of user {UserId} from the Backend", asked, userId);
-            return new ServerAnswer($"Mình chưa lấy được {what} của bạn, bạn thử lại sau ít phút nhé.") { HistoryNote = HistoryNote };
+            return new ServerAnswer($"Mình chưa lấy được {what} của bạn, bạn thử lại sau ít phút nhé.") { HistoryNote = note };
         }
     }
 
@@ -99,4 +112,22 @@ public static partial class AccountQuestion
         : $"{payments.Count} giao dịch gần nhất của bạn:\n" +
           string.Join("\n", payments.Select(p => $"- {VietnamTime.Format(p.At)}: {Money.Format(p.Amount)} – {p.Status}")) +
           "\nBạn xem biên lai chi tiết trong mục Lịch sử của ứng dụng nhé.";
+
+    private static string Reservations(IReadOnlyList<ReservationInfo> reservations) => reservations.Count == 0
+        ? "Bạn chưa có đặt chỗ nào trong lịch sử."
+        : $"{reservations.Count} đặt chỗ gần đây của bạn:\n" + string.Join("\n", reservations.Select((r, index) =>
+        {
+            var code = GetMyReservationsTool.IsPublicBookingCode(r.Code) ? $"Mã **{r.Code}** – " : "";
+            var status = r.Status switch
+            {
+                ReservationStatus.PendingPayment => "Chờ thanh toán",
+                ReservationStatus.Confirmed => "Đã xác nhận",
+                ReservationStatus.CheckedIn => "Đang gửi xe",
+                ReservationStatus.Cancelled => "Đã huỷ",
+                ReservationStatus.Expired => "Đã hết hạn",
+                ReservationStatus.Completed => "Đã hoàn thành",
+                _ => "Chưa rõ trạng thái"
+            };
+            return $"{index + 1}. {code}{r.LotName}, {VietnamTime.Format(r.StartTime)} – {status}.";
+        }));
 }

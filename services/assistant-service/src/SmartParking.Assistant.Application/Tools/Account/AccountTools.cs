@@ -153,8 +153,16 @@ public sealed class GetMyAccountTool(IParkingBackendClient backend, IOptions<Ass
 
 public sealed partial class GetMyReservationsTool(IParkingBackendClient backend) : AssistantTool
 {
+    internal const string NotFound = "RESERVATION_NOT_FOUND";
+    internal const int RecentLimit = 5;
+
     [GeneratedRegex(@"\bRES-\d{8}-\d+\b", RegexOptions.IgnoreCase)]
     private static partial Regex BookingCode();
+
+    internal static bool ContainsBookingCode(string message) => BookingCode().IsMatch(message);
+
+    internal static bool IsPublicBookingCode(string? value) => value is not null
+        && BookingCode().Match(value) is { Success: true, Index: 0 } match && match.Length == value.Length;
 
     [GeneratedRegex(@"\b(?:gan day|lich su|da dat|truoc day|vua roi|tat ca)\b")]
     private static partial Regex PastAsked();
@@ -164,23 +172,27 @@ public sealed partial class GetMyReservationsTool(IParkingBackendClient backend)
     public override bool RequiresAuthentication => true;
 
     public override JsonObject? Parameters { get; } = ObjectOf(
-        Optional("scope", Text("'upcoming' = chỉ đặt chỗ còn hiệu lực (mặc định), 'all' = toàn bộ lịch sử.", "upcoming", "all")));
+        Optional("scope", Text($"'upcoming' = chỉ đặt chỗ còn hiệu lực (mặc định), 'all' = tối đa {RecentLimit} đặt chỗ mới nhất, gồm mọi trạng thái.", "upcoming", "all")));
 
     public override async Task<ToolResult> InvokeAsync(ToolArguments args, ToolContext context, CancellationToken ct)
     {
-        var reservations = await backend.GetUserReservationsAsync(context.RequireUserId(), ct);
+        var userId = context.RequireUserId();
         // QA r3: a typed booking code was answered "no active booking" although it was never looked up
         var code = BookingCode().Match(context.UserMessage ?? "");
+        // "gần đây", "lịch sử", "đã đặt" ask for past bookings too, which the model leaves on the upcoming default.
+        var upcomingOnly = args.GetString("scope") != "all" && !PastAsked().IsMatch(TextSearch.Fold(context.UserMessage)) && !code.Success;
+        IReadOnlyList<ReservationInfo> reservations;
         if (code.Success)
         {
-            var found = reservations.Where(r => string.Equals(r.Code, code.Value, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (found.Count == 0)
-                return ToolResult.Error("RESERVATION_NOT_FOUND",
+            var found = await backend.FindReservationByCodeAsync(userId, code.Value, ct);
+            if (found is null)
+                return ToolResult.Error(NotFound,
                     $"mình không tìm thấy đặt chỗ mã {code.Value.ToUpperInvariant()} trong tài khoản của bạn. Bạn kiểm tra lại mã giúp mình nhé.");
-            reservations = found;
+            reservations = [found];
         }
-        // "gần đây", "lịch sử", "đã đặt" ask for past bookings too, which the model leaves on the upcoming default
-        var upcomingOnly = args.GetString("scope") != "all" && !PastAsked().IsMatch(TextSearch.Fold(context.UserMessage)) && !code.Success;
+        else
+            reservations = upcomingOnly ? await backend.GetUserReservationsAsync(userId, ct)
+                : await backend.GetRecentReservationsAsync(userId, RecentLimit, ct);
         var selected = upcomingOnly
             ? reservations.Where(r => r.Status is ReservationStatus.PendingPayment or ReservationStatus.Confirmed or ReservationStatus.CheckedIn).ToList()
             : reservations;

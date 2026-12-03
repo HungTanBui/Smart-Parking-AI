@@ -137,21 +137,15 @@ public sealed class AssistantOrchestrator
         if (PaymentCardGuard.LooksLikeCard(input.Message))
             return new AssistantTurnResult { ConversationId = conversation.Id, Reply = PaymentCardGuard.Reply, ReplyIsSynthetic = true };
 
-        if (input.Message.Trim().TrimEnd('.', '!', '?', ',').TrimEnd().ToLowerInvariant() is
-            "hi" or "hello" or "hey" or "chào" or "chào bạn" or "chào navi" or "xin chào" or "xin chao")
-        {
-            return new AssistantTurnResult
-            {
-                ConversationId = conversation.Id,
-                Reply = "Chào bạn! Mình là Navi, trợ lý của SPACEIN. Bạn cần tìm bãi đỗ, xem giá hay đặt chỗ?",
-                ReplyIsSynthetic = true,
-                ElapsedMs = stopwatch.ElapsedMilliseconds
-            };
-        }
-
         await conversation.Gate.WaitAsync(ct);
         try
         {
+            var previousGuestBookingHint = conversation.GuestBookingHintShown;
+            conversation.GuestBookingHintShown = false;
+            if (input.Message.Trim().TrimEnd('.', '!', '?', ',').TrimEnd().ToLowerInvariant() is
+                "hi" or "hello" or "hey" or "chào" or "chào bạn" or "chào navi" or "xin chào" or "xin chao")
+                return Synthetic(conversation, "Chào bạn! Mình là Navi, trợ lý của SPACEIN. Bạn cần tìm bãi đỗ, xem giá hay đặt chỗ?", stopwatch);
+
             // "Ý bạn là …?" (plan 27/11): answered without the model; a yes sends the corrected sentence on instead of the typed one
             var offered = conversation.OfferedCorrections;
             var single = conversation.PendingCorrection;
@@ -165,8 +159,13 @@ public sealed class AssistantOrchestrator
             if (MetaQuestion.Answer(input.Message) is { } metaAnswer)
                 return Synthetic(conversation, metaAnswer, stopwatch);
             // Guests cannot book or view personal data, so the sign-in hint beats a did-you-mean prompt
-            if (GuestBooking.Answer(input.Message, _currentUser.IsAuthenticated) is { } guestAnswer)
+            if (GuestBooking.Answer(input.Message, _currentUser.IsAuthenticated, previousGuestBookingHint) is { } guestAnswer)
+            {
+                conversation.GuestBookingHintShown = guestAnswer is GuestBooking.Reply or GuestBooking.PlateFollowUpReply;
                 return Synthetic(conversation, guestAnswer, stopwatch);
+            }
+            if (_currentUser.IsAuthenticated && ReplyGuard.RepeatBookingQuestion(conversation.Slots, input.Message) is { } repeat)
+                return Synthetic(conversation, repeat, stopwatch);
             // A sentence the question itself offered (chip, or a yes) was confirmed: asking again would loop (review 28/11)
             if (!offered.Contains(input.Message) && await DidYouMeanAsync(input.Message, ct) is { } question)
             {
@@ -204,10 +203,15 @@ public sealed class AssistantOrchestrator
 
             var profileAnswer = ProfileQuestion.Answer(input.Message, context);
             var previousReply = conversation.Messages.LastOrDefault(m => m.Role == LlmRole.Assistant && !string.IsNullOrEmpty(m.Text))?.Text;
-            var serverAnswer = profileAnswer is not null
+            var bookingDrafts = context.IsAuthenticated && ReplyGuard.AsksAboutBookingDraft(input.Message)
+                ? conversation.PendingActions.Values.Where(a => a.Kind == PendingActionKind.CreateReservation && a.ExpiresAt > context.Now).ToList()
+                : [];
+            var serverAnswer = bookingDrafts.Count > 0 ? new ServerAnswer(ReplyGuard.BookingDraftHelpReply)
+                : profileAnswer is not null
                 ? new ServerAnswer(profileAnswer)
                 : await AccountQuestion.AnswerAsync(input.Message, context, _backend, _logger, ct, previousReply)
                   ?? await ServerAnswerAsync(input.Message, previousReply, context, ct);
+            result.PendingActions.AddRange(bookingDrafts);
             string? reply = serverAnswer?.Reply;
             var replyIsSynthetic = serverAnswer is not null;
             // A typed "xác nhận" never executes a draft: say so without the model and show the open drafts again
@@ -226,10 +230,11 @@ public sealed class AssistantOrchestrator
             }
             if (serverAnswer?.Action is { } serverAction) result.Actions.Add(serverAction);
             var turnStart = working.Count - 1;
-            var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages);
+            var correction = context.IsAuthenticated && ToolCallRepair.CorrectsPreviousDraft(context, conversation.Messages, conversation.Slots);
             var directionsChecked = false;
             var turnResults = new List<ToolResult>();
             var slotTurn = await NextSlotsAsync(conversation.Slots, input.Message, context, working, ct);
+            var vehicleChangeDraft = VehicleChangeDraft(conversation, slotTurn.Slots, context.Now);
 
             try
             {
@@ -266,7 +271,7 @@ public sealed class AssistantOrchestrator
 
                     var toolCalls = response.ToolCalls;
                     if (toolCalls.Count == 0 && round == 0 && context.IsAuthenticated
-                        && (ToolCallRepair.UnfinishedReservation(context, working[..turnStart]) ?? ToolCallRepair.StartedReservation(context)) is { } resumed)
+                        && (ToolCallRepair.UnfinishedReservation(context, working[..turnStart], slotTurn.Slots) ?? ToolCallRepair.StartedReservation(context)) is { } resumed)
                     {
                         _logger.LogInformation("Repaired tool call: server resumed prepare_reservation (the user answered the draft's question). Conversation {ConversationId}", conversation.Id);
                         working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [resumed] };   // drop the repeated question
@@ -413,7 +418,7 @@ public sealed class AssistantOrchestrator
             if (replyIsSynthetic) working.Add(LlmMessage.Assistant(profileAnswer is not null ? ProfileAnsweredNote : serverAnswer?.HistoryNote ?? reply));
             conversation.ReplaceHistory(working, _options.MaxHistoryMessages);
             CommitSlots(conversation, slotTurn.Slots);
-            SupersedeReplacedDrafts(conversation, result.PendingActions, correction);
+            SupersedeReplacedDrafts(conversation, result.PendingActions, correction, vehicleChangeDraft);
             foreach (var pending in result.PendingActions)
                 conversation.AddPendingAction(pending, context.Now);
             conversation.PreviousTurnDrafts = result.PendingActions.Where(p => p.Kind == PendingActionKind.CreateReservation).Select(p => p.Id).ToList();
@@ -441,18 +446,34 @@ public sealed class AssistantOrchestrator
     /// A new reservation draft replaces an open one when the user corrected the previous turn's draft (time, car, lot, date), or when it
     /// is the same car at an overlapping time. Two cars booked side by side both stay open.
     /// </summary>
-    private static void SupersedeReplacedDrafts(Conversation conversation, IReadOnlyList<PendingAction> shown, bool correction)
+    private static void SupersedeReplacedDrafts(Conversation conversation, IReadOnlyList<PendingAction> shown, bool correction,
+        (string DraftId, string SelectedPlate)? vehicleChangeDraft)
     {
         // A typed "xác nhận" shows the open drafts again: only drafts made this turn replace anything
         foreach (var fresh in shown.Where(p => p.Reservation is not null && !conversation.PendingActions.ContainsKey(p.Id)))
         {
             var replaced = conversation.PendingActions.Values.Where(old => old.Reservation is { } r
                 && ((correction && conversation.PreviousTurnDrafts.Contains(old.Id))
+                    || (vehicleChangeDraft is { } change && old.Id == change.DraftId
+                        && PlateNumber.AreEqual(change.SelectedPlate, fresh.Reservation!.PlateNumber) && r.LotId == fresh.Reservation.LotId
+                        && r.StartTime == fresh.Reservation.StartTime && r.DurationMinutes == fresh.Reservation.DurationMinutes)
                     || (PlateNumber.AreEqual(r.PlateNumber, fresh.Reservation!.PlateNumber)
                         && r.StartTime < fresh.Reservation.StartTime.AddMinutes(fresh.Reservation.DurationMinutes)
                         && fresh.Reservation.StartTime < r.StartTime.AddMinutes(r.DurationMinutes))));
             foreach (var old in replaced.Select(o => o.Id).ToList()) conversation.Supersede(old);
         }
+    }
+
+    private static (string DraftId, string SelectedPlate)? VehicleChangeDraft(Conversation conversation, TaskSlots updated, DateTimeOffset now)
+    {
+        var previous = conversation.Slots;
+        if (previous is not { Flow: TaskFlow.Reservation, Asked: AskedSlot.Vehicle, Plate: { } oldPlate, DraftId: { } id }
+            || updated is not { Flow: TaskFlow.Reservation, SideDraft: false, PlateVerified: true, Plate: { Source: SlotSource.User } selected }
+            || selected.Turn != updated.Turn || previous.PlateCandidates.Any(p => PlateNumber.AreEqual(p, oldPlate.Value))
+            || !previous.PlateCandidates.Any(p => PlateNumber.AreEqual(p, selected.Value))
+            || !conversation.PendingActions.TryGetValue(id, out var pending) || pending.ExpiresAt <= now
+            || pending.Reservation is not { } old || !PlateNumber.AreEqual(oldPlate.Value, old.PlateNumber)) return null;
+        return (id, selected.Value);
     }
 
     /// <summary>The slots of this turn with the lists they were read against, kept until the turn commits.</summary>
@@ -525,8 +546,10 @@ public sealed class AssistantOrchestrator
     /// <summary>Questions the server answers from Backend data (spot suggestion, floors, prices of a lot); a Backend failure leaves them to the model.</summary>
     private async Task<ServerAnswer?> ServerAnswerAsync(string message, string? previousReply, ToolContext context, CancellationToken ct)
     {
+        var lotFact = LotFactsQuestion.Requested(message);
         try
         {
+            if (lotFact is { } fact) return LotFactsQuestion.Answer(fact, message, previousReply, await _backend.GetParkingLotsAsync(ct));
             if (await SpotSuggestion.AnswerAsync(message, previousReply, context, _backend, _logger, ct) is { } spot) return spot;
             if (FloorQuestion.IsAsked(message, previousReply) && FloorQuestion.Answer(message, await _backend.GetParkingLotsAsync(ct), previousReply) is { } floors)
                 return new ServerAnswer(floors);
@@ -535,6 +558,11 @@ public sealed class AssistantOrchestrator
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is not BackendSessionExpiredException)
         {
+            if (lotFact is { } fact)
+            {
+                _logger.LogWarning(ex, "Could not load the requested lot fact from Backend data");
+                return new ServerAnswer($"Mình chưa lấy được thông tin {LotFactsQuestion.Topic(fact)} của bãi lúc này.");
+            }
             _logger.LogWarning(ex, "Could not answer from Backend data; leaving the question to the model");
         }
         return null;

@@ -87,7 +87,7 @@ public static partial class PriceQuestion
             ? lots.Where(l => l.IsOpenNow && l.PriceNote is not (null or "chưa có bảng giá")).OrderByDescending(l => l.AvailableSpots).Take(MaxComparedLots).ToList()
             : lots;
         var more = tooManyToList && shown.Count > 0 ? $"\nĐây là {shown.Count} bãi đang mở còn nhiều chỗ nhất; bạn nhắn tên bãi khác để xem giá bãi đó nhé." : "";
-        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now) ?? (lengthFollowUp ? StartOf(previousReply!, now) : null);
+        var statedStart = fromNow?.Start ?? DurationMention.FindStart(message, now) ?? (followUp ? StartOf(previousReply!, now) : null);
         var start = statedStart ?? now;
 
         if (comparison)

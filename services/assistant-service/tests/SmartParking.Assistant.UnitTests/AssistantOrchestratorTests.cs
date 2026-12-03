@@ -715,6 +715,35 @@ public partial class AssistantOrchestratorTests
         Assert.Equal("51K-999.88", drafted.PendingActions.Single().Reservation!.PlateNumber);
     }
 
+    [Theory]
+    [InlineData("xe thứ hai", true)]
+    [InlineData("xe thứ ba", false)]
+    [InlineData("không lấy xe thứ hai", false)]
+    public async Task Only_a_verified_ordinal_answer_resumes_the_draft_when_the_model_only_repeats_the_question(string answer, bool resumes)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            QueueLlm.Text("Bạn muốn đặt chỗ cho xe nào?"),
+            QueueLlm.Text("Mình đã soạn bản nháp."));
+        var say = Chat(orch);
+
+        Assert.Empty((await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay")).PendingActions);
+        var actions = (await say(answer)).PendingActions;
+        if (!resumes)
+        {
+            Assert.Empty(actions);
+            return;
+        }
+
+        var drafted = Assert.Single(actions).Reservation!;
+
+        Assert.Equal(BookingMultiTurnTests.Vf8.PlateNumber, drafted.PlateNumber);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7)), drafted.StartTime);
+        Assert.Equal(120, drafted.DurationMinutes);
+    }
+
     [Fact]
     public async Task Asking_where_the_car_is_after_a_car_question_still_finds_the_car()
     {
@@ -730,6 +759,77 @@ public partial class AssistantOrchestratorTests
 
         Assert.Empty(found.PendingActions);
         Assert.Equal("Xe của bạn chưa gửi ở bãi nào.", found.Reply);
+    }
+
+    [Theory]
+    [InlineData("xe 51G", false, true, true)]
+    [InlineData("biển số 51G", false, false, true)]
+    [InlineData("xe 51G", true, true, false)]
+    [InlineData("xe 29A", false, true, false)]
+    public async Task A_plate_prefix_answers_the_vehicle_question_only_when_one_offered_vehicle_matches(string answer, bool twoMatches, bool modelCallsTool, bool valid)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var camry = BookingMultiTurnTests.Camry;
+        var vf8 = BookingMultiTurnTests.Vf8;
+        VehicleInfo[] vehicles = twoMatches ? [camry, vf8, BookingMultiTurnTests.Vios with { PlateNumber = "51G-333.44" }] : [camry, vf8];
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(vehicles));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")),
+            modelCallsTool ? QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51K-999.88"}"""))
+                : QueueLlm.Text("Bạn muốn đặt chỗ cho xe nào?"), QueueLlm.Text("Mình đã soạn bản nháp."));
+        var say = Chat(orch);
+
+        Assert.Empty((await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay")).PendingActions);
+        var result = await say(answer);
+
+        if (!valid)
+        {
+            Assert.Empty(result.PendingActions);
+            Assert.Contains("xe nào", result.Reply);
+            return;
+        }
+
+        var draft = Assert.Single(result.PendingActions).Reservation!;
+        Assert.Equal(camry.PlateNumber, draft.PlateNumber);
+        Assert.Equal(501, draft.LotId);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 17, 0, 0, TimeSpan.FromHours(7)), draft.StartTime);
+        Assert.Equal(120, draft.DurationMinutes);
+    }
+
+    [Theory]
+    [InlineData("bãi xe nhiều tầng A, xe 51G", true, true)]
+    [InlineData("bãi xe nhiều tầng A, xe 51G", false, true)]
+    [InlineData("bãi xe nhiều tầng A, xe 51G, xe 51K", true, false)]
+    [InlineData("bãi xe nhiều tầng A, camera đọc biển số 51G", true, false)]
+    public async Task A_compound_lot_and_vehicle_reply_requires_a_single_verified_offered_prefix(string answer, bool modelCallsTool, bool valid)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var lotA = BookingMultiTurnTests.LotA;
+        var otherA = lotA with { Id = 703, Name = "QA Lot A 11020926" };
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, otherA])));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":703}""")),
+            modelCallsTool ? QueueLlm.Calls(("prepare_reservation", """{"lot_id":703,"plate_number":"51K-999.88"}"""))
+                : QueueLlm.Text("Bạn muốn chọn xe và bãi nào?"), QueueLlm.Text("Bản nháp đã sẵn sàng."));
+        var say = Chat(orch);
+
+        var first = await say("đặt chỗ ở bãi A từ 5g đến 7g tối nay");
+        Assert.Empty(first.PendingActions);
+        Assert.Contains(otherA.Name, first.Reply);
+        Assert.Contains(BookingMultiTurnTests.Camry.PlateNumber, first.Reply);
+
+        var result = await say(answer);
+        if (!valid)
+        {
+            Assert.Empty(result.PendingActions);
+            return;
+        }
+
+        var draft = Assert.Single(result.PendingActions).Reservation!;
+        Assert.Equal(501, draft.LotId);
+        Assert.Equal(BookingMultiTurnTests.Camry.PlateNumber, draft.PlateNumber);
+        Assert.Equal(120, draft.DurationMinutes);
+        Assert.Equal(17, draft.StartTime.Hour);
     }
 
     // N-33 review: an unknown booking id is not a question to end on; its next step has the model list the bookings first
@@ -831,6 +931,378 @@ public partial class AssistantOrchestratorTests
                 booked.Add((ReservationRequest)args![1]!);
                 return Task.FromResult(BackendResult<ReservationInfo>.Fail("TEST_ONLY", "recorded"));
             }));
+
+    [Theory]
+    [InlineData("thôi lấy xe kia đi", false, false)]
+    [InlineData("thôi lấy xe kia đi", true, false)]
+    [InlineData("thôi dời sang ngày kia", false, true)]
+    [InlineData("à thôi, đổi sang ngày kia", false, true)]
+    public async Task A_spoken_draft_correction_keeps_the_unchanged_fields(string message, bool modelSuppliesOldPlate, bool moveDay)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        var original = QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45"}"""));
+        llm.Enqueue(original, QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            modelSuppliesOldPlate ? original : QueueLlm.Text("Bạn muốn đổi gì?"), QueueLlm.Text("Mình đã sửa bản nháp."));
+        var say = Chat(orch);
+
+        var initial = await say("đặt bãi A tối mai 19h-21h xe 51G-123.45");
+        var old = Assert.Single(initial.PendingActions);
+        var fresh = Assert.Single((await say(message)).PendingActions);
+
+        Assert.NotEqual(old.Id, fresh.Id);
+        Assert.Equal(501, fresh.Reservation!.LotId);
+        Assert.Equal(moveDay ? BookingMultiTurnTests.Camry.PlateNumber : BookingMultiTurnTests.Vf8.PlateNumber, fresh.Reservation.PlateNumber);
+        Assert.Equal(old.Reservation!.StartTime.AddDays(moveDay ? 1 : 0), fresh.Reservation.StartTime);
+        Assert.Equal(120, fresh.Reservation.DurationMinutes);
+        var stale = await orch.ResolvePendingActionAsync(initial.ConversationId, old.Id, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Expired, stale.Status);
+        Assert.Empty(booked);
+    }
+
+    [Theory]
+    [InlineData("xe thứ hai", "51G-123.45", true)]
+    [InlineData("xe thứ ba", "51G-123.45", false)]
+    [InlineData("xe thứ ba", "30F-883.68", false)]
+    [InlineData("không lấy xe thứ hai", "30F-883.68", false)]
+    public async Task Only_a_valid_answer_to_the_other_car_question_replaces_the_existing_draft(string answer, string modelPlate, bool valid)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, store, user) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8, BookingMultiTurnTests.Vios));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45"}""")),
+            QueueLlm.Text("Bản nháp đã sẵn sàng."), QueueLlm.Text("Bạn muốn đổi gì?"),
+            QueueLlm.Calls(("prepare_reservation", $$"""{"lot_id":501,"plate_number":"{{modelPlate}}"}""")),
+            QueueLlm.Text("Bản nháp xe đã sẵn sàng."));
+        var say = Chat(orch);
+
+        var initial = await say("đặt bãi A tối mai 19h-21h xe 51G-123.45");
+        var old = Assert.Single(initial.PendingActions);
+        var unrelated = old with { Id = "unrelated-draft", Reservation = old.Reservation! with { PlateNumber = BookingMultiTurnTests.Vf8.PlateNumber } };
+        var conversation = store.Find(initial.ConversationId, user.UserId)!;
+        conversation.AddPendingAction(unrelated, BookingMultiTurnTests.Now);
+        var result = await say("thôi lấy xe kia đi");
+
+        Assert.Empty(result.PendingActions);
+        Assert.Contains(BookingMultiTurnTests.Vf8.PlateNumber, result.Reply);
+        Assert.Contains(BookingMultiTurnTests.Vios.PlateNumber, result.Reply);
+        Assert.DoesNotContain(BookingMultiTurnTests.Camry.PlateNumber, result.Reply);
+
+        var followup = await say(answer);
+        Assert.Contains(unrelated.Id, conversation.PendingActions.Keys);
+        if (!valid)
+        {
+            Assert.Empty(followup.PendingActions);
+            Assert.Contains(old.Id, conversation.PendingActions.Keys);
+            Assert.Contains(BookingMultiTurnTests.Vios.PlateNumber, followup.Reply);
+            Assert.DoesNotContain(BookingMultiTurnTests.Camry.PlateNumber, followup.Reply);
+            return;
+        }
+
+        var fresh = Assert.Single(followup.PendingActions).Reservation!;
+        Assert.Equal(BookingMultiTurnTests.Vios.PlateNumber, fresh.PlateNumber);
+        Assert.Equal(old.Reservation!.StartTime, fresh.StartTime);
+        var stale = await orch.ResolvePendingActionAsync(initial.ConversationId, old.Id, true, CancellationToken.None);
+        Assert.Equal(ActionResolutionStatus.Expired, stale.Status);
+        Assert.Empty(booked);
+    }
+
+    [Theory]
+    [InlineData("dời sớm hơn 1 tiếng", 18, 120)]
+    [InlineData("lùi 1 tiếng", 20, 120)]
+    [InlineData("kéo dài thêm 1 tiếng", 19, 180)]
+    public async Task A_relative_shift_uses_the_existing_draft_as_its_anchor(string message, int hour, int duration)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45","start_time":"2026-12-03T19:00","duration_minutes":60}""")),
+            QueueLlm.Text("Mình đã sửa bản nháp."));
+        var say = Chat(orch);
+
+        Assert.Single((await say("đặt bãi A tối mai 19h-21h xe 51G-123.45")).PendingActions);
+        var revised = Assert.Single((await say(message)).PendingActions).Reservation!;
+
+        Assert.Equal(501, revised.LotId);
+        Assert.Equal(BookingMultiTurnTests.Camry.PlateNumber, revised.PlateNumber);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, hour, 0, 0, TimeSpan.FromHours(7)), revised.StartTime);
+        Assert.Equal(duration, revised.DurationMinutes);
+    }
+
+    [Theory]
+    [InlineData("bãi B đi", true)]
+    [InlineData("bãi B ở đâu?", false)]
+    public async Task An_ambiguous_lot_lookup_after_a_draft_asks_only_when_the_user_changes_the_booking(string message, bool changesDraft)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var lotA = BookingMultiTurnTests.LotA;
+        var lotB = lotA with { Id = 502, Name = "Bãi xe ngoài trời B" };
+        var qaLotB = lotA with { Id = 703, Name = "QA Lot B 11020926" };
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, lotB, qaLotB])));
+        var (orch, llm, store, user) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Calls(("get_parking_lots", """{"area_keyword":"B"}""")), QueueLlm.Text("Cần mình ước tính phí hay đặt chỗ không?"));
+        var say = Chat(orch);
+
+        var initial = await say("đặt bãi xe nhiều tầng A tối mai 19h-21h xe 51G-123.45");
+        var old = Assert.Single(initial.PendingActions);
+        var next = await say(message);
+
+        Assert.Empty(next.PendingActions);
+        Assert.Contains(old.Id, store.Find(initial.ConversationId, user.UserId)!.PendingActions.Keys);
+        Assert.Equal(changesDraft ? "prepare_reservation" : "get_parking_lots", Assert.Single(next.ToolCalls).Name);
+        if (changesDraft)
+        {
+            Assert.Contains(lotB.Name, next.Reply);
+            Assert.Contains(qaLotB.Name, next.Reply);
+            Assert.Contains("bãi nào?", next.Reply);
+        }
+    }
+
+    [Theory]
+    [InlineData("bãi nhiều tầng A cho xe cao tối đa bao nhiêu mét", true, false, "cao tối đa **2,2 m**")]
+    [InlineData("bãi nhiều tầng A cho xe cao tối đa bao nhiêu mét", false, false, "chưa có thông tin giới hạn chiều cao")]
+    [InlineData("bãi A giới hạn chiều cao bao nhiêu mét?", true, true, "Bạn muốn xem giới hạn chiều cao ở bãi nào?")]
+    public async Task Height_questions_use_gateway_lot_data_without_asking_the_model(string message, bool hasLimit, bool ambiguous, string expected)
+    {
+        var lotA = BookingMultiTurnTests.LotA with { HeightLimitMeters = hasLimit ? 2.20m : null };
+        IReadOnlyList<ParkingLotInfo> lots = ambiguous ? [lotA, lotA with { Id = 777, Name = "QA Lot A 11020926" }] : [lotA];
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult(lots)));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Text("Không có dữ liệu."));
+
+        var result = await Chat(orch)(message);
+
+        Assert.Contains(expected, result.Reply);
+        Assert.Empty(llm.Requests);
+        Assert.Empty(result.PendingActions);
+    }
+
+    [Theory]
+    [InlineData("bãi nhiều tầng A tầng nào còn nhiều chỗ?")]
+    [InlineData("bãi nhiều tầng A tầng 2 có giới hạn chiều cao bao nhiêu mét?")]
+    public void Lot_height_handler_ignores_floor_questions(string message) => Assert.Null(LotFactsQuestion.Requested(message));
+
+    [Theory]
+    [InlineData("địa chỉ bãi xe ngầm C", "còn giờ mở cửa thì sao?", "Bãi xe ngầm C** mở cửa 24/7")]
+    [InlineData("địa chỉ bãi xe ngầm C", "giờ mở cửa bãi nhiều tầng A?", "Bãi xe nhiều tầng A** mở cửa 06:00–22:00")]
+    [InlineData("so sánh hai bãi", "còn giờ mở cửa thì sao?", "Bạn muốn xem giờ mở cửa ở bãi nào?")]
+    [InlineData("địa chỉ bãi xe ngầm C", "còn giờ mở cửa bãi Z thì sao?", "Bạn muốn xem giờ mở cửa ở bãi nào?")]
+    [InlineData("địa chỉ bãi xe ngầm C", "giờ mở cửa bãi ngoài trời B?", "Bãi xe ngoài trời B chưa có thông tin giờ mở cửa")]
+    public async Task Opening_hours_use_the_explicit_lot_or_one_lot_from_the_previous_reply(string first, string question, string expected)
+    {
+        var lotA = BookingMultiTurnTests.LotA with { OperatingHours = "06:00–22:00" };
+        var lotB = lotA with { Id = 502, Name = "Bãi xe ngoài trời B", OperatingHours = "24/7", OperatingHoursKnown = false };
+        var lotC = lotA with { Id = 503, Name = "Bãi xe ngầm C", Address = "12 Lê Duẩn", OperatingHours = "24/7" };
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, lotB, lotC])));
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Text("Không có thông tin."), QueueLlm.Text("Không có dữ liệu."));
+        var say = Chat(orch);
+
+        await say(first);
+        var result = await say(question);
+
+        Assert.Contains(expected, result.Reply);
+        Assert.Empty(llm.Requests);
+        Assert.Empty(result.PendingActions);
+    }
+
+    [Fact]
+    public async Task A_guest_booking_plate_follow_up_explains_sign_in_without_affecting_camera_questions()
+    {
+        var (orch, llm, _, _) = BuildOrchestrator(userId: null);
+        llm.Enqueue(QueueLlm.Text("Thông tin camera."), QueueLlm.Text("Thông tin camera."));
+        var say = Chat(orch);
+
+        Assert.Equal(GuestBooking.Reply, (await say("đặt bãi xe ngầm C sáng mai 8h-10h cho xe 51G-777.02")).Reply);
+        var followUp = await say("ủa sao z, tui đưa biển số rồi mà");
+
+        Assert.Contains("đăng nhập", followUp.Reply);
+        Assert.Empty(followUp.PendingActions);
+        Assert.Empty(llm.Requests);
+        Assert.Equal("Thông tin camera.", (await say("camera đọc biển số 51G-777.02 tự động")).Reply);
+    }
+
+    [Theory]
+    [InlineData("ủa sao vậy", "là sao")]
+    [InlineData("trừ tiền luôn chưa", "thế giờ làm sao đặt")]
+    public async Task Explaining_an_open_booking_card_keeps_the_same_draft_without_booking(string question, string followUp)
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var booked = new List<ReservationRequest>();
+        var (orch, llm, _, _) = BuildOrchestrator(RecordingBackend(booked, BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Text("Mình chưa rõ."), QueueLlm.Text("Mình chưa rõ."), QueueLlm.Text("Mình chưa rõ."));
+        var say = Chat(orch);
+
+        var pending = Assert.Single((await say(BookingMultiTurnTests.Turn1)).PendingActions);
+        foreach (var message in new[] { question, followUp })
+        {
+            var answer = await say(message);
+            Assert.Equal(pending, Assert.Single(answer.PendingActions));
+            Assert.Contains("Xác nhận", answer.Reply);
+            Assert.Contains("chưa trừ tiền", answer.Reply);
+        }
+
+        Assert.Equal(2, llm.Requests.Count);
+        Assert.Empty(booked);
+    }
+
+    [Fact]
+    public async Task An_expired_booking_card_is_not_shown_as_confirmable()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."), QueueLlm.Text("Bạn cần mình làm rõ điều gì?"));
+        var say = Chat(orch);
+
+        var pending = Assert.Single((await say(BookingMultiTurnTests.Turn1)).PendingActions);
+        using var later = VietnamTime.TravelTo(pending.ExpiresAt.AddSeconds(1));
+        var answer = await say("là sao");
+
+        Assert.Empty(answer.PendingActions);
+        Assert.DoesNotContain("Xác nhận", answer.Reply);
+    }
+
+    [Fact]
+    public async Task A_ambiguous_lot_change_ignores_old_tool_arguments_and_keeps_the_explicit_follow_up()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var lotA = BookingMultiTurnTests.LotA;
+        var lotB = lotA with { Id = 502, Name = "Bãi xe ngoài trời B" };
+        var otherB = lotA with { Id = 703, Name = "QA Lot B 11020926" };
+        var backend = StubBackend.Over(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotA, lotB, otherB])));
+        var (orch, llm, store, user) = BuildOrchestrator(backend);
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"plate_number":"51G-123.45"}""")),
+            QueueLlm.Text("Bạn muốn mình làm gì tiếp?"), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Calls(("prepare_reservation", """{"lot_id":502,"plate_number":"51G-123.45"}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."),
+            QueueLlm.Calls(("get_parking_lots", """{"area_keyword":"A"}""")), QueueLlm.Text("Bản nháp đã sẵn sàng."));
+        var say = Chat(orch);
+
+        var initial = await say("đặt bãi xe nhiều tầng A tối mai 19h-21h xe 51G-123.45");
+        var oldDraft = Assert.Single(initial.PendingActions);
+        var ambiguous = await say("đổi sang bãi B đi");
+        Assert.Empty(ambiguous.PendingActions);
+        Assert.Contains(lotB.Name, ambiguous.Reply);
+        Assert.Contains(otherB.Name, ambiguous.Reply);
+        Assert.Contains(oldDraft.Id, store.Find(initial.ConversationId, user.UserId)!.PendingActions.Keys);
+
+        var picked = Assert.Single((await say("bãi xe ngoài trời B")).PendingActions).Reservation!;
+        Assert.Equal(oldDraft.Reservation! with { LotId = 502 }, picked);
+        var updated = Assert.Single((await say("đổi qua xe 51K-999.88, chỉ 1 tiếng thôi")).PendingActions).Reservation!;
+        Assert.Equal(picked with { PlateNumber = "51K-999.88", DurationMinutes = 60 }, updated);
+        var back = Assert.Single((await say("thôi lại về bãi xe nhiều tầng A")).PendingActions).Reservation!;
+        Assert.Equal(updated with { LotId = 501 }, back);
+    }
+
+    [Fact]
+    public async Task Vague_acknowledgments_keep_the_lot_question_until_the_user_picks_a_lot()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", "{}")), QueueLlm.Text("Bãi đã có trên hệ thống."), QueueLlm.Text("Bản nháp đã sẵn sàng."));
+        var say = Chat(orch);
+
+        Assert.Empty((await say("đặt chỗ tối mai 20h-22h xe 51G-123.45")).PendingActions);
+        foreach (var vague in new[] { "ok", "sao cũng được" })
+        {
+            var asked = await say(vague);
+            Assert.Empty(asked.PendingActions);
+            Assert.Contains("bãi nào", asked.Reply);
+        }
+        Assert.Single(llm.Requests);
+
+        var draft = Assert.Single((await say("bãi xe ngoài trời B nhé")).PendingActions).Reservation!;
+        Assert.Equal(502, draft.LotId);
+        Assert.Equal(120, draft.DurationMinutes);
+        Assert.Equal(20, draft.StartTime.Hour);
+    }
+
+    [Fact]
+    public async Task A_vague_arrival_keeps_the_time_question_until_the_user_gives_hours()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry));
+        llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":502}""")), QueueLlm.Text("Bạn muốn gửi mấy giờ?"), QueueLlm.Text("Bản nháp đã sẵn sàng."));
+        var say = Chat(orch);
+
+        Assert.Empty((await say("đặt bãi xe ngoài trời B cho xe 51G-123.45")).PendingActions);
+        var asked = await say("khi nào rảnh tui qua");
+        Assert.Empty(asked.PendingActions);
+        Assert.Contains("mấy giờ", asked.Reply);
+        Assert.Single(llm.Requests);
+
+        var draft = Assert.Single((await say("tối mai 19h đến 21h")).PendingActions).Reservation!;
+        Assert.Equal(502, draft.LotId);
+        Assert.Equal(120, draft.DurationMinutes);
+        Assert.Equal(19, draft.StartTime.Hour);
+    }
+
+    [Theory]
+    [InlineData("RES-20261299-000000")]
+    [InlineData("RES-20261130-793294")]
+    public async Task Unavailable_booking_codes_use_the_same_private_reply_without_model_rewording(string code)
+    {
+        var lookedUp = new List<string>();
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.FindReservationByCodeAsync), args =>
+            {
+                lookedUp.Add((string)args![0]!);
+                return Task.FromResult<ReservationInfo?>(null);
+            }));
+        var (orch, llm, _, _) = BuildOrchestrator(backend, userId: "driverD");
+        llm.Enqueue(QueueLlm.Calls(("get_my_reservations", "{}")), QueueLlm.Text("Rất tiếc, mã này của xe 30H-333.33."));
+
+        var result = await Chat(orch)($"cho mình xem đặt chỗ {code}");
+
+        Assert.Equal($"Mình không tìm thấy đặt chỗ mã {code} trong tài khoản của bạn. Bạn kiểm tra lại mã giúp mình nhé.", result.Reply);
+        Assert.Equal("driverD", Assert.Single(lookedUp));
+        Assert.Single(llm.Requests);
+        Assert.Empty(result.PendingActions);
+    }
+
+    [Theory]
+    [InlineData("RES-20261203-000001", true)]
+    [InlineData(null, false)]
+    [InlineData("e935e31d-bb91-4a38-afb3-d878b2cdd5ea", false)]
+    public async Task Recent_bookings_show_only_public_codes_from_the_signed_in_users_history(string? code, bool publicCode)
+    {
+        var lookedUp = new List<string>();
+        var start = BookingMultiTurnTests.Now.AddHours(-3);
+        var mine = new ReservationInfo(987654, "51G-123.45", 501, "Bãi xe nhiều tầng A", "A1", start, start.AddHours(2),
+            null, ReservationStatus.Cancelled, false, 40_000) { Code = code };
+        var others = mine with { Code = "RES-20261203-000999", PlateNumber = "30H-333.33" };
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetRecentReservationsAsync), args =>
+            {
+                var user = (string)args![0]!;
+                lookedUp.Add(user);
+                return Task.FromResult<IReadOnlyList<ReservationInfo>>([user == "driverD" ? mine : others]);
+            }));
+        var (orch, llm, store, user) = BuildOrchestrator(backend, userId: "driverD");
+        llm.Enqueue(QueueLlm.Calls(("get_my_reservations", "{}")), QueueLlm.Text("#1 – Bãi xe nhiều tầng A – đã huỷ."));
+
+        var result = await Chat(orch)("liệt kê vài đặt chỗ gần đây của tôi");
+
+        Assert.Equal("driverD", Assert.Single(lookedUp));
+        Assert.Empty(llm.Requests);
+        Assert.Contains("Đã huỷ", result.Reply);
+        if (publicCode) Assert.Contains(code!, result.Reply);
+        else Assert.DoesNotContain("mã", result.Reply, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("987654", result.Reply);
+        Assert.DoesNotContain("51G-123.45", result.Reply);
+        Assert.DoesNotContain("RES-20261203-000999", result.Reply);
+        Assert.DoesNotContain("30H-333.33", result.Reply);
+        Assert.DoesNotContain("e935e31d-bb91-4a38-afb3-d878b2cdd5ea", result.Reply);
+        Assert.DoesNotContain("RES-20261203-000001", store.Find(result.ConversationId, user.UserId)!.Messages[^1].Text!);
+        Assert.Empty(result.PendingActions);
+    }
 
     // Re-review r1 (stale draft): "đổi sang 8h tối" replaces the 17:00 card; tapping the old card says so and never books
     [Fact]

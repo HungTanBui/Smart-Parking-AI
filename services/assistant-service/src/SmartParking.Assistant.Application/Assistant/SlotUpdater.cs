@@ -20,6 +20,13 @@ internal static class SlotUpdater
     // "cái đầu", "bãi đầu tiên", "cái thứ nhất": the first lot of the open choice
     private static readonly Regex FirstChoiceRegex = new(@"\b(?:cai|bai)\s+(?:dau|thu nhat)\b|\bdau tien\b", RegexOptions.Compiled);
 
+    private static readonly Regex VehicleOrdinalRegex = new(
+        @"\b(?<negated>(?:khong|ko|k|hok|hong|dung)\s+(?:(?:muon|can)\s+)?(?:(?:lay|chon|dung|phai|gui|dat)\s+(?:cho\s+)?)?)?xe\s+thu\s+(?<position>[0-9]+|nhat|mot|hai|ba|tu|bon|nam|sau|bay|tam|chin|muoi)\b",
+        RegexOptions.Compiled);
+    private static readonly string[] VehicleOrdinalWords = ["", "mot", "hai", "ba", "tu", "nam", "sau", "bay", "tam", "chin", "muoi"];
+    private static readonly Regex VehiclePlatePrefixRegex = new(@"(?:^|[,;])\s*(?:(?:chon|lay)\s+)?(?:xe|bien(?:\s+so)?)\s+(?<prefix>[0-9]{2}[\s.-]*[a-z]{1,2}[0-9]?)(?:\s+(?:nhe|nha|di|a|vay))*\s*[.!]*(?=$|[,;])", RegexOptions.Compiled);
+    private static readonly Regex OtherVehicleChoiceRegex = new(@"^(?:(?:a|thoi|khoan)[\s,]+)*(?:lay|chon|doi(?:\s+(?:sang|qua|thanh))?)\s+xe\s+(?:kia|khac|con lai)(?:\s+(?:di|nhe|nha|a))*[.!]*$", RegexOptions.Compiled);
+
     // "đúng", "ừ", "ok", "chuẩn rồi": yes to the server's "Ý bạn là 51A-123.45?"
     private static readonly Regex YesRegex = new(@"^(?:dung|u|uh|uk|ok|oke|chuan|phai|vang|da|co)(?:\s+(?:roi|vay|a|nhe|nha|the))*\s*[.!]*$", RegexOptions.Compiled);
 
@@ -35,6 +42,10 @@ internal static class SlotUpdater
     public static bool MayNameVehicle(TaskSlots slots, string message) =>
         slots.Asked == AskedSlot.Vehicle || PlateNumber.FindIn(message).Count > 0 || BookingPhrases.ElectricMention(message) is not null
         || Regex.IsMatch(TextSearch.Fold(message), @"\bxe\b");
+
+    public static bool MentionsVehicleChoice(string folded) => VehicleOrdinalRegex.IsMatch(folded) || VehiclePlatePrefixRegex.IsMatch(folded);
+
+    public static bool NamesOtherVehicle(string folded) => OtherVehicleChoiceRegex.IsMatch(folded.Trim());
 
     /// <summary>The slots after the user's message of a new turn.</summary>
     /// <param name="slots">The committed slots of the conversation.</param>
@@ -273,6 +284,44 @@ internal static class SlotUpdater
             if (vehicles?.Where(v => TextSearch.EditDistance(PlateNumber.Normalize(v.PlateNumber), PlateNumber.Normalize(typed)) == 1).ToList() is [var near])
                 return Ask([near]);
             return Chosen(typed, false);   // not registered: kept as typed, the tool says so (N-01)
+        }
+
+        if (s is { Flow: TaskFlow.Reservation, DraftId: not null, PlateVerified: true, Plate: { } current }
+            && vehicles is not null && NamesOtherVehicle(folded))
+        {
+            var otherVehicles = vehicles.Where(v => !PlateNumber.AreEqual(v.PlateNumber, current.Value)).ToList();
+            return otherVehicles is [var only] ? Chosen(only.PlateNumber, true) : Ask(otherVehicles);
+        }
+
+        if (asked == AskedSlot.Vehicle && s.PlateCandidates.Count > 0 && VehicleOrdinalRegex.Matches(folded) is { Count: > 0 } ordinals)
+        {
+            var ordinal = ordinals[0];
+            if (ordinals.Count != 1 || ordinal.Groups["negated"].Success) return s with { Asked = AskedSlot.Vehicle };
+            var positionText = ordinal.Groups["position"].Value;
+            var position = positionText switch
+            {
+                "nhat" => 1,
+                "bon" => 4,
+                _ => int.TryParse(positionText, out var number) ? number : Array.IndexOf(VehicleOrdinalWords, positionText)
+            };
+
+            // Position refers to the options already shown, even if the backend now lists them in another order.
+            if (position > 0 && position <= s.PlateCandidates.Count && Registered(s.PlateCandidates[position - 1]) is { } selected)
+                return Chosen(selected.PlateNumber, true);
+            return s with { Asked = AskedSlot.Vehicle };
+        }
+
+        if (asked == AskedSlot.Vehicle && s.PlateCandidates.Count > 0 && VehiclePlatePrefixRegex.Matches(folded) is { Count: > 0 } prefixes)
+        {
+            var platePrefix = prefixes[0];
+            if (prefixes.Count != 1 || !folded.AsSpan(platePrefix.Index + platePrefix.Length).Trim().IsEmpty
+                || (platePrefix.Index > 0 && (s.LotId is not { Source: SlotSource.User } lot || lot.Turn != turn)))
+                return s with { Asked = AskedSlot.Vehicle };
+
+            var prefix = PlateNumber.Normalize(platePrefix.Groups["prefix"].Value);
+            var matches = s.PlateCandidates.Where(p => PlateNumber.Normalize(p).StartsWith(prefix, StringComparison.Ordinal))
+                .Select(Registered).OfType<VehicleInfo>().ToList();
+            return matches is [var only] ? Chosen(only.PlateNumber, true) : s with { Asked = AskedSlot.Vehicle };
         }
 
         if (asked == AskedSlot.Vehicle && s.PlateCandidates is [var offered] && YesRegex.IsMatch(Regex.Replace(folded, @"[^\w\s]+", " ").Trim()))

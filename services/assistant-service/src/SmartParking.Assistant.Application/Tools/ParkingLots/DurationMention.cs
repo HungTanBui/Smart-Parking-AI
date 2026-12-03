@@ -18,7 +18,8 @@ internal static partial class DurationMention
 
     // "tu 6 gio chieu toi 7 gio sang hom sau", "tu 8h den 10h30": folded "tới" and "tối" are both "toi", hence the optional part of day first.
     // "từ" is optional and "g" counts as "giờ": Khôi typed "5g den 7g toi nay", "17g đến 21h", "5h-7h" (QA 02/12)
-    [GeneratedRegex(@"(?:\btu\s+)?(?<=^|[^a-z\d]|\d(?:gio|h|g)(?:[0-5]?\d)?)(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?(?:\s*-\s*|\s+(?:toi|den)\s+)(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?(?![a-z])")]
+    [GeneratedRegex(@"(?:\btu\s+)?(?<=^|[^a-z\d]|\d(?:gio|h|g)(?:[0-5]?\d)?)(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<ap>sang|trua|chieu|toi|dem))?(?:\s*-\s*|\s+(?:toi|d?den)\s+)(?:(?<bp>sang|trua|chieu|toi|dem)\s+)?(?<b>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<bm>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<bp>sang|trua|chieu|toi|dem))?(?![a-z])"
+        + @"|(?<![a-z\d])(?<a>1[0-2]|0?[1-9])(?:h(?<am>[0-5]\d))?\s*(?<ap>am|pm)(?:\s+to\s+|\s*-\s*)(?<b>1[0-2]|0?[1-9])(?:h(?<bm>[0-5]\d))?\s*(?<bp>am|pm)\b")]
     private static partial Regex ClockRangeRegex();
 
     // QA r4: "8:00 đến 10:00" and "19h–21h" were not read, so the user's own hours were dropped and asked again.
@@ -36,7 +37,7 @@ internal static partial class DurationMention
 
     // "tối nay", "chiều mai": a part of day said apart from the hours, which then holds for a bare start ("5g đến 7g ... tối nay").
     // Read with diacritics: "tôi nay", "tới nay" and "tối hôm qua" are not it; unaccented "toi nay" is how Khôi types "tối nay"
-    [GeneratedRegex(@"(?<!\p{L})(?<p>sáng|sang|trưa|trua|chiều|chieu|tối|toi|đêm|dem)\s+(?:nay|mai|hôm nay|hom nay)(?!\p{L})")]
+    [GeneratedRegex(@"(?<!\p{L})(?<p>sáng|sa?ang|trưa|trua|chiều|chieu|tối|toi|đêm|dem)\s+(?:nay|mai|hôm nay|hom nay)(?!\p{L})")]
     private static partial Regex PartOfDayRegex();
 
     /// <summary>The part of day ("toi", "chieu"…) said apart from the hours in <paramref name="message"/>, in the clause holding
@@ -51,7 +52,8 @@ internal static partial class DurationMention
             var clause = folded[..Math.Min(index, folded.Length)].Count(c => ",.;!?\n".Contains(c));
             text = text.Split([',', '.', ';', '!', '?', '\n']).ElementAtOrDefault(clause) ?? "";
         }
-        return TextSearch.Fold(PartOfDayRegex().Match(text).Groups["p"].Value);
+        var part = TextSearch.Fold(PartOfDayRegex().Match(text).Groups["p"].Value);
+        return part == "saang" ? "sang" : part;
     }
 
     // A stated start without an end: "từ 21h", "lúc 9 giờ tối", "vào 6h30 sáng", "đổi sang 8h tối" / "đổi thành 8h" (review G-d)
@@ -156,7 +158,8 @@ internal static partial class DurationMention
     {
         var h = int.Parse(hour.Value);
         if (h > 24) return null;
-        if (h < 12 && (p is "chieu" or "toi" || (p == "trua" && h < 6) || (p == "dem" && h >= 6))) h += 12;
+        if (p is "am" or "pm") h = h % 12 + (p == "pm" ? 12 : 0);
+        else if (h < 12 && (p is "chieu" or "toi" || (p == "trua" && h < 6) || (p == "dem" && h >= 6))) h += 12;
         return h % 24 * 60 + (minute.Success ? int.Parse(minute.Value) : 0);
     }
 
