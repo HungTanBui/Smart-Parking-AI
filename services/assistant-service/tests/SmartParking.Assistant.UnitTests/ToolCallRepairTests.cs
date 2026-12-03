@@ -589,6 +589,86 @@ public class ToolCallRepairTests
         Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, second.Reject?.ErrorCode);
     }
 
+    // N-36 (live 03/12, D-CM-05, A-CM-12): "sang bãi … đi" after a draft – the model listed the cars and asked which one again.
+    [Theory]
+    [InlineData("sang bãi An Khang đi")]
+    [InlineData("đổi qua bãi An Khang, 8h đến 10h tối mai")]
+    [InlineData("à thôi bãi An Khang")]            // D-CM-04: "thôi" with a lot is a move, not a drop
+    [InlineData("khoan, đổi qua bãi An Khang")]    // D-CM-03
+    public async Task Moving_the_draft_to_another_lot_redrafts_instead_of_listing_the_cars(string message)
+    {
+        var draft = Call("prepare_reservation", """{"lot_id":3,"plate_number":"51K-123.45","start_time":"2026-12-04T19:00","duration_minutes":120}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("đặt bãi Tao Đàn tối mai 19h-21h xe 51K-123.45"),
+            LlmMessage.ToolResultFor(draft, (JsonObject)JsonNode.Parse("""{"success":true}""")!),
+            LlmMessage.User(message)
+        };
+
+        var outcome = await _repair.RepairAsync(Call("get_my_vehicles", "{}"), history, Context(message), CancellationToken.None);
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+        Assert.Equal(7, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("51K-123.45", new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+        Assert.NotEqual(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+    }
+
+    // Review N-35: "xe Vios" answered the car question (no plate typed), the draft then lacked the time – "8h nhé" keeps the Vios.
+    [Fact]
+    public async Task A_car_the_user_chose_by_name_is_kept_after_the_car_question()
+    {
+        var asked = Call("prepare_reservation", """{"lot_id":1}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("đặt bãi #1 mai"),
+            LlmMessage.ToolResultFor(asked, ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "…").ToModelPayload()),
+            LlmMessage.User("xe Vios"),
+            LlmMessage.User("8h nhé")
+        };
+        var slots = new TaskSlots { Flow = TaskFlow.Reservation, Turn = 3, Plate = new Slot<string>("30A-678.90", SlotSource.User, 2), PlateVerified = true };
+
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"30A-678.90"}"""), history, Context("8h nhé"),
+            CancellationToken.None, slots);
+
+        Assert.NotEqual(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        Assert.Equal("30A-678.90", new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+        Assert.True(outcome.PlateVerified);
+    }
+
+    // D-TP-03 (live 03/12): a misspelt booking ("mik mun dac cho") the slots read as one – listing the cars is not the answer.
+    [Theory]
+    [InlineData("mik mun dac cho bai Tao Dan sang mai 8g", "prepare_reservation")]
+    [InlineData("tôi có những xe nào", "get_my_vehicles")]
+    public async Task Vehicle_listing_during_a_booking_in_the_slots_becomes_the_draft(string message, string expected)
+    {
+        var slots = new TaskSlots { Flow = TaskFlow.Reservation, Turn = 1, LotId = new Slot<int>(3, SlotSource.User, 1) };
+
+        var outcome = await _repair.RepairAsync(Call("get_my_vehicles", "{}"), [LlmMessage.User(message)], Context(message), CancellationToken.None, slots);
+
+        Assert.Equal(expected, outcome.Call.Name);
+    }
+
+    // N-35 (live 03/12, D-CM-03): after "which car?" the user answered only the time; the model picked a car from the list itself.
+    [Theory]
+    [InlineData("8 giờ nhé")]
+    [InlineData("bãi #1")]
+    [InlineData("à khoan, bãi #1 thôi")]   // A-CM-06: "khoan" matches CancelRegex, the car question is still open
+    public async Task A_car_the_model_picked_after_the_car_question_is_asked_again(string answer)
+    {
+        var asked = Call("prepare_reservation", """{"lot_id":1}""");
+        var history = new List<LlmMessage>
+        {
+            LlmMessage.User("đặt bãi #1 mai 9 giờ"),
+            LlmMessage.ToolResultFor(asked, ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "…").ToModelPayload()),
+            LlmMessage.User(answer)
+        };
+
+        var outcome = await _repair.RepairAsync(Call("prepare_reservation", """{"lot_id":1,"plate_number":"30A-678.90"}"""), history, Context(answer), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        Assert.False(outcome.PlateVerified);
+    }
+
     [Theory]
     [InlineData("cho xe 51K-123.45 nhé", "51K-123.45")]
     [InlineData("xe 51g12345", "51g12345")]

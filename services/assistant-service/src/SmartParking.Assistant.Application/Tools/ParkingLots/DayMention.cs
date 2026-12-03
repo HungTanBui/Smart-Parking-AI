@@ -5,7 +5,7 @@ namespace SmartParking.Assistant.Application.Tools.ParkingLots;
 /// <summary>
 /// Day the user names in words: "thứ hai tới", "thứ 7 tuần sau", "chủ nhật này", "sáng mai", "ngày kia", "tối nay".
 /// Eval 16/10/2026: model v6 turned "8 giờ sáng thứ hai tới" (asked on a Friday) into the next day, a Saturday.
-/// No guess (null) when the message has a numeric date ("20/10", "ngày 20") or names two different days.
+/// A numeric date after "ngày" or with a year ("ngày 05/12", "05/12/2026") is that day; no guess (null) for "ngày 20" alone, an invalid date, or two different days.
 /// Bare "mai"/"mốt" are not read: "mai" is also a name (đường Mai Chí Thọ) and "mot" is also "một".
 /// </summary>
 internal static partial class DayMention
@@ -33,16 +33,34 @@ internal static partial class DayMention
     public static Day? Find(string? userMessage, DateTimeOffset now)
     {
         var text = TextSearch.Fold(userMessage);
-        if (NumericDateRegex().IsMatch(text)) return null;
-
         var today = DateOnly.FromDateTime(now.ToVietnam().DateTime);
+        if (NumericDateRegex().IsMatch(text) && Numeric(text, today) is null) return null;
+
         var evening = WeekdayEveningRegex().IsMatch((userMessage ?? "").Normalize());
         var days = new List<Day>();
         foreach (Match m in WeekdayRegex().Matches(text)) days.Add(Weekday(m, today, evening));
         foreach (Match m in RelativeRegex().Matches(text))
             days.Add(new(today.AddDays(m.Groups["today"].Success ? 0 : m.Groups["tomorrow"].Success ? 1 : 2)));
 
+        if (NumericDateRegex().IsMatch(text)) days.Insert(0, Numeric(text, today)!);   // "thứ hai 20/10" on a Tuesday: two days, no guess
         return days.Select(d => d.Date).Distinct().Count() == 1 ? days[0] : null;
+    }
+
+    // Only after "ngày" or with a year: "24/7" (lot names), "12/3 Lê Lợi" (addresses) are not dates (review)
+    [GeneratedRegex(@"\bngay\s+(?<d>\d{1,2})\s*/\s*(?<m>\d{1,2})(?:\s*/\s*(?<y>\d{4}))?(?![\d/])|(?<!\d)(?<d>\d{1,2})\s*/\s*(?<m>\d{1,2})\s*/\s*(?<y>\d{4})(?![\d/])")]
+    private static partial Regex FullDateRegex();
+
+    // D-RC-02 (live 03/12): "ngày 05/12/2026 11h" drafted 04/12 – the time was read, the date left out. One valid dd/mm(/yyyy) is that
+    // day (a day just past is asked back, one months past without a year is next year's); "24/24" (a lot name), a bare "ngày 20" or two dates stay unread.
+    private static Day? Numeric(string text, DateOnly today)
+    {
+        var found = FullDateRegex().Matches(text)
+            .Select(m => (d: int.Parse(m.Groups["d"].Value), mo: int.Parse(m.Groups["m"].Value), y: m.Groups["y"].Success ? int.Parse(m.Groups["y"].Value) : (int?)null))
+            .Where(x => x.mo is >= 1 and <= 12 && x.d >= 1 && x.d <= DateTime.DaysInMonth(x.y ?? today.Year, x.mo))
+            // a day just past stays past (BookingQuestion asks START_IN_PAST); "05/01" typed in December is next year's
+            .Select(x => new DateOnly(x.y ?? today.Year, x.mo, x.d) is var date && x.y is null && date.AddDays(60) < today ? date.AddYears(1) : date)
+            .Distinct().ToList();
+        return found is [var only] ? new Day(only) : null;
     }
 
     private static Day Weekday(Match m, DateOnly today, bool evening)
