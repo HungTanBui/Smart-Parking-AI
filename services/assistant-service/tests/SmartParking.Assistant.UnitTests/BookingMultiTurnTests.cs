@@ -744,6 +744,27 @@ public class BookingMultiTurnTests
         Assert.Contains("mấy giờ", shifted.Reject!.ErrorMessage);
     }
 
+    // N-14: "thêm xe 51K-…" names a car the server can read, so it is not asked back like "thêm 1 tiếng"
+    [Theory]
+    [InlineData("thêm xe 51K-999.88", false)]
+    [InlineData("thêm 1 tiếng", true)]
+    [InlineData("them 2 tieng nua", true)]
+    public async Task Them_with_a_plate_is_read_and_them_with_a_length_is_asked(string change, bool asked)
+    {
+        LlmToolCall Model(string turn) => turn.StartsWith("thêm") || turn.StartsWith("them")
+            ? new("c", "prepare_cancellation", new JsonObject { ["reservation_id"] = 123456 })
+            : Drafts(turn);
+        var outcome = await Live(TwoLotsA(Camry, Vf8), Model, "đặt chỗ bãi A tối mai từ 5g đến 7g", "bãi xe nhiều tầng A, xe 51G-123.45", change);
+
+        if (asked)
+        {
+            Assert.Equal("MISSING_FIELDS", outcome.Reject?.ErrorCode);
+            return;
+        }
+        Assert.Null(outcome.Reject);
+        AssertDraft(outcome.Call, "51K-999.88", "2026-12-03T17:00", 120);
+    }
+
     // Review 03/12 (8): the model drafting the lot answer itself, after the earlier turns left the history, keeps car and hours
     [Fact]
     public async Task A_lot_answer_drafted_by_the_model_keeps_the_asked_car_and_hours()

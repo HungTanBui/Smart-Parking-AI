@@ -28,8 +28,8 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             : HasIdField(m.ToolResult, id));
 
     // "lùi 1 tiếng", "sớm hơn 1 tiếng", "thêm 1 tiếng": a shift or an extension, which "1 tiếng" alone would misread as the length.
-    // Not "dời": it folds to "doi", as "đổi thành 9g" does
-    private static readonly Regex ShiftRegex = new(@"\b(?:lui|dich|som hon|muon hon|tre hon|keo dai|them)\b(?=.*\d)", RegexOptions.Compiled);
+    // Not "dời": it folds to "doi", as "đổi thành 9g" does. "thêm" only before a length: "thêm xe 51K-…" adds a car (N-14)
+    private static readonly Regex ShiftRegex = new(@"\b(?:(?:lui|dich|som hon|muon hon|tre hon|keo dai)\b(?=.*\d)|them\s+(?:\d+|mot|hai|ba|nua)\s*(?:tieng|gio|phut|h)\b)", RegexOptions.Compiled);
 
     private static readonly HashSet<string> IdFields = ["reservation_id", "reservationId", "id", "code"];
 
