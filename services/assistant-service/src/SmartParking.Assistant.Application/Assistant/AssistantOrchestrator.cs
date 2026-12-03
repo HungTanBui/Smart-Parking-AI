@@ -290,6 +290,7 @@ public sealed class AssistantOrchestrator
                         (reply, replyIsSynthetic) = string.IsNullOrWhiteSpace(response.Text)
                             ? (EmptyReply, true)
                             : (response.Text, false);
+                        if (replyIsSynthetic) working.RemoveAt(working.Count - 1);   // the empty answer: EmptyReply is written in its place below
                         break;
                     }
 
@@ -323,7 +324,10 @@ public sealed class AssistantOrchestrator
                 // Live run 02/12: the model reworded the server's question as "Rất tiếc, …" and dropped the slots it repeats back.
                 // Only when every tool of the turn only asked: then the model had no Backend data of its own to lose.
                 if (!replyIsSynthetic && ReplyGuard.QuestionReply(turnResults) is { } lastQuestion)
-                    (reply, replyIsSynthetic, working[^1]) = (lastQuestion, true, LlmMessage.Assistant(lastQuestion));
+                {
+                    (reply, replyIsSynthetic) = (lastQuestion, true);
+                    working.RemoveAt(working.Count - 1);   // the synthetic-reply write below adds the question: replacing it here doubled it (N-13)
+                }
 
                 if (!replyIsSynthetic
                     && ReplyGuard.WithGroundedSpots(reply, ReplyGuard.SpotsIn(working.Skip(turnStart).Select(m => m.ToolResult))) is var grounded
