@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
 using SmartParking.Assistant.Application.Tools.ParkingLots;
+using static SmartParking.Assistant.Application.Tools.BookingPhrases;
 
 namespace SmartParking.Assistant.Application.Tools;
 
@@ -22,14 +23,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <summary>The booking id appears in a tool result or a user message of the history (the model did not make it up).</summary>
     /// Only an id field of a tool result (get_my_reservations, a created reservation) or "#5" / "mã 5" typed by the user counts:
     /// a bare number is often an hour, a price or a lot id ("từ 5g đến 9g", review 03/12).
-    private static bool BookingIdSeen(int id, IReadOnlyList<LlmMessage> history) =>
+    internal static bool BookingIdSeen(int id, IReadOnlyList<LlmMessage> history) =>
         history.Any(m => m.IsUserText
             ? Regex.IsMatch(TextSearch.Fold(m.Text), $@"(?:#\s*|\bma\s+(?:dat\s+cho\s+)?#?\s*){id}(?!\d)")
             : HasIdField(m.ToolResult, id));
 
-    // "lùi 1 tiếng", "sớm hơn 1 tiếng", "thêm 1 tiếng": a shift or an extension, which "1 tiếng" alone would misread as the length.
-    // Not "dời": it folds to "doi", as "đổi thành 9g" does
-    private static readonly Regex ShiftRegex = new(@"\b(?:lui|dich|som hon|muon hon|tre hon|keo dai|them)\b(?=.*\d)", RegexOptions.Compiled);
 
     private static readonly HashSet<string> IdFields = ["reservation_id", "reservationId", "id", "code"];
 
@@ -76,13 +74,6 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <summary>The value read from the newest user message that states one (this turn first, then earlier turns).</summary>
     private static T? LatestUserValue<T>(IReadOnlyList<LlmMessage> history, Func<string?, T?> read) where T : struct =>
         history.Where(m => m.IsUserText).Reverse().Select(m => read(m.Text)).FirstOrDefault(v => v is not null);
-
-    // "xe xăng", "xe máy xăng" → petrol; "xe điện", "xe máy điện" → electric ("điện thoại" is not a vehicle)
-    private static readonly Regex PetrolRegex = new(@"\bxang\b", RegexOptions.Compiled);
-    private static readonly Regex ElectricRegex = new(@"\bxe(?:\s+[a-z]+)?\s+dien\b", RegexOptions.Compiled);
-
-    internal static bool? ElectricMention(string? message) =>
-        TextSearch.Fold(message) is var folded && ElectricRegex.IsMatch(folded) ? true : PetrolRegex.IsMatch(folded) ? false : null;
 
     /// <summary>
     /// The user answers or corrects the draft of the turn just before ("xe xăng á", "51g-12345", "từ 5g đến 7g") but the model replies
@@ -132,8 +123,6 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             ? asked
             : null;
 
-    // "tìm bãi", "xem bãi", "chỉ/dẫn đường", "thông tin bãi": a lookup the user asks for, not the lot answering a draft
-    private static readonly Regex BrowseRegex = new(@"\b(?:tim|xem|chi duong|dan duong|thong tin|danh sach|gan)\b", RegexOptions.Compiled);
 
     // "bãi xe ngoài trời A", "bãi QA C": "bãi" followed by a name, not "bãi nào", "bãi gần tôi", "bãi gửi xe"
     private static readonly Regex LotNameAttemptRegex = new(@"\bbai\s+(?:xe\s+)?(?<name>(?!(?:nao|gan|nay|do|kia|khac|re|trong|ay|nhe|nha|di|gui|o)\b)[a-z0-9]+(?:\s+[a-z0-9]+){0,3})", RegexOptions.Compiled);
@@ -150,11 +139,6 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static List<LlmMessage> PreviousTurn(IReadOnlyList<LlmMessage> earlier) =>
         earlier.Skip(earlier.Select((m, i) => (m, i)).LastOrDefault(x => x.m.IsUserText).i).ToList();
 
-    // Only drop words, so "huỷ đặt chỗ ABC123" (cancel a real reservation) and "thôi đặt đi" (go ahead) are never a dropped draft
-    private static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|(?:khong|ko|k|hok|hong) (?:dat|can)|khong|ko|k|hok|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
-    // "không huỷ", "ko huy nha", "k huỷ": the user keeps the booking (review r1, R3). Read before commas are dropped and never on
-    // "thôi"/"khỏi": "Không, thôi khỏi" answers the question with no and then drops the booking (re-review N1)
-    private static readonly Regex KeepRegex = new(@"\b(?:khong|ko|k|hok|hong|dung|chua)\s+(?:huy|bo)\b", RegexOptions.Compiled);
 
     /// <summary>
     /// "thôi khỏi", "không đặt nữa", "huỷ đi" right after a draft or its question: the booking is dropped (golden rule 4). QA 02/12 (J):
@@ -163,16 +147,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// <param name="message">The current user message.</param>
     /// <param name="earlier">The conversation before the current user message.</param>
     public static bool DropsDraft(string message, IReadOnlyList<LlmMessage> earlier) =>
-        !KeepRegex.IsMatch(TextSearch.Fold(message))
-        && Regex.Replace(TextSearch.Fold(message), @"[^\w\s]+", " ").Trim() is var folded
-        && CancelRegex.IsMatch(folded) && DropOnlyRegex.IsMatch(folded)
-        && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
+        IsDropOnly(message) && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation");
 
     // "đổi sang mai", "thay xe khác", "thôi lấy xe kia", "nhầm, bãi B": a change of mind about the draft just made
     // Only with what changes after it: "đợi chút" (doi), "chuyển khoản", "mình thấy ok" (thay) are not corrections (re-review)
     private static readonly Regex ChangeRegex = new(@"\b(?:(?:doi|chuyen|thay)\s+(?:sang|thanh|qua|lai|xe|bai|gio|ngay|bang)|sua|nham|lay xe)\b", RegexOptions.Compiled);
-    // "cả xe 30A-678.90 nữa", "thêm xe 51K…": another car on top of the draft, not instead of it (re-review S2)
-    private static readonly Regex AnotherRegex = new(@"\b(?:ca|them|nua|luon|voi)\b", RegexOptions.Compiled);
 
     /// <summary>
     /// The current message corrects the draft of the previous turn (an added car/time, or "đổi/thay/lấy xe…"): a new draft made now
@@ -226,46 +205,16 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         return history.TakeWhile(m => !ReferenceEquals(m, current)).ToList();
     }
 
-    // "đặt chỗ", "giữ chỗ", "đặt bãi", "book": the user asks for a booking, not for their vehicle list
-    private static readonly Regex BookingRegex = new(@"\b(?:dat|giu)\s+(?:cho|truoc|bai)\b|\bbook\b", RegexOptions.Compiled);
     // Excludes price/policy/history/lookup phrases and reports of a past booking ("đã đặt", "thành công") that contain "đặt chỗ".
     private static readonly Regex BookingNonRequestRegex = new(@"\b(?:(?:gia|phi|xem|kiem tra|lich su|chinh sach|quy dinh)\s+(?:cac\s+)?(?:dat|giu)\s+(?:cho|truoc|bai)|(?:dat|giu)\s+cho\s+cua\s+(?:toi|minh|tui|em)|(?:da|vua|bao)\s+(?:dat|giu)|thanh cong)\b", RegexOptions.Compiled);
     // References the previous draft's time when adding another booking alongside it ("cùng giờ").
     // "bây giờ", "lúc này": the model's start is the current time the user asked for, not an invented one
     private static readonly Regex NowRegex = new(@"\b(?:bay gio|luc nay|hien tai|lien)\b", RegexOptions.Compiled);
-    private static readonly Regex MonthlyPassRegex = new(@"\b(?:ve|the|goi) thang\b", RegexOptions.Compiled);
     private static readonly Regex SameTimeRegex = new(@"\b(?:cung gio|gio cu|nhu cu|nhu tren)\b", RegexOptions.Compiled);
-    private static readonly Regex SpaceOrHyphenRegex = new(@"[\s\-]+", RegexOptions.Compiled);
-    private static readonly Regex LetterBeforeDigitRegex = new(@"(?<=[a-z])(?=\d)", RegexOptions.Compiled);
 
     private static bool IsBookingRequest(string folded) =>
         BookingRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded) && !QuestionRegex.IsMatch(folded)
         && !BookingNonRequestRegex.IsMatch(folded);
-
-    // Matches a vehicle brand or model as a whole word, tolerating spaces and hyphens between letters and digits.
-    private static bool MatchesVehicleTerm(string normText, string? term)
-    {
-        var folded = TextSearch.Fold(term).Trim();
-        if (folded.Length < 2) return false;
-        var normTerm = SpaceOrHyphenRegex.Replace(folded, " ").Trim();
-        if (normTerm.Length >= 2 && TextSearch.ContainsTerm(normText, normTerm, wholeWord: true)) return true;
-        var joined = SpaceOrHyphenRegex.Replace(folded, "");
-        if (joined != normTerm && joined.Length >= 2 && TextSearch.ContainsTerm(normText, joined, wholeWord: true)) return true;
-        var spaced = LetterBeforeDigitRegex.Replace(joined, " ");
-        return spaced != normTerm && spaced != joined && TextSearch.ContainsTerm(normText, spaced, wholeWord: true);
-    }
-
-    // Resolves vehicles named by brand/model in the current message; prefers brand+model, then model, then brand.
-    private static List<VehicleInfo> NamedVehicles(string? message, IReadOnlyList<VehicleInfo> vehicles)
-    {
-        var normText = SpaceOrHyphenRegex.Replace(TextSearch.Fold(message), " ");
-        if (normText.Length < 2 || vehicles.Count == 0) return [];
-        var both = vehicles.Where(v => MatchesVehicleTerm(normText, v.Brand) && MatchesVehicleTerm(normText, v.Model)).ToList();
-        if (both.Count > 0) return both;
-        var byModel = vehicles.Where(v => MatchesVehicleTerm(normText, v.Model)).ToList();
-        if (byModel.Count > 0) return byModel;
-        return vehicles.Where(v => MatchesVehicleTerm(normText, v.Brand)).ToList();
-    }
 
     private static string? JsonString(JsonNode? node) =>
         node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
@@ -279,12 +228,6 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         return list.OfType<JsonObject>().Any(v =>
             MatchesVehicleTerm(normText, JsonString(v["model"])) || MatchesVehicleTerm(normText, JsonString(v["brand"])));
     }
-    // "thôi", "huỷ", "khỏi", "bỏ qua", "không đặt": the booking is dropped ("thời gian" is not "thôi")
-    // "hok đặt nữa", "ko cần nữa" are teencode for the same (review r1)
-    private static readonly Regex CancelRegex = new(@"\b(?:thoi(?!\s+gian)|huy|khoi(?=\s*(?:$|nhe|nha|di|dat|can|a\b))|bo qua|(?:khong|ko|k|hok|hong)\s+dat|(?:khong|ko|k|hok|hong)\s+can\s+nua)\b", RegexOptions.Compiled);
-    // "hết bao nhiêu", "ở đâu", "mở cửa lúc 6h không", "xe điện của mình là xe nào": a question, not an answer to the draft
-    // ("xe nào cũng được", "đặt đi nào" use "nào" as a particle)
-    private static readonly Regex QuestionRegex = new(@"\?|\b(?:bao nhieu|o dau|khong|ko|chua|sao|the nao|may gio|(?<!\bdi\s)nao(?!\s+cung)|gi)\b", RegexOptions.Compiled);
     internal static bool IsQuestion(string? message) => QuestionRegex.IsMatch(TextSearch.Fold(message));
     // "bãi B", "đặt bãi B lúc 8h": a lot or a new booking, which the model handles
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
