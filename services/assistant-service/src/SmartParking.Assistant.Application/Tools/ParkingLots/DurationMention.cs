@@ -53,6 +53,10 @@ internal static partial class DurationMention
     [GeneratedRegex(@"(?<!\b(?:mang|song|sim|goi|data|wifi|bat)\s+)\b(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<ap>sang|trua|chieu|toi|dem)\b|(?=\s+(?:(?<mai>mai)|hom nay|ngay mai)\b))")]
     private static partial Regex DayClockRegex();
 
+    // Day or part-of-day before a bare clock: "tối mai 19h", "sáng mai 8h", "thứ sáu 10h".
+    [GeneratedRegex(@"\b(?:(?:sang|trua|chieu|toi|dem)\s+(?:nay|mai)|hom\s+nay|ngay\s+mai|(?:thu\s*(?:2|3|4|5|6|7|hai|ba|tu|nam|sau|bay)|chu\s*nhat|cn)(?:\s+(?:tuan\s+(?:sau|toi)|toi|nay))?)\s+(?<a>\d{1,2})\s*(?:gio|h|g)(?:\s*(?<am>[0-5]?\d)(?!\d|\s*(?:gio|h|g)(?![a-z])))?(?:\s+(?<ap>sang|trua|chieu|toi|dem)\b)?(?![a-z])")]
+    private static partial Regex PrefixDayClockRegex();
+
     /// <summary>
     /// Start of the stay the user states (clock range or "từ/lúc/vào N giờ"), on the day they name or else the next time that
     /// clock comes round. The overnight fee depends on it: "2 tiếng từ 21h" asked at noon is 90.000đ, not the 40.000đ of noon.
@@ -63,7 +67,9 @@ internal static partial class DurationMention
     {
         var folded = TextSearch.Fold(userMessage);
         var m = LastRange(folded) is { Success: true } range ? range
-            : StartRegex().Match(folded) is { Success: true } stated ? stated : DayClockRegex().Match(folded);
+            : StartRegex().Match(folded) is { Success: true } stated ? stated
+            : DayClockRegex().Match(folded) is { Success: true } dayClock ? dayClock
+            : PrefixDayClockRegex().Match(folded);
         var part = m.Success ? PartOfDay(userMessage, m.Index) : "";
         var day = DayMention.Find(userMessage, now)?.Date ?? (m.Groups["mai"].Success ? DateOnly.FromDateTime(now.ToVietnam().DateTime).AddDays(1) : null);
         if (part is "" && day is null) part = earlierPart ?? "";
@@ -75,7 +81,10 @@ internal static partial class DurationMention
         if (day is null && part is "" && !m.Groups["ap"].Success && !m.Groups["bp"].Success && clock < 12 * 60
             && earlier?.ToVietnam() is { } said && (int)said.TimeOfDay.TotalMinutes == clock + 12 * 60)
             return said;
-        var start = new DateTimeOffset((day ?? DateOnly.FromDateTime(vn.DateTime)).ToDateTime(TimeOnly.MinValue).AddMinutes(clock), vn.Offset);
+        var vnDate = DateOnly.FromDateTime(vn.DateTime);
+        // Keep a future date from the earlier turn when a correction only changes the hours.
+        var baseDate = day ?? (earlier?.ToVietnam() is { } prev && DateOnly.FromDateTime(prev.DateTime) > vnDate ? DateOnly.FromDateTime(prev.DateTime) : vnDate);
+        var start = new DateTimeOffset(baseDate.ToDateTime(TimeOnly.MinValue).AddMinutes(clock), vn.Offset);
         return day is null && start < vn ? start.AddDays(1) : start;
     }
 

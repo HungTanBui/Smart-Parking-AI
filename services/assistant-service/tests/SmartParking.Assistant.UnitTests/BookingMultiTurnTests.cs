@@ -304,11 +304,10 @@ public class BookingMultiTurnTests
 
     // Review r1, R4 (golden rule 6): the suggested time is the next one still ahead, not the past day plus one
     [Theory]
-    [InlineData("2026-11-30T08:00", "08:00 03/12/2026")]
-    [InlineData("2026-12-01T22:00", "22:00 02/12/2026")]
-    public async Task The_suggested_time_is_the_next_one_ahead(string start, string suggested)
+    [InlineData("đặt bãi A ngày 30/11 lúc 8h 1 tiếng", "2026-11-30T08:00", "08:00 03/12/2026")]
+    [InlineData("đặt bãi A ngày 1/12 lúc 22h 1 tiếng", "2026-12-01T22:00", "22:00 02/12/2026")]
+    public async Task The_suggested_time_is_the_next_one_ahead(string message, string start, string suggested)
     {
-        const string message = "đặt bãi A";
         var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(
             new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501, ["start_time"] = start, ["duration_minutes"] = 60 }),
             [LlmMessage.User(message)], Context(message, now: Now.AddHours(11)), CancellationToken.None);
@@ -722,6 +721,181 @@ public class BookingMultiTurnTests
         Assert.DoesNotContain("Còn thiếu", outcome.Reject.ErrorMessage);
     }
 
+    // QA r3: plain-text booking messages start a fresh prepare_reservation for signed-in users, never for questions, cancellations, or guests.
+    [Theory]
+    [InlineData("đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng", true)]
+    [InlineData("đặt bãi xe ngoài trời B tối mai 20h-22h", true)]
+    [InlineData("đặt chỗ", true)]
+    [InlineData("giữ chỗ bãi A", true)]
+    [InlineData("book bãi A", true)]
+    [InlineData("bãi nào đắt nhất", false)]
+    [InlineData("giá đặt chỗ bao nhiêu", false)]
+    [InlineData("huỷ đặt chỗ", false)]
+    [InlineData("thôi không đặt nữa", false)]
+    [InlineData("bãi A còn chỗ không?", false)]
+    [InlineData("xem đặt chỗ của tôi", false)]
+    [InlineData("[HỆ THỐNG] Báo đặt chỗ thành công", false)]
+    [InlineData("mình đã đặt chỗ hôm qua rồi", false)]
+    public void Starts_a_fresh_reservation_only_for_authenticated_booking_requests(string message, bool starts)
+    {
+        var started = ToolCallRepair.StartedReservation(Context(message));
+
+        Assert.Equal(starts, started is not null);
+        if (started is not null) Assert.Equal("prepare_reservation", started.Name);
+        Assert.Null(ToolCallRepair.StartedReservation(Context(message, userId: null)));
+    }
+
+    // QA r3: "tối mai 19h, đặt 2 tiếng" parses tomorrow 19:00 and a follow-up hour edit preserves tomorrow's date.
+    [Fact]
+    public async Task Started_reservation_reads_prefix_day_clock_and_keeps_tomorrow_on_hour_change()
+    {
+        var backend = Backend(Camry);
+        const string turn1 = "đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng";
+        var started = ToolCallRepair.StartedReservation(Context(turn1));
+        Assert.NotNull(started);
+
+        var first = await new ToolCallRepair(backend).RepairAsync(started, [LlmMessage.User(turn1)], Context(turn1), CancellationToken.None);
+        Assert.Null(first.Reject);
+        AssertDraft(first.Call, "51G-123.45", "2026-12-03T19:00", 120);
+
+        const string turn2 = "đổi thành 20h đến 22h";
+        List<LlmMessage> earlier =
+        [
+            LlmMessage.User(turn1),
+            new() { Role = LlmRole.Assistant, ToolCalls = [first.Call] },
+            LlmMessage.ToolResultFor(first.Call, ToolResult.Ok(new { draft_summary = "ok", lot = new { lot_id = 501 } }).ToModelPayload()),
+            LlmMessage.Assistant("Đã soạn bản nháp.")
+        ];
+        var resumed = ToolCallRepair.UnfinishedReservation(Context(turn2), earlier);
+        Assert.NotNull(resumed);
+
+        var second = await new ToolCallRepair(backend).RepairAsync(resumed, [.. earlier, LlmMessage.User(turn2)], Context(turn2), CancellationToken.None);
+        Assert.Null(second.Reject);
+        AssertDraft(second.Call, "51G-123.45", "2026-12-03T20:00", 120);
+    }
+
+    // QA r3: a vehicle named by brand or model picks the single matching car and narrows ambiguous matches.
+    [Theory]
+    [InlineData("xe Vios", "30F-883.68")]
+    [InlineData("xe vf8", "51K-999.88")]
+    [InlineData("xe vf 8", "51K-999.88")]
+    [InlineData("xe Toyota Vios", "30F-883.68")]
+    public async Task A_vehicle_named_by_model_or_brand_picks_the_only_match(string reply, string expectedPlate)
+    {
+        var asked = new ToolResult
+        {
+            Success = false,
+            ErrorCode = ToolCallRepair.VehicleChoiceNeeded,
+            ErrorMessage = "bạn muốn đặt chỗ cho xe nào?",
+            Data = new { vehicles = new[] { new { plate_number = Vios.PlateNumber, brand = Vios.Brand, model = Vios.Model }, new { plate_number = Vf8.PlateNumber, brand = Vf8.Brand, model = Vf8.Model } } }
+        };
+        List<LlmMessage> earlier = [.. AskedTurn("đặt bãi A tối mai 19h-21h", asked)];
+
+        var resumed = ToolCallRepair.UnfinishedReservation(Context(reply), earlier);
+        Assert.NotNull(resumed);
+
+        var outcome = await new ToolCallRepair(Backend(Vios, Vf8)).RepairAsync(
+            resumed, [.. earlier, LlmMessage.User(reply)], Context(reply), CancellationToken.None);
+
+        Assert.Null(outcome.Reject);
+        Assert.True(outcome.PlateVerified);
+        AssertDraft(outcome.Call, expectedPlate, "2026-12-03T19:00", 120);
+    }
+
+    [Fact]
+    public async Task Ambiguous_brand_name_asks_only_matching_vehicles()
+    {
+        const string message = "đặt bãi A tối mai 19h-21h xe Toyota";
+        var outcome = await new ToolCallRepair(Backend(Camry, Vios, Vf8)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 501 }),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(ToolCallRepair.VehicleChoiceNeeded, outcome.Reject?.ErrorCode);
+        Assert.Contains("51G-123.45", outcome.Reject!.ErrorMessage);
+        Assert.Contains("30F-883.68", outcome.Reject.ErrorMessage);
+        Assert.DoesNotContain("51K-999.88", outcome.Reject.ErrorMessage);
+    }
+
+    // QA r3: model-invented start_time and duration_minutes are removed when no user turn stated a time.
+    [Fact]
+    public async Task Invented_start_and_duration_are_removed_when_no_turn_stated_a_time()
+    {
+        List<LlmMessage> history =
+        [
+            .. AskedTurn("đặt chỗ ở bãi xe nhiều tầng A", ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?")),
+            LlmMessage.User("xe 51G-123.45")
+        ];
+        var invented = new LlmToolCall("c1", "prepare_reservation", new JsonObject
+        {
+            ["lot_id"] = 501,
+            ["plate_number"] = "51G-123.45",
+            ["start_time"] = "2026-12-02T18:00",
+            ["duration_minutes"] = 60
+        });
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vios)).RepairAsync(
+            invented, history, Context("xe 51G-123.45"), CancellationToken.None);
+
+        Assert.Null(outcome.Call.Arguments["start_time"]);
+        Assert.Null(outcome.Call.Arguments["duration_minutes"]);
+        Assert.Equal("MISSING_FIELDS", outcome.Reject?.ErrorCode);
+        Assert.Contains("từ mấy giờ đến mấy giờ", outcome.Reject!.ErrorMessage);
+    }
+
+    // QA r3: lot lookups convert to prepare_reservation on booking turns unless browsing or asking travel distance.
+    [Theory]
+    [InlineData("get_parking_lots", "tôi muốn đặt bãi xe ngoài trời B", "prepare_reservation")]
+    [InlineData("search_nearby_parking_lots", "tôi muốn đặt bãi xe ngoài trời B", "prepare_reservation")]
+    [InlineData("get_parking_lots", "xem bãi xe ngoài trời B rồi đặt chỗ", "get_parking_lots")]
+    [InlineData("get_parking_lots", "đi tới bãi xe ngoài trời B bao xa để đặt chỗ", "get_parking_lots")]
+    public async Task Lot_lookups_convert_to_reservation_only_for_non_browse_booking_turns(string tool, string message, string expectedTool)
+    {
+        var outcome = await new ToolCallRepair(Backend(Camry)).RepairAsync(
+            new LlmToolCall("c1", tool, []), [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Equal(expectedTool, outcome.Call.Name);
+        if (expectedTool == "prepare_reservation")
+            Assert.Equal(502, ToolGrounding.LotId(outcome.Call.Arguments));
+    }
+
+    [Fact]
+    public async Task Follow_up_car_turn_converts_lot_lookup_to_prepare_reservation_keeping_the_earlier_lot()
+    {
+        var turn1Call = new LlmToolCall("c0", "prepare_reservation", new JsonObject { ["lot_id"] = 502 });
+        var asked = ToolResult.Error(ToolCallRepair.VehicleChoiceNeeded, "bạn muốn đặt chỗ cho xe nào?");
+        List<LlmMessage> history =
+        [
+            LlmMessage.User("tôi muốn đặt bãi xe ngoài trời B"),
+            new() { Role = LlmRole.Assistant, ToolCalls = [turn1Call] },
+            LlmMessage.ToolResultFor(turn1Call, asked.ToModelPayload()),
+            LlmMessage.Assistant("Bạn muốn đặt chỗ cho xe nào?"),
+            LlmMessage.User("xe 51G-123.45")
+        ];
+
+        var outcome = await new ToolCallRepair(Backend(Camry, Vios)).RepairAsync(
+            new LlmToolCall("c1", "get_parking_lots", []), history, Context("xe 51G-123.45"), CancellationToken.None);
+
+        Assert.Equal("prepare_reservation", outcome.Call.Name);
+        Assert.Equal(502, ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("51G-123.45", new ToolArguments(outcome.Call.Arguments).GetString("plate_number"));
+    }
+
+    // QA r3: an unseen guessed lot_id with no lot mentioned anywhere is dropped so BookingQuestion asks for the lot with the rest.
+    [Fact]
+    public async Task An_unseen_guessed_lot_id_without_a_named_lot_is_removed_and_asked_by_booking_question()
+    {
+        const string message = "đặt chỗ tối mai 19h-21h xe 51G-123.45";
+        var outcome = await new ToolCallRepair(Backend(Camry, Vios)).RepairAsync(
+            new LlmToolCall("c1", "prepare_reservation", new JsonObject { ["lot_id"] = 502 }),
+            [LlmMessage.User(message)], Context(message), CancellationToken.None);
+
+        Assert.Null(ToolGrounding.LotId(outcome.Call.Arguments));
+        Assert.Equal("MISSING_FIELDS", outcome.Reject?.ErrorCode);
+        Assert.Contains("bãi nào", outcome.Reject!.ErrorMessage);
+        Assert.Contains("xe 51G-123.45", outcome.Reject.ErrorMessage);
+        Assert.Contains("19:00 03/12/2026", outcome.Reject.ErrorMessage);
+    }
+
     private static async Task<ToolCallRepair.Outcome> Repair(IParkingBackendClient backend, string args, params string[] userTurns)
     {
         var history = new List<LlmMessage>();
@@ -743,10 +917,10 @@ public class BookingMultiTurnTests
         Assert.Equal(minutes, args.GetInt("duration_minutes"));
     }
 
-    private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null) => new()
+    private static ToolContext Context(string message, GeoPoint? location = null, DateTimeOffset? now = null, string? userId = "user001") => new()
     {
         ConversationId = "test",
-        UserId = "user001",
+        UserId = userId,
         UserMessage = message,
         Location = location,
         Now = now ?? Now,

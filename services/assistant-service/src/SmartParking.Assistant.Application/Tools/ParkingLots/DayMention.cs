@@ -22,6 +22,8 @@ internal static partial class DayMention
     [GeneratedRegex(@"\b\d{1,2}\s*/\s*\d{1,2}\b|\bngay\s+\d{1,2}\b")]
     private static partial Regex NumericDateRegex();
 
+    public static bool HasNumericDate(string? userMessage) => NumericDateRegex().IsMatch(TextSearch.Fold(userMessage));
+
     // Folding turns "tối" (evening) and "tới" (coming) both into "toi": "thứ sáu tối" is checked on the text with diacritics.
     [GeneratedRegex(@"(?:thứ\s*\w+|chủ\s*nhật|\bcn)\s+tối", RegexOptions.IgnoreCase)]
     private static partial Regex WeekdayEveningRegex();

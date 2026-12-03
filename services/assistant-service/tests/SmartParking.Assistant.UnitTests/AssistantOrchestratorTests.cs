@@ -342,11 +342,10 @@ public class AssistantOrchestratorTests
         var (orch, llm, store, user) = BuildOrchestrator();
         var tomorrow = VietnamTime.Now.Date.AddDays(1).AddHours(14);
         llm.Enqueue(
-            QueueLlm.Calls(("get_parking_lots", """{"lot_id":1}"""), ("get_my_vehicles", "{}")),
             QueueLlm.Calls(("prepare_reservation", $$"""{"lot_id":1,"plate_number":"51K-123.45","start_time":"{{tomorrow:yyyy-MM-dd'T'HH:mm}}","duration_minutes":60}""")),
             QueueLlm.Text("Đã soạn bản nháp."));
 
-        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi", null, AssistantChannel.Text, null), CancellationToken.None);
+        var chat = await orch.ChatAsync(new ChatTurnInput("đặt bãi Vincom Đồng Khởi lúc 14h ngày mai trong 1 tiếng cho xe 51K-123.45", null, AssistantChannel.Text, null), CancellationToken.None);
         var actionId = Assert.Single(chat.PendingActions).Id;
 
         user.UserId = null;
@@ -892,5 +891,36 @@ public class AssistantOrchestratorTests
         var signedIn = await orch.ChatAsync(new ChatTurnInput("dat cho bai nhieu tang a toi mai 7g-9g", null, AssistantChannel.Text, null), CancellationToken.None);
         Assert.StartsWith("Ý bạn là **Bãi xe nhiều tầng A", signedIn.Reply);
         Assert.Empty(llm.Requests);
+    }
+
+    // QA r3: a signed-in booking turn answered in plain text starts prepare_reservation; non-booking turns keep plain text.
+    [Fact]
+    public async Task A_plain_text_booking_reply_starts_a_reservation_while_non_bookings_keep_text()
+    {
+        using var _ = VietnamTime.TravelTo(BookingMultiTurnTests.Now);
+        var (orch, llm, _, _) = BuildOrchestrator(DraftingBackend(BookingMultiTurnTests.Camry, BookingMultiTurnTests.Vf8));
+        llm.Enqueue(
+            QueueLlm.Text("Bạn muốn đặt xe nào?"), QueueLlm.Text("Đã soạn bản nháp."),
+            QueueLlm.Text("Bạn muốn đổi sang mấy giờ?"), QueueLlm.Text("Đã cập nhật bản nháp."),
+            QueueLlm.Text("Dạ, mức giá niêm yết theo giờ của bãi ạ."));
+        var say = Chat(orch);
+
+        var first = (await say("đặt bãi xe nhiều tầng A xe 51G-123.45 tối mai 19h, đặt 2 tiếng")).PendingActions.Single().Reservation!;
+        var updated = (await say("đổi thành 20h đến 22h")).PendingActions.Single().Reservation!;
+        var nonBooking = await say("bãi này đắt thế");
+
+        Assert.Equal(501, first.LotId);
+        Assert.Equal("51G-123.45", first.PlateNumber);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 19, 0, 0, TimeSpan.FromHours(7)), first.StartTime);
+        Assert.Equal(120, first.DurationMinutes);
+
+        Assert.Equal(501, updated.LotId);
+        Assert.Equal("51G-123.45", updated.PlateNumber);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 20, 0, 0, TimeSpan.FromHours(7)), updated.StartTime);
+        Assert.Equal(120, updated.DurationMinutes);
+
+        Assert.Empty(nonBooking.PendingActions);
+        Assert.Empty(nonBooking.ToolCalls);
+        Assert.Equal("Dạ, mức giá niêm yết theo giờ của bãi ạ.", nonBooking.Reply);
     }
 }

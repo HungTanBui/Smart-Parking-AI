@@ -252,7 +252,7 @@ public sealed class AssistantOrchestrator
 
                     var toolCalls = response.ToolCalls;
                     if (toolCalls.Count == 0 && round == 0 && context.IsAuthenticated
-                        && ToolCallRepair.UnfinishedReservation(context, working[..turnStart]) is { } resumed)
+                        && (ToolCallRepair.UnfinishedReservation(context, working[..turnStart]) ?? ToolCallRepair.StartedReservation(context)) is { } resumed)
                     {
                         _logger.LogInformation("Repaired tool call: server resumed prepare_reservation (the user answered the draft's question). Conversation {ConversationId}", conversation.Id);
                         working[^1] = new LlmMessage { Role = LlmRole.Assistant, ToolCalls = [resumed] };   // drop the repeated question

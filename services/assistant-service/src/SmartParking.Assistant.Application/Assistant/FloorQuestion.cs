@@ -9,8 +9,8 @@ namespace SmartParking.Assistant.Application.Assistant;
 /// </summary>
 public static partial class FloorQuestion
 {
-    // On folded text: "tang nao", "tang may" — ignore "tầng" after "nhiều" or a digit (part of a lot name/type)
-    [GeneratedRegex(@"(?<!\b(?:nhieu|\d+)\s+)\btang (?:nao|may)\b")]
+    // On folded text: "tang nao", "tang may" — ignore "tầng" after "nhiều" (part of a lot name/type)
+    [GeneratedRegex(@"(?<!\bnhieu\s+)\btang (?:nao|may)\b")]
     private static partial Regex Asked();
 
     // On folded text: explicit spot-count questions, excluding yes/no "còn chỗ không"
