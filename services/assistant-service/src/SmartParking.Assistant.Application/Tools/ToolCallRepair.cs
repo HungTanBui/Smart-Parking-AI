@@ -290,6 +290,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         if (call.Name is "get_parking_lots" or "search_nearby_parking_lots" && context.UserId is not null && !draftedThisTurn
             && (followed is not null || (IsBookingRequest(folded) && !BrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, $"{call.Name} → prepare_reservation (the user is booking)");
+        // N-33 (live 03/12): "xe 30H-777.04" answering the draft's car/lot question went to find_my_car 5 times in a row
+        if (call.Name == "find_my_car" && context.UserId is not null && !draftedThisTurn && AskedDraft(before) is not null
+            && !AsksWhereCarIs(context.UserMessage) && !QuestionRegex.IsMatch(folded) && !CancelRegex.IsMatch(folded))
+            (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "find_my_car → prepare_reservation (the user answers the draft's question)");
 
         // 1b'''. A cancellation for a booking id no tool result or user message showed (live 03/12: "à đổi thành từ 5g đến 9g" after a
         //        draft became prepare_cancellation #123456) → the draft just made, redone with the change; else ask, never pass the id on.
