@@ -972,7 +972,7 @@ public class AssistantOrchestratorTests
                 : drafting.GetParkingLotsAsync(CancellationToken.None)));
         var (orch, llm, _, _) = BuildOrchestrator(backend);
         llm.Enqueue(QueueLlm.Calls(("prepare_reservation", """{"lot_id":501,"start_time":"2026-12-02T10:05","duration_minutes":60}""")), QueueLlm.Text("Bản nháp."));
-        var first = await Chat(orch)("đặt bãi A lúc 10h05 1 tiếng xe 51G-123.45");
+        var first = await Chat(orch)("đặt bãi A lúc 10h05 sáng nay 1 tiếng xe 51G-123.45");
         Assert.True(first.PendingActions.Count == 1, first.Reply);
         var draft = first.PendingActions.Single();
 
