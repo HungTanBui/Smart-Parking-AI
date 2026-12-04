@@ -24,6 +24,8 @@ public sealed class Conversation(string id, string? userId)
     /// <summary>A draft of this conversation was really executed (Confirm button): only then may a reply say a booking succeeded.</summary>
     public bool HasConfirmedAction { get; set; }
 
+    internal bool GuestBookingHintShown { get; set; }
+
     /// <summary>The corrected sentence of an open "Ý bạn là …?" question: a typed "đúng" sends it on.</summary>
     public string? PendingCorrection { get; set; }
 

@@ -54,6 +54,20 @@ public class BookingMultiTurnTests
         Assert.Equal(minutes, DurationMention.Find(message));
 
     [Theory]
+    [InlineData("dat chox bai xe ngoai troi B saang mai 8h dden 10h xe 51K-111.11", "2026-12-03T08:00", 120)]
+    [InlineData("Book a spot at Bai xe ngoai troi B tomorrow 8am to 10am for 51K-111.11", "2026-12-03T08:00", 120)]
+    [InlineData("đặt chổ bãi ngoài trơi D ngày kia 9g sang đến trưa 12g", "2026-12-04T09:00", 180)]
+    [InlineData("book tomorrow 11:30am to 12:15pm", "2026-12-03T11:30", 45)]
+    [InlineData("book tomorrow 12am to 2am", "2026-12-03T00:00", 120)]
+    [InlineData("book tomorrow 12pm to 2pm", "2026-12-03T12:00", 120)]
+    public void Reads_booking_ranges_with_typos_part_of_day_prefixes_or_am_pm(string message, string start, int minutes)
+    {
+        Assert.True(DurationMention.HasClockRange(message));
+        Assert.Equal(start, $"{DurationMention.FindStart(message, Now):yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal(minutes, DurationMention.Find(message));
+    }
+
+    [Theory]
     [InlineData(Turn1, "2026-12-02T17:00")]
     [InlineData("5h đến 7h tối", "2026-12-02T17:00")]
     [InlineData("8h tối đến 10h", "2026-12-02T20:00")]
