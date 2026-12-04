@@ -62,13 +62,107 @@ public class SpotSuggestionTests
         IReadOnlyList<LotSlot> slots = [Slot("G-D10", 0, nearElevator: true), Slot("2-E03", 2, LotSlotType.EvCharging)];
 
         // Act
-        var answer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots);
+        var answer = SpotSuggestion.Choose(LotA, [ElectricCar], slots);
 
         // Assert
         Assert.Equal("2-E03", answer.Action?.SlotCode);
         Assert.Contains("\n- Có trụ sạc để xe điện của bạn vừa gửi vừa sạc đầy pin", answer.Reply);
         // The reply is stored in the conversation and read aloud: no plate number in it
         Assert.DoesNotContain("30A-999.99", answer.Reply);
+    }
+
+    [Fact]
+    public void Mixed_electric_and_petrol_account_asks_vehicle_type_with_quick_reply_chips()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots = [Slot("G-D10", 0, nearElevator: true), Slot("2-E03", 2, LotSlotType.EvCharging)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots);
+
+        // Assert
+        Assert.Null(answer.Action);
+        Assert.NotNull(answer.ExtraActions);
+        Assert.Equal(2, answer.ExtraActions!.Count);
+        Assert.All(answer.ExtraActions, a => Assert.Equal("quick_reply", a.Type));
+        Assert.Contains("Xe điện (có trụ sạc)", answer.ExtraActions[0].Label);
+        Assert.Contains("Xe xăng / dầu (ô thường)", answer.ExtraActions[1].Label);
+        Assert.Contains("Bãi xe nhiều tầng A", answer.Reply);
+        Assert.DoesNotContain("51K-123.45", answer.Reply);
+        Assert.DoesNotContain("30A-999.99", answer.Reply);
+    }
+
+    [Fact]
+    public void Mixed_account_picks_ev_or_standard_slot_when_user_chooses_type()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots = [Slot("G-D10", 0, nearElevator: true), Slot("2-E03", 2, LotSlotType.EvCharging)];
+
+        // Act
+        var evAnswer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots, wantsCharging: true);
+        var stdAnswer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots, wantsStandard: true);
+
+        // Assert
+        Assert.Equal("2-E03", evAnswer.Action?.SlotCode);
+        Assert.Equal("G-D10", stdAnswer.Action?.SlotCode);
+        Assert.Null(evAnswer.ExtraActions);
+        Assert.Null(stdAnswer.ExtraActions);
+    }
+
+    [Fact]
+    public void Mixed_account_does_not_ask_when_lot_has_no_free_ev_slots()
+    {
+        // Arrange
+        IReadOnlyList<LotSlot> slots = [Slot("G-D10", 0, nearElevator: true), Slot("2-E03", 2, LotSlotType.EvCharging, free: false)];
+
+        // Act
+        var answer = SpotSuggestion.Choose(LotA, [PetrolCar, ElectricCar], slots);
+
+        // Assert
+        Assert.Equal("G-D10", answer.Action?.SlotCode);
+        Assert.Null(answer.ExtraActions);
+    }
+
+    [Fact]
+    public async Task AnswerAsync_handles_chip_detail_and_short_followup_after_vehicle_type_question()
+    {
+        // Arrange
+        var lotD = new ParkingLotInfo(100_003, "lot-diagonal", "Bãi xe ngoài trời D", "44 Nguyễn Cơ Thạch", 10.77, 106.72,
+            200, 136, 30000, 50000, "24/7", true, false, true, false) { VehicleTypes = [VehicleCategories.Car] };
+        var slots = new[]
+        {
+            Slot("G-A01", 0),
+            new LotSlot("EV01", 0, "Ngoài trời", "Zone EV", 1, LotSlotType.EvCharging, true, false)
+        };
+        var backend = StubBackend.Over(
+            new SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient(
+                Microsoft.Extensions.Options.Options.Create(new SmartParking.Assistant.Infrastructure.Configuration.MockDataOptions { Seed = 42 }),
+                NullLogger<SmartParking.Assistant.Infrastructure.Backend.Mock.MockParkingBackendClient>.Instance),
+            (nameof(IParkingBackendClient.GetParkingLotsAsync), _ => Task.FromResult<IReadOnlyList<ParkingLotInfo>>([lotD])),
+            (nameof(IParkingBackendClient.GetLotSlotsAsync), _ => Task.FromResult<IReadOnlyList<LotSlot>>(slots)),
+            (nameof(IParkingBackendClient.GetUserVehiclesAsync), _ => Task.FromResult<IReadOnlyList<VehicleInfo>>([PetrolCar, ElectricCar])));
+        var context = new SmartParking.Assistant.Application.Tools.ToolContext
+        {
+            ConversationId = "c1", UserId = "u1", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(5)
+        };
+
+        // Act 1: user has both EV and petrol vehicles and lot has both free EV and standard slots -> ask via quick_reply chips
+        var ask = await SpotSuggestion.AnswerAsync("Gợi ý chỗ đỗ tối ưu cho mình", null, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert 1
+        Assert.NotNull(ask);
+        Assert.Null(ask!.Action);
+        Assert.Equal(2, ask.ExtraActions?.Count);
+        Assert.Contains("Bãi xe ngoài trời D", ask.Reply);
+
+        // Act 2a: user clicks the petrol chip ("Gợi ý chỗ đỗ tối ưu cho xe xăng ở Bãi xe ngoài trời D")
+        var chipReply = await SpotSuggestion.AnswerAsync(ask.ExtraActions![1].Detail!, ask.Reply, context, backend, NullLogger.Instance, CancellationToken.None);
+        // Act 2b: or user types a short follow-up ("xe xăng")
+        var typedReply = await SpotSuggestion.AnswerAsync("xe xăng", ask.Reply, context, backend, NullLogger.Instance, CancellationToken.None);
+
+        // Assert 2
+        Assert.Equal("G-A01", chipReply?.Action?.SlotCode);
+        Assert.Equal("G-A01", typedReply?.Action?.SlotCode);
     }
 
     [Fact]

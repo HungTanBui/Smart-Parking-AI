@@ -190,6 +190,12 @@ public sealed class MockParkingBackendClient : IParkingBackendClient
         }
     }
 
+    public async Task<IReadOnlyList<ReservationInfo>> GetRecentReservationsAsync(string userId, int count, CancellationToken ct) =>
+        (await GetUserReservationsAsync(userId, ct)).Take(count).ToList();
+
+    public async Task<ReservationInfo?> FindReservationByCodeAsync(string userId, string code, CancellationToken ct) =>
+        (await GetUserReservationsAsync(userId, ct)).FirstOrDefault(r => string.Equals(r.Code, code, StringComparison.OrdinalIgnoreCase));
+
     // ── Reserve / cancel ────────────────────────────────────────
 
     public Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct)

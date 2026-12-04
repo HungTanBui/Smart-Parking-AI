@@ -56,6 +56,8 @@ public interface IParkingBackendClient
     Task<IReadOnlyList<VehicleInfo>> GetUserVehiclesAsync(string userId, CancellationToken ct);
     Task<IReadOnlyList<ParkingSessionInfo>> GetActiveSessionsAsync(string userId, CancellationToken ct);
     Task<IReadOnlyList<ReservationInfo>> GetUserReservationsAsync(string userId, CancellationToken ct);
+    Task<IReadOnlyList<ReservationInfo>> GetRecentReservationsAsync(string userId, int count, CancellationToken ct);
+    Task<ReservationInfo?> FindReservationByCodeAsync(string userId, string code, CancellationToken ct);
     /// <summary>[B3/B4/B7] Monthly passes, outstanding debt, receipts – the real Backend joins Booking + Payment.</summary>
     Task<AccountSummary> GetAccountAsync(string userId, CancellationToken ct);
     /// <summary>Read-only money data, answered from fixed templates and never given to the model.</summary>

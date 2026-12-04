@@ -524,6 +524,36 @@ public sealed class HybridParkingBackendClient(
         return body?.Data is { } r ? [await ToReservationInfoAsync(r, ct)] : [];
     }
 
+    public async Task<IReadOnlyList<ReservationInfo>> GetRecentReservationsAsync(string userId, int count, CancellationToken ct)
+    {
+        if (count <= 0 || token.Current is not { } bearer) return [];
+        var pageSize = Math.Min(count, 50);
+        var body = await GetAsync<ApiEnvelope<BackendPage<BackendReservation>>>($"api/v1/reservations/mine?page=1&pageSize={pageSize}", bearer, ct);
+        if (body?.Data?.Items is not { Count: > 0 } items) return [];
+
+        var reservations = new List<ReservationInfo>();
+        foreach (var item in items.Take(pageSize))
+            reservations.Add(await ToReservationInfoAsync(item, ct));
+        return reservations;
+    }
+
+    public async Task<ReservationInfo?> FindReservationByCodeAsync(string userId, string code, CancellationToken ct)
+    {
+        if (token.Current is not { } bearer || string.IsNullOrWhiteSpace(code)) return null;
+        var search = Uri.EscapeDataString(code.ToUpperInvariant());
+        for (var page = 1; ; page++)
+        {
+            var body = await GetAsync<ApiEnvelope<BackendPage<BackendReservation>>>(
+                $"api/v1/reservations/mine?page={page}&pageSize=50&search={search}", bearer, ct);
+            if (body?.Data is not { Items.Count: > 0 } results) return null;
+
+            // The history endpoint also searches slot, lot and plate text, so a result only counts when its code matches.
+            var match = results.Items.FirstOrDefault(r => string.Equals(r.ReservationCode, code, StringComparison.OrdinalIgnoreCase));
+            if (match is not null) return await ToReservationInfoAsync(match, ct);
+            if (page >= results.TotalPages) return null;
+        }
+    }
+
     /// <summary>
     /// Checks a reservation request against the booking rules (duration limits, start time against the injected clock, sign-in) before a draft is shown to the user.
     /// </summary>
@@ -637,6 +667,13 @@ public sealed class HybridParkingBackendClient(
         if (!found.Success) return BackendResult<CancellationQuote>.Fail(found.ErrorCode!, found.ErrorMessage!);
 
         var info = await ToReservationInfoAsync(found.Value!, ct);
+        // Confirmed/active bookings must be viewed and cancelled on the Booking History page rather than in-chat draft cancellation
+        if (info.Status is ReservationStatus.Confirmed or ReservationStatus.CheckedIn)
+        {
+            var code = Application.Tools.Account.GetMyReservationsTool.IsPublicBookingCode(info.Code) ? info.Code! : $"#{info.Id}";
+            return BackendResult<CancellationQuote>.Fail("RESERVATION_NOT_CANCELLABLE",
+                $"Đơn đặt chỗ {code} đã được đặt. Bạn xem chi tiết và huỷ tại trang Lịch sử đặt chỗ nhé.");
+        }
         // The Backend cancels only unpaid holds, so there is never a refund to quote
         return info.Status == ReservationStatus.PendingPayment
             ? BackendResult<CancellationQuote>.Ok(new CancellationQuote(info, 0, 0, "Đặt chỗ chưa thanh toán nên không phát sinh hoàn tiền."))

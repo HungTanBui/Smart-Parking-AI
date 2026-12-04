@@ -240,6 +240,36 @@ public class AccountToolsTests
             tool.InvokeAsync(Args("{}"), Context(userId: null), CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("{}", "liệt kê vài đặt chỗ gần đây của tôi")]
+    [InlineData("{\"scope\":\"all\"}", "xem các đặt chỗ của tôi")]
+    public async Task Reservation_history_does_not_depend_on_an_active_booking(string arguments, string message)
+    {
+        var activeCalls = 0;
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetUserReservationsAsync), _ =>
+            {
+                activeCalls++;
+                return Task.FromResult<IReadOnlyList<ReservationInfo>>([]);
+            }));
+        var tool = new GetMyReservationsTool(backend);
+        var context = new ToolContext
+        {
+            ConversationId = "c1", UserId = "user001", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(15),
+            UserMessage = message
+        };
+
+        var history = (await tool.InvokeAsync(Args(arguments), context, CancellationToken.None)).ToModelPayload()["data"]!;
+
+        Assert.Equal("all", history["scope"]!.GetValue<string>());
+        Assert.NotEmpty(history["reservations"]!.AsArray());
+        Assert.Equal(0, activeCalls);
+
+        var upcoming = (await tool.InvokeAsync(Args("{}"), Context("user001"), CancellationToken.None)).ToModelPayload()["data"]!;
+        Assert.Empty(upcoming["reservations"]!.AsArray());
+        Assert.Equal(1, activeCalls);
+    }
+
     [Fact]
     public async Task Get_my_reservations_reads_a_typed_code_and_past_wording()
     {
@@ -257,5 +287,30 @@ public class AccountToolsTests
         var recent = (await tool.InvokeAsync(Args("{}"), Asking("liệt kê vài đặt chỗ gần đây của tôi"), CancellationToken.None)).ToModelPayload()["data"]!;
         Assert.Equal("all", recent["scope"]!.GetValue<string>());
         Assert.Equal(2, recent["total"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task A_typed_reservation_code_can_find_an_older_cancelled_booking_without_an_active_one()
+    {
+        const string code = "RES-20261130-793294";
+        var historic = new ReservationInfo(41, "51G-123.45", 501, "Bãi A", "A1", DateTimeOffset.Now.AddDays(-10),
+            DateTimeOffset.Now.AddDays(-10).AddHours(2), null, ReservationStatus.Cancelled, false, 40_000) { Code = code };
+        var backend = StubBackend.Over(NewMock(),
+            (nameof(IParkingBackendClient.GetUserReservationsAsync), _ => Task.FromResult<IReadOnlyList<ReservationInfo>>([])),
+            (nameof(IParkingBackendClient.FindReservationByCodeAsync), args => Task.FromResult<ReservationInfo?>((string)args![0]! == "user001"
+                && string.Equals((string)args[1]!, code, StringComparison.OrdinalIgnoreCase) ? historic : null)));
+        var tool = new GetMyReservationsTool(backend);
+        var context = new ToolContext
+        {
+            ConversationId = "c1", UserId = "user001", Now = DateTimeOffset.Now, PendingActionTtl = TimeSpan.FromMinutes(15),
+            UserMessage = $"xem đặt chỗ {code.ToLowerInvariant()}"
+        };
+
+        var result = await tool.InvokeAsync(Args("{}"), context, CancellationToken.None);
+
+        Assert.True(result.Success);
+        var row = Assert.Single(result.ToModelPayload()["data"]!["reservations"]!.AsArray())!;
+        Assert.Equal(code, row["code"]!.GetValue<string>());
+        Assert.Equal(ReservationStatus.Cancelled, row["status"]!.GetValue<string>());
     }
 }

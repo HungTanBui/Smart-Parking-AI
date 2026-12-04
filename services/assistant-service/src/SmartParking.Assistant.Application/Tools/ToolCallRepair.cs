@@ -82,13 +82,20 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// asked something, or named a lot (review 02/12, C1): "gửi 2 tiếng ở bãi B hết bao nhiêu" stays the model's answer.
     /// </summary>
     /// <param name="earlier">The conversation before the current user message.</param>
-    public static LlmToolCall? UnfinishedReservation(ToolContext context, IReadOnlyList<LlmMessage> earlier)
+    public static LlmToolCall? UnfinishedReservation(ToolContext context, IReadOnlyList<LlmMessage> earlier, TaskSlots? slots = null)
     {
-        if (FollowedDraft(context, earlier) is { } last)
+        if (FollowedDraft(context, earlier, slots) is { } last)
             return new LlmToolCall($"server-reservation-{last.Id}", last.Name, last.Arguments.DeepClone().AsObject());
         // D-CM-03 (live 03/12): "khoan, đổi qua bãi xe ngoài trời B" after a draft got "Mình chưa làm được…" with no tool call →
         // that draft without its lot, so RepairAsync takes the lot from the user's words
         var folded = TextSearch.Fold(context.UserMessage);
+        if (CanAnswerLotChoice(folded, context.UserMessage) && AskedLot(earlier) is { } asked
+            && slots is { Flow: TaskFlow.Reservation, SideDraft: false, LotId: { Source: SlotSource.User } selected } && selected.Turn == slots.Turn)
+        {
+            var selectedArgs = asked.Arguments.DeepClone().AsObject();
+            selectedArgs["lot_id"] = selected.Value;
+            return new LlmToolCall($"server-reservation-{asked.Id}", asked.Name, selectedArgs);
+        }
         if (!LotNameAttemptRegex.IsMatch(folded) || !MovesLotRegex.IsMatch(folded) || QuestionRegex.IsMatch(folded) || IsDropOnly(context.UserMessage)
             || PreviousTurn(earlier).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") is not { } moved)
             return null;
@@ -106,18 +113,28 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             : null;
 
     /// <summary>The draft call of the previous turn when the current message only adds a car, a fuel or a time to it; else null.</summary>
-    private static LlmToolCall? FollowedDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier)
+    private static LlmToolCall? FollowedDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier, TaskSlots? slots = null)
     {
         var previousTurn = PreviousTurn(earlier);
         if (!previousTurn.Any(m => m.ToolName == "prepare_reservation")) return null;
 
         var message = context.UserMessage;
         var folded = TextSearch.Fold(message);
-        if (CancelRegex.IsMatch(folded) || QuestionRegex.IsMatch(folded) || NamesLotRegex.IsMatch(folded)) return null;
+        if (IsDropOnly(message) || QuestionRegex.IsMatch(folded)) return null;
+        var otherVehicle = ChangesDraftVehicle(folded, slots, previousTurn);
+        var day = DayMention.Find(message, context.Now);
+        if (CancelRegex.IsMatch(folded) && !otherVehicle && !(day is not null && MovesDraftDayRegex.IsMatch(folded))) return null;
+        var selectedVehicle = slots is { Flow: TaskFlow.Reservation, PlateVerified: true, Plate: { Source: SlotSource.User } vehicle }
+            && vehicle.Turn == slots.Turn && SlotUpdater.MentionsVehicleChoice(folded)
+            && previousTurn.LastOrDefault(m => m.ToolName == "prepare_reservation")?.ToolResult?["error_code"]?.GetValue<string>() == VehicleChoiceNeeded;
+        var selectedBoth = selectedVehicle && slots!.LotId is { Source: SlotSource.User } lot && lot.Turn == slots.Turn
+            && AskedLot(earlier) is not null;
+        if (!selectedBoth && NamesLotRegex.IsMatch(folded)) return null;
         var adds = PlateNumber.FindIn(message).Count > 0 || ElectricMention(message) is not null
-                   || DurationMention.FindStart(message, context.Now) is not null || DurationMention.Find(message) is not null
-                   || DayMention.Find(message, context.Now) is not null   // A-NR-26: "ngày mai" after the draft moves its day
-                   || NamesListedVehicle(folded, previousTurn);
+                   || DurationMention.FindStart(message, context.Now) is not null || DurationMention.FindFromNow(message, context.Now) is not null
+                   || DurationMention.Find(message) is not null
+                   || day is not null   // A-NR-26: "ngày mai" after the draft moves its day
+                   || otherVehicle || selectedVehicle || NamesListedVehicle(folded, previousTurn);
         return adds ? previousTurn.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation") : null;
     }
 
@@ -125,6 +142,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static LlmToolCall? AskedDraft(IReadOnlyList<LlmMessage> earlier) =>
         PreviousTurn(earlier).LastOrDefault(m => m.ToolName == "prepare_reservation") is { ToolResult: { } result } asked && result["error_code"] is not null
             ? PreviousTurn(earlier).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Id == asked.ToolCallId)
+            : null;
+
+    private static LlmToolCall? OfferedDraft(IReadOnlyList<LlmMessage> previousTurn) =>
+        previousTurn.LastOrDefault(m => m.ToolName == "prepare_reservation") is { } offered
+            && offered.ToolResult?["status"]?.GetValue<string>() == "awaiting_user_confirmation"
+            ? previousTurn.SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation" && c.Id == offered.ToolCallId)
             : null;
 
     /// <summary><see cref="AskedDraft"/> when its question asked for the lot (no lot, or a choice of lots); else null.</summary>
@@ -163,6 +186,12 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     // "đổi sang mai", "thay xe khác", "thôi lấy xe kia", "nhầm, bãi B": a change of mind about the draft just made
     // Only with what changes after it: "đợi chút" (doi), "chuyển khoản", "mình thấy ok" (thay) are not corrections (re-review)
     private static readonly Regex ChangeRegex = new(@"\b(?:(?:doi|chuyen|thay)\s+(?:sang|thanh|qua|lai|xe|bai|gio|ngay|bang)|sua|nham|lay xe)\b", RegexOptions.Compiled);
+    private static readonly Regex MovesDraftDayRegex = new(@"^(?:(?:a|thoi|khoan)[\s,]+)*(?:doi|chuyen)\s+(?:sang|qua|thanh)\b", RegexOptions.Compiled);
+
+    private static bool ChangesDraftVehicle(string folded, TaskSlots? slots, IReadOnlyList<LlmMessage> previousTurn) =>
+        slots is { Flow: TaskFlow.Reservation, DraftId: not null, PlateVerified: true, Plate: not null }
+        && SlotUpdater.NamesOtherVehicle(folded)
+        && OfferedDraft(previousTurn) is not null;
 
     /// <summary>
     /// The current message corrects the draft of the previous turn (an added car/time, or "đổi/thay/lấy xe…"): a new draft made now
@@ -170,10 +199,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     /// </summary>
     /// <param name="context">The current user message and time.</param>
     /// <param name="earlier">The conversation before the current user message.</param>
-    public static bool CorrectsPreviousDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier) =>
+    public static bool CorrectsPreviousDraft(ToolContext context, IReadOnlyList<LlmMessage> earlier, TaskSlots? slots = null) =>
         TextSearch.Fold(context.UserMessage) is var folded
         && (ChangeRegex.IsMatch(folded) && PreviousTurn(earlier).Any(m => m.ToolName == "prepare_reservation")
-            || (FollowedDraft(context, earlier) is not null && !(AnotherRegex.IsMatch(folded) && PlateNumber.FindIn(context.UserMessage).Count > 0)));
+            || (FollowedDraft(context, earlier, slots) is not null && !(AnotherRegex.IsMatch(folded) && PlateNumber.FindIn(context.UserMessage).Count > 0)));
 
     /// <summary>
     /// Times of the request being drafted: <see cref="CurrentRequest"/> without earlier side questions ("gửi 3 tiếng ở bãi A hết bao
@@ -247,6 +276,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
     private static readonly Regex ListsVehiclesRegex = new(@"\b(?:xe nao|nhung xe|liet ke|danh sach xe|bao nhieu xe|xe cua toi|xem xe)\b", RegexOptions.Compiled);
     private static readonly Regex NamesLotRegex = new(@"\b(?:bai|dat)\b", RegexOptions.Compiled);
 
+    private static bool CanAnswerLotChoice(string folded, string? message) =>
+        !QuestionRegex.IsMatch(folded) && !ExplicitBrowseRegex.IsMatch(folded) && !IsDropOnly(message) && !DirectionsGuard.AsksTravelOnly(message);
+
     private static string PlateKey(string plate) => string.Concat(plate.Where(char.IsAsciiLetterOrDigit)).ToUpperInvariant();
 
     /// <summary>Repairs tool arguments using the user's words and verified backend data.</summary>
@@ -273,7 +305,11 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
 
         // 1a. "Bãi gần F-Town 1" but the model searches around the user's GPS → search around that landmark instead.
         //     Model v6 was trained before the landmark directory existed, so it reads "gần <place>" as "near me".
-        if (call.Name == "search_nearby_parking_lots" && ParkingLots.Landmarks.Find(context.UserMessage) is { } landmark)
+        var foldedInput = TextSearch.Fold(context.UserMessage);
+        var resolvedUserLotThisTurn = slots is { Flow: TaskFlow.Reservation, LotId: { Source: SlotSource.User } userLot }
+            && userLot.Turn == slots.Turn && !ExplicitBrowseRegex.IsMatch(foldedInput) && !QuestionRegex.IsMatch(foldedInput)
+            && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage);
+        if (call.Name == "search_nearby_parking_lots" && !resolvedUserLotThisTurn && ParkingLots.Landmarks.Find(context.UserMessage) is { } landmark)
         {
             var args = new JsonObject { ["area_keyword"] = landmark.Name };
             if (call.Arguments["only_available"] is { } onlyAvailable) args["only_available"] = onlyAvailable.DeepClone();
@@ -290,8 +326,9 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         // 1b'. "Đặt chỗ ở bãi A, 51G-12345, 17g đến 21h" (or "từ 5g đến 7g" after a draft) but the model lists the vehicles and
         //      asks which car (QA 02/12, H and E) → the draft itself; the server fills lot, car and hours from the user's words.
         var before = BeforeCurrentMessage(history);
-        var followed = FollowedDraft(context, before);
+        var followed = FollowedDraft(context, before, slots);
         var folded = TextSearch.Fold(context.UserMessage);
+        var changesVehicle = ChangesDraftVehicle(folded, slots, PreviousTurn(before));
         // QA r3: "vé tháng của mình còn hạn không" went to get_my_account, which the Backend does not serve
         if (call.Name == "get_my_account" && MonthlyPassRegex.IsMatch(folded))
             return new(call with { Name = "get_my_monthly_passes", Arguments = [] }, NoLots,
@@ -312,9 +349,35 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             && PreviousTurn(before).Any(m => m.ToolName == "prepare_reservation") && LotNameAttemptRegex.IsMatch(folded)
             && MovesLotRegex.IsMatch(folded) && !QuestionRegex.IsMatch(folded) && !IsDropOnly(context.UserMessage))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, "get_my_reservations → prepare_reservation (the user moves the draft)");
+
+        // Looking up "bãi B đi" after a draft must keep the booking open until the user picks one of the lots that share the name.
+        if (call.Name is "get_parking_lots" or "prepare_reservation" && context.UserId is not null && !draftedThisTurn
+            && slots is { Flow: TaskFlow.Reservation, SideDraft: false, DraftId: not null }
+            && LotNameAttemptRegex.IsMatch(folded) && CanAnswerLotChoice(folded, context.UserMessage)
+            && OfferedDraft(PreviousTurn(before)) is { } openDraft)
+        {
+            if (slots is { Asked: AskedSlot.Lot, LotCandidates.Count: > 1 } && await LotsAsync(ct) is { } catalog
+                && slots.LotCandidates.Select(id => catalog.FirstOrDefault(l => l.Id == id)).OfType<ParkingLotInfo>().ToList() is { Count: > 1 } choices)
+            {
+                var args = openDraft.Arguments.DeepClone().AsObject();
+                args.Remove("lot_id");
+                return new(call with { Name = "prepare_reservation", Arguments = args }, NoLots, AskWhichLot(choices, context),
+                    "prepare_reservation asks which lot matches the requested change");
+            }
+
+            if (call.Name == "get_parking_lots" && MovesLotRegex.IsMatch(folded) && slots.LotId is { Source: SlotSource.User } named
+                && named.Turn == slots.Turn && ToolGrounding.LotId(openDraft.Arguments) != named.Value)
+            {
+                var args = openDraft.Arguments.DeepClone().AsObject();
+                args["lot_id"] = named.Value;
+                (call, note) = (call with { Name = "prepare_reservation", Arguments = args }, "get_parking_lots → prepare_reservation (the user changes the lot)");
+            }
+        }
+
         // Convert lot lookups during a booking turn to prepare_reservation unless the user asked to browse or asked travel distance.
         if (call.Name is "get_parking_lots" or "search_nearby_parking_lots" && context.UserId is not null && !draftedThisTurn
-            && (followed is not null || (IsBookingRequest(folded) && !BrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))
+            && (followed is not null || resolvedUserLotThisTurn
+                || (IsBookingRequest(folded) && !ExplicitBrowseRegex.IsMatch(folded) && !Assistant.DirectionsGuard.AsksTravelOnly(context.UserMessage))))
             (call, note) = (call with { Name = "prepare_reservation", Arguments = [] }, $"{call.Name} → prepare_reservation (the user is booking)");
         // N-33 (live 03/12): "xe 30H-777.04" answering the draft's car/lot question went to find_my_car 5 times in a row
         if (call.Name == "find_my_car" && context.UserId is not null && !draftedThisTurn && AskedDraft(before) is not null
@@ -439,7 +502,7 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 Join(note, $"{call.Name} → prepare_reservation (the user corrects the draft's time)"));
 
         // 2c. "bây giờ đến 6h sáng mai" → start now, until that clock time ("baygio den 6h sangmai" became 18:00–19:00, 02/12).
-        if (fromNow is { } untilThen && call.Name is "prepare_reservation" or "estimate_parking_fee" && call.Arguments["duration_minutes"] is not null)
+        if (fromNow is { } untilThen && (call.Name == "prepare_reservation" || (call.Name == "estimate_parking_fee" && call.Arguments["duration_minutes"] is not null)))
         {
             var args = call.Arguments.DeepClone().AsObject();
             if (call.Name == "prepare_reservation") args["start_time"] = $"{untilThen.Start:yyyy-MM-dd'T'HH:mm}";
@@ -471,10 +534,10 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             var givenStart = new ToolArguments(args).GetDateTime("start_time");
             var times = CurrentTimes(history);
             var earlierTimes = BeforeCurrentMessage(times);
-            var earlierStart = LatestUserValue(earlierTimes, m => DurationMention.FindStart(m, context.Now));
+            var (earlierStart, earlierFromNow, fromNowKeptDuration) = LatestEarlierStart(earlierTimes, context.UserMessage, context.Now);
             var earlierPart = earlierTimes.Where(m => m.IsUserText).Select(m => DurationMention.PartOfDay(m.Text)).LastOrDefault(p => p != "");
             var currentStart = DurationMention.FindStart(context.UserMessage, context.Now, earlierStart ?? givenStart, earlierPart);
-            var saidStart = currentStart ?? (givenStart is null ? earlierStart : null);
+            var saidStart = currentStart ?? earlierFromNow?.Start ?? (givenStart is null ? earlierStart : null);
             // The last draft's start keeps "tối" once the turn that said it left the history window (live 02/12): only an exact repeat
             if (BeforeCurrentMessage(CurrentRequest(history)).SelectMany(m => m.ToolCalls).LastOrDefault(c => c.Name == "prepare_reservation")
                     is { } requestDraft && new ToolArguments(requestDraft.Arguments).GetDateTime("start_time") is { } draftStart
@@ -485,12 +548,14 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
                 && !(givenStart is not null && DayMention.HasNumericDate(context.UserMessage)))
                 args["start_time"] = $"{stated:yyyy-MM-dd'T'HH:mm}";
             // Drop model-invented start_time when no user message in the current request stated a start or carried it from a draft.
-            var hasFromNow = times.Any(m => m.IsUserText && DurationMention.FindFromNow(m.Text, context.Now) is not null);
+            var hasFromNow = earlierFromNow is not null;
             var anyStart = currentStart is not null || earlierStart is not null || hasFromNow
                 || times.Any(m => m.IsUserText && NowRegex.IsMatch(TextSearch.Fold(m.Text))) || inherited?.Arguments["start_time"] is not null;
             if (!anyStart) args.Remove("start_time");
             var earlierMinutes = LatestUserValue(times, DurationMention.Find);
-            if (args["duration_minutes"] is null && earlierMinutes is not null)
+            if (currentStart is null && earlierFromNow is { } fromNowStay && fromNowKeptDuration)
+                args["duration_minutes"] = fromNowStay.Minutes;
+            else if (args["duration_minutes"] is null && earlierMinutes is not null)
                 args["duration_minutes"] = earlierMinutes;
             // Drop model-invented duration_minutes when no user message in the current request stated a duration/end or carried it from a draft.
             var anyDuration = earlierMinutes is not null || hasFromNow || inherited?.Arguments["duration_minutes"] is not null;
@@ -567,16 +632,32 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         // 3g. Slot design step 3: what an earlier turn settled but the history window or the model dropped. Only empty arguments are
         //     filled, only from values the user or the Backend gave (a model guess never fills itself), never for a side draft
         //     ("thêm xe … nữa" keeps its own words), and a start already past is left for BookingQuestion to ask.
+        //     An explicit shift of the current draft updates both values: its offset is not a new stay length.
         if (call.Name == "prepare_reservation" && slots is { Flow: TaskFlow.Reservation, SideDraft: false })
         {
             var args = call.Arguments.DeepClone().AsObject();
             var read = new ToolArguments(args);
             var filled = new List<string>();
-            if (read.GetInt("lot_id") is null && slots.LotId is { Source: not SlotSource.Model } lotSlot)
+            if (slots.LotId is { Source: not SlotSource.Model } lotSlot
+                && (read.GetInt("lot_id") is null || (read.GetInt("lot_id") != lotSlot.Value
+                    && lotSlot is { Source: SlotSource.User } && lotSlot.Turn == slots.Turn && AskedLot(before) is not null)))
                 (args["lot_id"], filled) = (lotSlot.Value, [.. filled, "lot_id"]);
             if (string.IsNullOrWhiteSpace(read.GetString("plate_number")) && slots.Plate is { Source: not SlotSource.Model } plateSlot)
                 (args["plate_number"], filled) = (plateSlot.Value, [.. filled, "plate_number"]);
-            if (read.GetDateTime("start_time") is null && !slots.StartNow && slots.Start is { Source: not SlotSource.Model }
+            if (fromNow is null && slots is { DraftId: not null, StartNow: false, Date.Source: not SlotSource.Model, Start.Source: not SlotSource.Model }
+                && slots.DurationMinutes is not { Source: SlotSource.Model } && slots.End is not { Source: SlotSource.Model }
+                && ShiftMention.Find(context.UserMessage) is { } shift
+                && (shift.Kind == ShiftMention.Kind.Extend
+                    ? slots.DurationMinutes?.Turn == slots.Turn || slots.End?.Turn == slots.Turn
+                    : slots.Start.Turn == slots.Turn)
+                && slots.StartAt is { } shiftedStart && slots.StayMinutes is { } shiftedStay)
+            {
+                if (read.GetDateTime("start_time") != shiftedStart)
+                    (args["start_time"], filled) = ($"{shiftedStart:yyyy-MM-dd'T'HH:mm}", [.. filled, "start_time"]);
+                if (read.GetInt("duration_minutes") != shiftedStay)
+                    (args["duration_minutes"], filled) = (shiftedStay, [.. filled, "duration_minutes"]);
+            }
+            else if (read.GetDateTime("start_time") is null && !slots.StartNow && slots.Start is { Source: not SlotSource.Model }
                 && slots.StartAt is { } slotStart && slotStart > context.Now)
                 (args["start_time"], filled) = ($"{slotStart:yyyy-MM-dd'T'HH:mm}", [.. filled, "start_time"]);
             if (read.GetInt("duration_minutes") is null && slots.StayMinutes is { } slotStay
@@ -618,6 +699,26 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
             {
                 if (!PlateNumber.AreEqual(typedReg.PlateNumber, plate)) call = WithPlate(call, typedReg.PlateNumber);
                 plateVerified = true;
+            }
+            else if (slots is { Asked: AskedSlot.Vehicle, PlateCandidates.Count: > 0 } && SlotUpdater.MentionsVehicleChoice(folded))
+            {
+                var offered = slots.PlateCandidates.Select(Registered).OfType<VehicleInfo>().ToList();
+                return new(call, NoLots, AskWhichVehicle(offered), Join(note, "vehicle choice was not resolved → repeat the offered choices"));
+            }
+            else if ((changesVehicle || SlotUpdater.MentionsVehicleChoice(folded))
+                     && slots is { PlateVerified: true, Plate: { Source: SlotSource.User } selected } && selected.Turn == slots.Turn
+                     && Registered(selected.Value) is { } verifiedChoice)
+            {
+                if (!PlateNumber.AreEqual(verifiedChoice.PlateNumber, plate))
+                    (call, note) = (WithPlate(call, verifiedChoice.PlateNumber), Join(note, "plate_number taken from the user's verified vehicle choice"));
+                plateVerified = true;
+            }
+            else if (changesVehicle && slots?.Plate is { } current)
+            {
+                var others = vehicles.Where(v => !PlateNumber.AreEqual(v.PlateNumber, current.Value)).ToList();
+                var question = others.Count > 0 ? AskWhichVehicle(others)
+                    : ToolResult.Error("MISSING_FIELDS", "mình không thấy xe đã đăng ký nào khác để đổi bản nháp.");
+                return new(call, NoLots, question, Join(note, "other vehicle was not uniquely selected → ask back"));
             }
             else if (NamedVehicles(context.UserMessage, vehicles) is { Count: > 0 } namedByModel)
             {
@@ -755,6 +856,26 @@ public sealed class ToolCallRepair(IParkingBackendClient backend, ILogger<ToolCa
         if (BookingQuestion(call, context, askLot, askVehicle, namedLot, plateVerified) is { } ask)
             return new(call, NoLots, ask, note, plateVerified);
         return new(call, grounded, Note: note, PlateVerified: plateVerified, TimesFromSlots: TimesFromSlots(call, slots));
+    }
+
+    private static (DateTimeOffset? FixedStart, (DateTimeOffset Start, int Minutes)? FromNow, bool FromNowKeptDuration) LatestEarlierStart(
+        IReadOnlyList<LlmMessage> earlierTimes, string? currentMessage, DateTimeOffset now)
+    {
+        var userMsgs = earlierTimes.Where(m => m.IsUserText).ToList();
+        for (var i = userMsgs.Count - 1; i >= 0; i--)
+        {
+            if (DurationMention.FindFromNow(userMsgs[i].Text, now) is { } fn)
+            {
+                var hasLaterDurationOrEnd = userMsgs.Skip(i + 1).Select(m => m.Text).Append(currentMessage)
+                    .Any(t => DurationMention.Find(t) is not null
+                              || DurationMention.FindEnd(t) is not null
+                              || ClockMention.FindEnd(t) is { Ambiguous: false });
+                return (null, fn, !hasLaterDurationOrEnd);
+            }
+            if (DurationMention.FindStart(userMsgs[i].Text, now) is { } fs)
+                return (fs, null, false);
+        }
+        return (null, null, false);
     }
 
     /// <summary>The draft's start and length are exactly the ones the user stated, kept in the slots (S1: no history check needed).</summary>
