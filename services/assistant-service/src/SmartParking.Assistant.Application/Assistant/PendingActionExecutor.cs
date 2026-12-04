@@ -38,7 +38,7 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
         var result = await backend.CreateReservationAsync(action.UserId, action.Reservation!, ct);
         if (result.ErrorCode == PolicyNotAccepted)
         {
-            // Consent stays the user's own click on the booking page: Navi points there and keeps the draft for after it
+            // Consent stays the user's own tick in the chat card (or on the booking page): Navi asks for it and keeps the draft for after it
             var lotId = action.Reservation!.LotId;
             var policyLot = await backend.GetParkingLotAsync(lotId, ct)
                             ?? (await backend.GetParkingLotsAsync(ct)).FirstOrDefault(l => l.Id == lotId);
@@ -47,8 +47,8 @@ public sealed class PendingActionExecutor(IParkingBackendClient backend, ILogger
                     "Chưa đặt được chỗ: bãi này yêu cầu bạn đọc và đồng ý chính sách bãi đỗ trước khi đặt. Sau khi bạn đồng ý chính sách " +
                     "ở bước đặt chỗ của bãi, nhắn \"đặt lại\" để mình hiện lại bản nháp này nhé.", result.ErrorCode, []);
             return new PendingActionOutcome(false,
-                $"Chưa đặt được chỗ: bãi {policyLot.Name} yêu cầu bạn đọc và đồng ý chính sách bãi đỗ trước khi đặt. Bạn mở trang đặt chỗ của bãi, " +
-                "đọc chính sách và đánh dấu \"Tôi đã đọc và đồng ý chính sách bãi đỗ\", rồi quay lại nhắn \"đặt lại\" để mình hiện lại bản nháp này nhé.",
+                $"Chưa đặt được chỗ: bãi {policyLot.Name} yêu cầu bạn đọc và đồng ý chính sách bãi đỗ trước khi đặt. Bạn đọc chính sách ngay bên dưới, " +
+                "đánh dấu \"Tôi đã đọc và đồng ý chính sách bãi đỗ\" rồi bấm \"Đồng ý và tiếp tục đặt chỗ\", mình sẽ hiện lại bản nháp để bạn xác nhận nhé.",
                 result.ErrorCode, [AssistantAction.OpenLotPolicy(policyLot)]);
         }
         if (result.ErrorCode == ActiveReservationExists)
