@@ -32,6 +32,15 @@ public class PolicyRetrieverTests
     }
 
     [Fact]
+    public void Late_arrival_returns_the_confirmed_reservation_end_time_rule()
+    {
+        var top = retriever.Search(null, "đến trễ bao lâu thì bị mất chỗ đã đặt", Today)[0];
+
+        Assert.Equal("policy.reservation", top.DocKey);
+        Assert.Contains("giờ kết thúc ghi trên đơn", top.Content);
+    }
+
+    [Fact]
     public void Topic_fallback_returns_every_section()
     {
         Assert.Equal(PolicyCorpus.LoadEmbedded().Where(c => c.Topic == "privacy"), retriever.Search("privacy", "xyzzy", Today));

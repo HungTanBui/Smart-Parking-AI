@@ -17,6 +17,12 @@ public static partial class GuestBooking
     [GeneratedRegex(@"\b(?:gia|phi|bao nhieu|tien)\b")]
     private static partial Regex AskedPrice();
 
+    [GeneratedRegex(@"\b(?:da\s+)?(?:dua|gui|nhap|go|noi|cung cap)\s+bien so\b")]
+    private static partial Regex AlreadyGavePlate();
+
+    [GeneratedRegex(@"^\s*(?:xe|bien so(?: xe)?)?\s*(?:(?:nhe|nha|a|vay)\s*)?[.!]*$")]
+    private static partial Regex OnlyPlateContext();
+
     // Guests asking how or where to sign in need direct UI instructions instead of a generic model reply
     [GeneratedRegex(@"\b(?:(?:dang nhap|login|sign in)\s+(?:o dau|cho nao|(?:nhu )?the nao|bang cach nao|ra sao|sao|kieu gi|bang gi)|" +
                     @"(?:lam sao|cach nao|o dau|cho nao)\s+(?:de\s+)?(?:dang nhap|login|sign in)|" +
@@ -45,6 +51,9 @@ public static partial class GuestBooking
         "Đặt chỗ hoặc huỷ chỗ cần tài khoản, bạn đăng nhập giúp mình nhé. " +
         "Trong lúc đó mình vẫn xem được bãi còn chỗ, bảng giá và đường đi cho bạn.";
 
+    public const string PlateFollowUpReply =
+        "Bạn vẫn cần đăng nhập để mình kiểm tra xe thuộc tài khoản của bạn và tạo đặt chỗ. Biển số thôi chưa đủ để tạo đơn nhé.";
+
     public const string SignInReply =
         "Bạn bấm nút **Đăng nhập** trên thanh điều hướng hoặc vào trang /login để đăng nhập tài khoản SPACEIN nhé. " +
         "Sau khi đăng nhập, mình có thể xem xe, vé tháng và hỗ trợ đặt chỗ cho bạn.";
@@ -57,13 +66,17 @@ public static partial class GuestBooking
     public static string? Answer(string message, ToolContext context) => Answer(message, context.IsAuthenticated);
 
     /// <summary>The reply, or null when the user is signed in or the message does not need an account.</summary>
-    public static string? Answer(string message, bool isAuthenticated)
+    public static string? Answer(string message, bool isAuthenticated, bool previousBookingHint = false)
     {
         if (isAuthenticated) return null;
         var folded = TextSearch.Fold(message);
         if (AskedSignIn().IsMatch(folded)) return SignInReply;
         if (AskedViewBookings().IsMatch(folded) && !AskedCancel().IsMatch(folded)) return AccountReply;
         if (AskedBooking().IsMatch(folded) && !AskedPrice().IsMatch(folded)) return Reply;
+        if (previousBookingHint && !AskedPrice().IsMatch(folded)
+            && (AlreadyGavePlate().IsMatch(folded) || (PlateNumber.FindIn(message) is [var plate]
+                && OnlyPlateContext().IsMatch(TextSearch.Fold(message.Replace(plate, " ", StringComparison.Ordinal))))))
+            return PlateFollowUpReply;
         return AskedAccount().IsMatch(folded) ? AccountReply : null;
     }
 }

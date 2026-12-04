@@ -104,6 +104,35 @@ public static partial class ReplyGuard
     public const string ConfirmWithButtonReply =
         "Bạn bấm nút **Xác nhận** trên bản nháp để mình thực hiện nhé. Mình chỉ đặt hoặc huỷ chỗ khi bạn bấm nút đó.";
 
+    public const string BookingDraftHelpReply =
+        "Đây là bản nháp để bạn kiểm tra. Mình chưa tạo đặt chỗ và chưa trừ tiền cho bản nháp này. " +
+        "Bạn bấm **Xác nhận** trên thẻ để tạo đặt chỗ rồi làm theo hướng dẫn thanh toán nhé.";
+
+    [GeneratedRegex(@"^(?:(?:ua|the|vay|gio|bay gio)\s+)*(?:sao vay|la sao|tru tien(?:\s+luon)?\s+(?:chua|khong)|lam sao (?:de )?dat(?:\s+cho)?)$")]
+    private static partial Regex BookingDraftHelp();
+
+    public static bool AsksAboutBookingDraft(string message) =>
+        BookingDraftHelp().IsMatch(TextSearch.Fold(message).Trim().TrimEnd('?', '.', '!', ',').Trim());
+
+    [GeneratedRegex(@"^(?:ok|oke|okay|duoc|sao cung duoc|bai nao cung duoc)(?:\s+(?:nhe|nha|a|vay))*$")]
+    private static partial Regex VagueLotAnswer();
+
+    [GeneratedRegex(@"^(?:(?:khi|luc) nao\s+)?ranh(?:\s+(?:moi|thi|toi|minh|tui|em|qua|toi|gui|do|xe))*$")]
+    private static partial Regex VagueTimeAnswer();
+
+    public static string? RepeatBookingQuestion(TaskSlots slots, string message)
+    {
+        if (slots.Flow != TaskFlow.Reservation) return null;
+        var folded = TextSearch.Fold(message).Trim().TrimEnd('?', '.', '!', ',').Trim();
+        return slots.Asked switch
+        {
+            AskedSlot.Lot when VagueLotAnswer().IsMatch(folded) => "Bạn muốn gửi ở bãi nào? Bạn cho mình tên bãi hoặc khu vực cụ thể nhé.",
+            AskedSlot.Start or AskedSlot.EndOrDuration when VagueTimeAnswer().IsMatch(folded) =>
+                "Bạn muốn gửi từ mấy giờ đến mấy giờ? Bạn cho mình khung giờ cụ thể để mình soạn bản nháp nhé.",
+            _ => null
+        };
+    }
+
     /// <summary>A replaced reply must not hide a draft the turn did create: the Confirm card is still on screen.</summary>
     /// <param name="summaries">The one-line summaries of the pending drafts the turn created.</param>
     /// <returns>A reply listing the drafts as a bullet list and asking the user to press Confirm.</returns>
@@ -190,11 +219,11 @@ public static partial class ReplyGuard
     private static readonly HashSet<string> QuestionCodes =
     [
         ToolCallRepair.VehicleChoiceNeeded, ToolCallRepair.AmbiguousLot, ToolCallRepair.PlateDidYouMean,
-        "START_IN_PAST", "MISSING_FIELDS", ToolCallRepair.BookingIdUnknown, "VEHICLE_NOT_OWNED"
+        "START_IN_PAST", "MISSING_FIELDS", ToolCallRepair.BookingIdUnknown, "VEHICLE_NOT_OWNED", GetMyReservationsTool.NotFound
     ];
 
     /// <summary>
-    /// The turn only asked the user to pick a car, a lot or a valid time → that question word for word (null otherwise). Live run
+    /// The turn only asked for booking details or returned a private booking lookup error → use the server's wording (null otherwise). Live run
     /// 02/12: the model reworded it as "Rất tiếc, …" though nothing failed, and dropped the slots the question repeats back.
     /// </summary>
     /// <param name="turnResults">Every tool result of the turn: only when all of them asked has the model no data of its own to say.</param>

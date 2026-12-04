@@ -172,4 +172,38 @@ public class AccountQuestionTests
         Assert.Equal(("open_payment", "Thanh toán", null, 1, "RES-20261111-000003"), (action.Type, action.Label, action.Url, action.LotId, action.Detail));
         Assert.Equal("3", AssistantAction.OpenPayment(reservation with { Code = null }).Detail);   // the mock has no booking code
     }
+
+    [Theory]
+    [InlineData("tôi muốn huỷ vé")]
+    [InlineData("tôi muốn huỷ yêu cầu đặt trước đó")]
+    public async Task Confirmed_booking_cancellation_guides_to_booking_history_with_action(string message)
+    {
+        var answer = await Ask(message, backend: Mock);
+
+        Assert.NotNull(answer);
+        Assert.Contains("đã được đặt", answer!.Reply);
+        Assert.Contains("Lịch sử đặt chỗ", answer.Reply);
+        Assert.NotNull(answer.Action);
+        Assert.Equal("open_bookings", answer.Action!.Type);
+    }
+
+    [Theory]
+    [InlineData("huỷ vé tháng")]
+    [InlineData("huỷ đặt chỗ có được hoàn tiền không?")]
+    public async Task Monthly_pass_and_cancellation_policy_questions_are_not_intercepted(string message) =>
+        Assert.Null(await Ask(message, backend: Mock));
+
+    [Fact]
+    public async Task Unpaid_pending_hold_keeps_in_chat_cancellation_draft_flow()
+    {
+        var now = DateTimeOffset.Now;
+        var backend = StubBackend.Over(Mock,
+            (nameof(IParkingBackendClient.GetRecentReservationsAsync), _ => Task.FromResult<IReadOnlyList<ReservationInfo>>(
+            [
+                new(7, "51K-123.45", 1, "Bãi A", "A01", now.AddHours(1), now.AddHours(3), now.AddMinutes(10), ReservationStatus.PendingPayment, false, 40_000)
+                { Code = "RES-PENDING-7" }
+            ])));
+
+        Assert.Null(await Ask("tôi muốn huỷ vé", backend: backend));
+    }
 }

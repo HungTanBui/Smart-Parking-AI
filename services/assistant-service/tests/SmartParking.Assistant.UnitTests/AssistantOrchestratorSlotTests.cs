@@ -188,4 +188,42 @@ public partial class AssistantOrchestratorTests
         Assert.Equal(20, draft.StartTime.ToVietnam().Hour);
         Assert.True(draft.DurationMinutes is > 0 and <= 180);
     }
+
+    [Fact]
+    public async Task Multi_turn_from_now_until_morning_keeps_now_start_and_morning_end_after_location_retry()
+    {
+        var lateNight = new DateTimeOffset(2026, 12, 4, 2, 3, 0, TimeSpan.FromHours(7));
+        using var _ = VietnamTime.TravelTo(lateNight);
+        var gps = new GeoPoint(10.80, 106.72);
+        var backend = DraftingBackend(BookingMultiTurnTests.Vf8, BookingMultiTurnTests.Camry);
+        var (orch, llm, _, _) = BuildOrchestrator(backend);
+        llm.Enqueue(
+            QueueLlm.Calls(("prepare_reservation", "{}")),
+            QueueLlm.Calls(("search_nearby_parking_lots", "{}")),
+            QueueLlm.Text("Mình chưa biết gần nhất ở đâu."),
+            QueueLlm.Calls(("prepare_reservation", "{}")),
+            QueueLlm.Calls(("search_nearby_parking_lots", "{}")),
+            QueueLlm.Text("Mình đã soạn bản nháp tới 09:00."));
+
+        Task<AssistantTurnResult> Say(string msg, GeoPoint? loc = null) => orch.ChatAsync(
+            new ChatTurnInput(ConversationId: "conv-fromnow-retry", Message: msg, Channel: AssistantChannel.Text, Location: loc),
+            CancellationToken.None);
+
+        var t1 = await Say("Đặt chỗ trước giúp mình");
+        Assert.Contains("xe nào", t1.Reply);
+
+        var convId = t1.ConversationId;
+        Task<AssistantTurnResult> Continue(string msg, GeoPoint? loc = null) => orch.ChatAsync(
+            new ChatTurnInput(ConversationId: convId, Message: msg, Channel: AssistantChannel.Text, Location: loc),
+            CancellationToken.None);
+
+        await Continue("xe điện, bãi gần nhấc, bây giờ đến 9h sang");
+        await Continue("đã bật định vị, tiếp tục đặt chỗ", gps);
+        var final = await Continue("bãi gần đây nhất", gps);
+
+        var draft = Assert.Single(final.PendingActions, p => p.Reservation is not null).Reservation!;
+        Assert.Equal("51K-999.88", draft.PlateNumber);
+        Assert.Equal("2026-12-04T02:05", $"{draft.StartTime.ToVietnam():yyyy-MM-dd'T'HH:mm}");
+        Assert.Equal("2026-12-04T09:00", $"{draft.StartTime.AddMinutes(draft.DurationMinutes).ToVietnam():yyyy-MM-dd'T'HH:mm}");
+    }
 }

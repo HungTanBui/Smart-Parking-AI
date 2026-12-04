@@ -21,6 +21,9 @@ public sealed record ParkingLotInfo(
     public bool SpotsUnknown { get; init; }
     public bool IsFull => !SpotsUnknown && AvailableSpots <= 0;
 
+    public decimal? HeightLimitMeters { get; init; }
+    public bool OperatingHoursKnown { get; init; } = true;
+
     /// <summary>Tariffs that don't fit "rate per hour" (e.g. "30.000đ / 90 phút đầu, sau đó 10.000đ/giờ"); null = HourlyRate/OvernightRate say it all.</summary>
     public string? PriceNote { get; init; }
     public string? OvernightNote { get; init; }

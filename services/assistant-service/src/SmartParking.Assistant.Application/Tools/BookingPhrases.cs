@@ -14,6 +14,8 @@ internal static class BookingPhrases
 
     // "tìm bãi", "xem bãi", "chỉ/dẫn đường", "thông tin bãi": a lookup the user asks for, not the lot answering a draft
     internal static readonly Regex BrowseRegex = new(@"\b(?:tim|xem|chi duong|dan duong|thong tin|danh sach|gan)\b", RegexOptions.Compiled);
+    // Inside an active booking flow, "gần" ("bãi gần nhất", "bãi gần F-Town 1") selects a lot for the reservation rather than browsing
+    internal static readonly Regex ExplicitBrowseRegex = new(@"\b(?:tim|xem|chi duong|dan duong|thong tin|danh sach)\b", RegexOptions.Compiled);
 
     // Only drop words, so "huỷ đặt chỗ ABC123" (cancel a real reservation) and "thôi đặt đi" (go ahead) are never a dropped draft
     internal static readonly Regex DropOnlyRegex = new(@"^(?:(?:thoi|khoi|huy|bo|qua|di|(?:khong|ko|k|hok|hong) (?:dat|can)|khong|ko|k|hok|nua|nhe|nha|a|ah|vay|the|thi|minh|em|toi|ok|oke)\s*)+$", RegexOptions.Compiled);
