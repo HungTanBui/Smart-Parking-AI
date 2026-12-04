@@ -31,6 +31,17 @@ public class PolicyRetrieverTests
         Assert.Empty(retriever.Search(null, "xe tôi bị trầy xước ai bồi thường", Today));
     }
 
+    [Theory]
+    [InlineData("chính sách của spacein")]
+    [InlineData("các chính sách")]
+    [InlineData("quy định chung")]
+    public void General_policy_question_returns_one_section_per_document(string question)
+    {
+        var hits = retriever.Search(null, question, Today);
+        Assert.Equal(9, hits.Count);
+        Assert.Equal(9, hits.Select(h => h.DocKey).Distinct().Count());
+    }
+
     [Fact]
     public void Late_arrival_returns_the_confirmed_reservation_end_time_rule()
     {
