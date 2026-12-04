@@ -15,8 +15,16 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
     private static readonly HashSet<string> Stopwords = ["la", "va", "cua", "co", "khong", "ko", "thi", "toi", "minh", "ban", "duoc", "nhu", "nao", "gi", "nhieu", "o", "a", "nhe", "vay", "de", "khi", "neu", "mot", "cac", "nhung", "voi", "tai", "den", "xe", "bi", "ai"];
     // Policy sections are short and all repeat their document title, so strong length normalisation lets one-line sections outrank the rule.
     private const double LengthNormalisation = 0.3;
+    // A question made only of these words ("chính sách của SPACEIN", "các quy định") names no topic: it wants the overview.
+    private static readonly HashSet<string> OverviewWords = ["chinh", "sach", "quy", "dinh", "dieu", "khoan", "spacein", "he", "thong", "tat", "ca", "liet", "ke", "xem", "gom", "ap", "dung", "hien", "hanh", "chung", "cho", "biet", "noi"];
     public PolicyRetriever() : this(PolicyCorpus.LoadEmbedded()) { }
     public bool HasCorpus => chunks.Count > 0;
+
+    private static bool IsOverviewQuestion(string? query)
+    {
+        var tokens = Tokens(query);
+        return tokens.Length > 0 && tokens.All(OverviewWords.Contains) && tokens.Any(t => t is "sach" or "dinh" or "khoan");
+    }
 
     private static string[] Tokens(string? text) => Regex.Split(TextSearch.Fold(text), @"[^\p{L}\p{Nd}]+")
         .Where(t => t.Length >= 2 && !Stopwords.Contains(t)).ToArray();
@@ -40,6 +48,8 @@ public sealed class PolicyRetriever(IReadOnlyList<PolicyChunk> chunks) : IPolicy
         var knownTopic = topic is not null && Topics.Contains(topic);
         var candidates = Current(today).Where(c => !knownTopic || c.Topic == topic).ToArray();
         if (candidates.Length == 0) return [];
+        if (!knownTopic && IsOverviewQuestion(query))
+            return candidates.GroupBy(c => c.DocKey).Select(g => g.First()).ToArray();
         if (!knownTopic)
         {
             // Vietnamese syllables ("bai", "mo", "nhan") repeat across unrelated questions; without a topic from the
